@@ -41,12 +41,21 @@ jobs:
   # Deploy runs on the self-hosted runner installed on this VPS.
   # Gated on: tests green AND a push to main (never on PRs).
   # It operates on the canonical working copy at /var/www/dofus-breeding so the
-  # real .env (gitignored) and the dragodinde-data volume are reused in place.
+  # dragodinde-data volume is reused in place.
+  # The app itself runs as a Coolify service (http://<vps>:8001, project
+  # "Dofus Breeding"): CI builds the dragodinde-notif image + runs the migration,
+  # then asks Coolify to recreate the container on the new image. Env vars now
+  # live in Coolify, not in .env. The deploy-scoped API token is on the VPS at
+  # /etc/coolify-deploy/token.
   # ---------------------------------------------------------------------------
   deploy:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, dofus-deploy]
+    env:
+      COOLIFY_API: http://127.0.0.1:8001/api/v1
+      COOLIFY_SERVICE: dg4de5qw8hhpp8oe8en4oxgb
+      APP_CONTAINER: app-dg4de5qw8hhpp8oe8en4oxgb
     # The deploy step cd's into the live dir, so we don't need actions/checkout
     # cluttering the runner's _work directory.
     steps:
@@ -66,12 +75,13 @@ jobs:
           # The Better Auth migration wants the app stopped to avoid SQLite
           # write-lock contention (see docker-compose.yml). Brief downtime.
           echo "::group::Run schema migration"
-          docker compose stop app || true
+          docker stop "$APP_CONTAINER" || true
           docker compose run --rm migrate
           echo "::endgroup::"
 
-          echo "::group::(Re)start app"
-          docker compose up -d
+          echo "::group::(Re)start app via Coolify"
+          curl -fsS -X POST -H "Authorization: Bearer $(cat /etc/coolify-deploy/token)" \
+            "$COOLIFY_API/services/$COOLIFY_SERVICE/restart"
           echo "::endgroup::"
 
           echo "::group::Prune dangling images"
@@ -84,7 +94,7 @@ jobs:
           set -euo pipefail
           echo "Waiting for the app container to report healthy..."
           for i in $(seq 1 30); do
-            status=$(docker inspect --format '{{.State.Health.Status}}' dragodinde-notif 2>/dev/null || echo "missing")
+            status=$(docker inspect --format '{{.State.Health.Status}}' "$APP_CONTAINER" 2>/dev/null || echo "missing")
             echo "  [$i] health=$status"
             if [ "$status" = "healthy" ]; then
               echo "App is healthy ✅"
@@ -93,5 +103,5 @@ jobs:
             sleep 5
           done
           echo "App did not become healthy in time ❌"
-          docker compose logs --tail 50 app || true
+          docker logs --tail 50 "$APP_CONTAINER" || true
           exit 1
