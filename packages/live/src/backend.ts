@@ -1,0 +1,59 @@
+// Backend client. Every call is token-scoped; nothing here knows about the game protocol.
+
+export interface Backend {
+  upload(frames: ReadonlyArray<{ frame: string; enclosIndex?: number }>): Promise<IngestResult>
+  lease(limit: number): Promise<LeasedCommand[]>
+  ack(id: number, ok: boolean, error?: string): Promise<void>
+  status(): Promise<unknown>
+}
+
+export interface IngestResult {
+  applied?: { patches: number; created: number; sterilised: number }
+  unmatched?: unknown[]
+  deviations?: unknown[]
+  unmapped?: unknown[]
+}
+
+export interface LeasedCommand {
+  id: number
+  species: string
+  kind: string
+  payload: Record<string, unknown>
+}
+
+export const createBackend = (base: string, token: string): Backend => {
+  const call = async (path: string, init: RequestInit = {}) => {
+    const res = await fetch(`${base.replace(/\/$/, '')}${path}`, {
+      ...init,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${token}`,
+        ...(init.headers ?? {})
+      }
+    })
+    if (!res.ok) throw new Error(`${path} → ${res.status} ${await res.text()}`)
+    return res
+  }
+  return {
+    async upload(frames) {
+      const res = await call('/api/live/events', { method: 'POST', body: JSON.stringify({ frames }) })
+      return (await res.json()) as IngestResult
+    },
+    async lease(limit) {
+      const res = await call('/api/live/commands/lease', {
+        method: 'POST',
+        body: JSON.stringify({ limit })
+      })
+      return ((await res.json()) as { commands: LeasedCommand[] }).commands
+    },
+    async ack(id, ok, error) {
+      await call(`/api/live/commands/${id}/ack`, {
+        method: 'POST',
+        body: JSON.stringify(error ? { ok, error } : { ok })
+      })
+    },
+    async status() {
+      return (await call('/api/live/status')).json()
+    }
+  }
+}

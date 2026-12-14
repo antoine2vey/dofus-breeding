@@ -1,0 +1,427 @@
+// Live reconciliation: observations from the game → patches for the app. Pure (no IO, no Effect), so
+// the whole "game is truth for facts, app is truth for intent" contract is unit-testable.
+//
+// Rules enforced here (see LIVE_SYNC_PLAN_V2 §2):
+//  - Identity is the game UUID only. A name is never used to merge two rows (duplicates exist).
+//  - Observed facts overwrite: name, sex, colour, grandparents, level, xp, stats, status, existence.
+//  - App-only intent is preserved: keeper, plan, settings, parent ids, aliases.
+//  - A mount absent from a full snapshot is flagged after MISS_LIMIT snapshots, never deleted.
+//  - An expectation mismatch is a recorded deviation, not a fight.
+//  - Unmapped bars/gauges are reported, never guessed silently.
+
+import { parseName } from './naming.js'
+import { byNameOf, type Species } from './species.js'
+
+export const MISS_LIMIT = 2
+
+/** Domain primitives mirrored from the backend's `src/domain.ts` so this module stays dependency-free
+ *  (core builds before the backend; `src/domain.ts` imports core, not the other way round). */
+export type LiveSex = 'M' | 'F'
+export type StatKey = 'endurance' | 'maturite' | 'amour' | 'serenity'
+export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour'
+export interface LiveStats {
+  readonly endurance: number
+  readonly maturite: number
+  readonly amour: number
+  readonly serenity: number
+}
+const STAT_MAX = 20000
+const breedReady = (s: LiveStats): boolean =>
+  s.endurance >= STAT_MAX && s.maturite >= STAT_MAX && s.amour >= STAT_MAX
+
+/** Calibration is data, not code: every mapping below is unverified until capture 0.1/0.2 lands. */
+export interface LiveCalibration {
+  /** bar kind (0..5) → fuel key. Verified: 0 = Serenity−, 5 = Serenity+. 1..3 provisional, 4 = the
+   *  unidentified 6th bar (left unmapped on purpose so it shows up in the unmapped report). */
+  readonly bars: Readonly<Partial<Record<number, FuelKey>>>
+  /** gauge kind (0..2) → stat. Unverified; default is a guess and must be corrected by 0.2. */
+  readonly gauges: Readonly<Partial<Record<number, StatKey>>>
+}
+
+export const DEFAULT_CALIBRATION: LiveCalibration = {
+  // Bar kind → fuel. 0/5 serenity (verified), 3 = endurance (verified 2026-12-14: checking kind 3
+  // raised the endurance gauge). 1/2/4 = the remaining bars, still unverified.
+  bars: { 0: 'serenityMinus', 5: 'serenityPlus', 3: 'endurance' },
+  // Gauge kind → stat. 2 = endurance (verified: it is the gauge the endurance bar raised).
+  gauges: { 2: 'endurance' }
+}
+
+export interface ObservedMount {
+  readonly uuid: string
+  readonly name: string
+  readonly sex: LiveSex
+  readonly colourId?: number
+  readonly parentColourIds?: ReadonlyArray<number>
+  readonly level?: number
+  readonly xp?: number
+  readonly serenity?: number
+  readonly gauges: ReadonlyArray<{ kind: number; value: number }>
+  readonly statusFlag: boolean
+}
+
+export interface ObservedBar {
+  readonly kind: number
+  readonly value: number
+  readonly position: number
+}
+
+export type LiveEvent =
+  | {
+      readonly kind: 'snapshot'
+      readonly mounts: ReadonlyArray<ObservedMount>
+      readonly enclos: ReadonlyArray<{ index: number; count: number }>
+    }
+  | {
+      readonly kind: 'tick'
+      readonly mount: ObservedMount
+      readonly bars: ReadonlyArray<ObservedBar>
+      readonly checked: ReadonlyArray<number>
+      readonly enclosIndex?: number
+    }
+  | {
+      readonly kind: 'fuel'
+      readonly bars: ReadonlyArray<ObservedBar>
+      readonly checked: ReadonlyArray<number>
+      readonly enclosIndex?: number
+    }
+  | { readonly kind: 'moved'; readonly uuid: string; readonly destination: number }
+  | {
+      readonly kind: 'enclos-set'
+      readonly enclos: ReadonlyArray<{ index: number; enabled: boolean }>
+    }
+
+export interface LiveMount {
+  readonly id: number
+  readonly gameUuid: string | null
+  readonly species: Species
+  readonly name: string
+  readonly colour: string
+  readonly sex: LiveSex
+  readonly status: 'sterile' | 'fertile' | 'feconde'
+  readonly stats: LiveStats
+  readonly keeper: boolean
+  readonly enclosId: number | null
+  readonly grandparents: ReadonlyArray<string>
+  /** Full snapshots this mount has been missing from, consecutively. */
+  readonly missed: number
+  /** Already reported as "gone?" so we do not re-flag it on every snapshot. */
+  readonly gone: boolean
+}
+
+export interface LiveEnclos {
+  readonly id: number
+  readonly gameId: string | null
+  readonly fuel: Readonly<Record<FuelKey, number>>
+  readonly focus: ReadonlyArray<FuelKey>
+}
+
+export interface LiveState {
+  readonly mounts: ReadonlyArray<LiveMount>
+  readonly enclos: ReadonlyArray<LiveEnclos>
+  /** Colour names already unlocked per species. */
+  readonly achievements: ReadonlyArray<{ species: Species; colour: string }>
+  /** Engine-side expected name per UUID (naming convention), for the rename deviation check. */
+  readonly expectedNames: Readonly<Record<string, string>>
+  readonly calibration?: LiveCalibration
+}
+
+export type Patch =
+  | {
+      readonly kind: 'update-facts'
+      readonly id: number
+      readonly fields: {
+        readonly name?: string
+        readonly sex?: LiveSex
+        readonly colour?: string
+        readonly level?: number
+        readonly xp?: number
+        readonly stats?: LiveStats
+        readonly status?: 'sterile' | 'fertile' | 'feconde'
+        readonly enclosId?: number | null
+        readonly grandparents?: ReadonlyArray<string>
+      }
+    }
+  | {
+      readonly kind: 'insert'
+      readonly uuid: string
+      readonly species: Species
+      readonly name: string
+      readonly sex: LiveSex
+      readonly colour: string
+      readonly status: 'sterile' | 'fertile' | 'feconde'
+      readonly stats: LiveStats
+      readonly level?: number
+      readonly xp?: number
+      readonly grandparents: ReadonlyArray<string>
+      readonly enclosId: number | null
+    }
+  | { readonly kind: 'miss'; readonly id: number; readonly missed: number; readonly gone: boolean }
+  | {
+      readonly kind: 'enclos-fuel'
+      readonly enclosId: number
+      readonly fuel: Readonly<Record<FuelKey, number>>
+      readonly focus: ReadonlyArray<FuelKey>
+      readonly observedAt: number
+    }
+  | { readonly kind: 'enclos-seen'; readonly index: number; readonly enabled: boolean }
+  | { readonly kind: 'unlock-achievement'; readonly species: Species; readonly colour: string }
+  | { readonly kind: 'done-move'; readonly id: number }
+  | { readonly kind: 'mark-alive'; readonly id: number }
+
+export interface Deviation {
+  readonly uuid: string
+  readonly field: 'name' | 'status' | 'location' | 'colour'
+  readonly expected: string
+  readonly observed: string
+}
+
+export interface ReconcileResult {
+  readonly patches: ReadonlyArray<Patch>
+  readonly unmatched: ReadonlyArray<{ uuid: string; reason: string }>
+  readonly deviations: ReadonlyArray<Deviation>
+  /** Bars/gauges whose kind has no calibration entry — reported once per distinct kind. */
+  readonly unmapped: ReadonlyArray<{ gauge?: number; bar?: number }>
+}
+
+const EMPTY = (): Record<StatKey, number> => ({ endurance: 0, maturite: 0, amour: 0, serenity: 0 })
+
+const statsFrom = (
+  previous: LiveStats | undefined,
+  gauges: ReadonlyArray<{ kind: number; value: number }>,
+  serenity: number | undefined,
+  calib: LiveCalibration
+): { stats: LiveStats; unmapped: number[] } => {
+  const stats: Record<StatKey, number> = { ...(previous ?? EMPTY()) }
+  const unmapped: number[] = []
+  for (const g of gauges) {
+    const key = calib.gauges[g.kind]
+    if (!key) {
+      unmapped.push(g.kind)
+      continue
+    }
+    stats[key] = Math.max(0, Math.min(g.value, 20000))
+  }
+  if (serenity !== undefined) stats.serenity = serenity
+  return { stats, unmapped }
+}
+
+/** Status from the record flag. The flag is the stérile marker (verified 2026-12-14: every flagged
+ *  mount is full-gauge and the game shows them stérile). Without it, full gauges mean féconde. */
+const statusFrom = (
+  flag: boolean,
+  stats: LiveStats,
+  previous: LiveMount['status'] | undefined
+): LiveMount['status'] => {
+  if (flag) return 'sterile'
+  if (breedReady(stats)) return 'feconde'
+  // Partial record without the flag: never invent fertility for a known sterile.
+  return previous === 'sterile' ? 'sterile' : 'fertile'
+}
+
+const fuelFrom = (
+  bars: ReadonlyArray<ObservedBar>,
+  checked: ReadonlyArray<number>,
+  calib: LiveCalibration
+): { fuel: Record<FuelKey, number>; focus: FuelKey[]; unmapped: number[] } => {
+  const fuel: Record<FuelKey, number> = {
+    serenityMinus: 0,
+    serenityPlus: 0,
+    endurance: 0,
+    maturite: 0,
+    amour: 0
+  }
+  const focus: FuelKey[] = []
+  const unmapped: number[] = []
+  for (const bar of bars) {
+    const key = calib.bars[bar.kind]
+    if (!key) {
+      unmapped.push(bar.kind)
+      continue
+    }
+    fuel[key] = bar.value
+    if (checked.includes(bar.position)) focus.push(key)
+  }
+  return { fuel, focus, unmapped }
+}
+
+/** Resolve the species+colour of an observation: colour id first, name convention as fallback. */
+const resolveColor = (
+  species: Species,
+  colourId: number | undefined,
+  parentIds: ReadonlyArray<number> | undefined,
+  name: string,
+  idToName: (id: number) => string | undefined
+): { colour: string; grandparents: string[] } => {
+  const colour =
+    (colourId !== undefined ? idToName(colourId) : undefined) ??
+    parseName(species, name)?.color ??
+    ''
+  const grandparents = (parentIds ?? [])
+    .map((id) => idToName(id))
+    .filter((c): c is string => !!c && byNameOf(species).has(c))
+  return { colour, grandparents }
+}
+
+/**
+ * Fold one observation into patches. `species` is the species of the session (a connection is one
+ * character; the app runs one live session per species).
+ */
+export function reconcile(
+  state: LiveState,
+  species: Species,
+  event: LiveEvent,
+  now: number,
+  idToName: (id: number) => string | undefined
+): ReconcileResult {
+  const calib = state.calibration ?? DEFAULT_CALIBRATION
+  const byUuid = new Map(
+    state.mounts.filter((m) => m.gameUuid).map((m) => [m.gameUuid as string, m])
+  )
+  const byEnclosGameId = new Map(
+    state.enclos.filter((e) => e.gameId).map((e) => [e.gameId as string, e])
+  )
+  const unlocked = new Set(state.achievements.map((a) => `${a.species}:${a.colour}`))
+  const patches: Patch[] = []
+  const unmatched: Array<{ uuid: string; reason: string }> = []
+  const deviations: Deviation[] = []
+  const unmapped: Array<{ gauge?: number; bar?: number }> = []
+
+  const observe = (m: ObservedMount, enclosId?: number | null) => {
+    const known = byUuid.get(m.uuid)
+    const { colour, grandparents } = resolveColor(
+      species,
+      m.colourId,
+      m.parentColourIds,
+      m.name,
+      idToName
+    )
+    const { stats, unmapped: gaugeGaps } = statsFrom(known?.stats, m.gauges, m.serenity, calib)
+    if (gaugeGaps.length) unmapped.push(...gaugeGaps.map((gauge) => ({ gauge })))
+    const status = statusFrom(m.statusFlag, stats, known?.status)
+
+    if (colour && byNameOf(species).has(colour) && !unlocked.has(`${species}:${colour}`)) {
+      unlocked.add(`${species}:${colour}`)
+      patches.push({ kind: 'unlock-achievement', species, colour })
+    }
+
+    if (!known) {
+      if (!colour) {
+        unmatched.push({ uuid: m.uuid, reason: 'unknown colour' })
+        return
+      }
+      patches.push({
+        kind: 'insert',
+        uuid: m.uuid,
+        species,
+        name: m.name,
+        sex: m.sex,
+        colour,
+        status,
+        stats,
+        ...(m.level !== undefined ? { level: m.level } : {}),
+        ...(m.xp !== undefined ? { xp: m.xp } : {}),
+        grandparents,
+        enclosId: enclosId ?? null
+      })
+      return
+    }
+
+    patches.push({
+      kind: 'update-facts',
+      id: known.id,
+      fields: {
+        name: m.name,
+        sex: m.sex,
+        ...(colour ? { colour } : {}),
+        ...(m.level !== undefined ? { level: m.level } : {}),
+        ...(m.xp !== undefined ? { xp: m.xp } : {}),
+        stats,
+        status,
+        ...(grandparents.length ? { grandparents } : {}),
+        ...(enclosId !== undefined && enclosId !== known.enclosId ? { enclosId } : {})
+      }
+    })
+    if (known.missed > 0 || known.gone) patches.push({ kind: 'mark-alive', id: known.id })
+
+    const expected = state.expectedNames[m.uuid]
+    if (expected && m.name !== expected) {
+      deviations.push({ uuid: m.uuid, field: 'name', expected, observed: m.name })
+    }
+  }
+
+  switch (event.kind) {
+    case 'snapshot': {
+      const seen = new Set(event.mounts.map((m) => m.uuid))
+      for (const m of event.mounts) observe(m)
+      for (const known of state.mounts) {
+        if (!known.gameUuid || seen.has(known.gameUuid)) continue
+        // Never seen in any snapshot since linking = still fresh; count only real disappearances.
+        const missed = known.missed + 1
+        if (missed >= MISS_LIMIT && !known.gone) {
+          patches.push({ kind: 'miss', id: known.id, missed, gone: true })
+        } else if (!known.gone && missed !== known.missed) {
+          patches.push({ kind: 'miss', id: known.id, missed, gone: false })
+        }
+      }
+      for (const e of event.enclos) {
+        const enclos = byEnclosGameId.get(String(e.index))
+        if (enclos) {
+          // Occupancy alone does not name mounts; it only bounds capacity.
+          patches.push({
+            kind: 'enclos-fuel',
+            enclosId: enclos.id,
+            fuel: enclos.fuel,
+            focus: enclos.focus,
+            observedAt: now
+          })
+        }
+      }
+      break
+    }
+    case 'moved': {
+      const known = byUuid.get(event.uuid)
+      const enclosId =
+        event.destination === 0 ? null : (byEnclosGameId.get(String(event.destination))?.id ?? null)
+      if (!known) {
+        unmatched.push({ uuid: event.uuid, reason: 'move of unknown mount' })
+        break
+      }
+      patches.push({ kind: 'update-facts', id: known.id, fields: { enclosId } })
+      patches.push({ kind: 'done-move', id: known.id })
+      break
+    }
+    case 'tick': {
+      observe(
+        event.mount,
+        event.enclosIndex === undefined
+          ? undefined
+          : (byEnclosGameId.get(String(event.enclosIndex))?.id ?? null)
+      )
+      if (event.enclosIndex !== undefined) {
+        const enclos = byEnclosGameId.get(String(event.enclosIndex))
+        const { fuel, focus, unmapped: barGaps } = fuelFrom(event.bars, event.checked, calib)
+        if (barGaps.length) unmapped.push(...barGaps.map((bar) => ({ bar })))
+        if (enclos)
+          patches.push({ kind: 'enclos-fuel', enclosId: enclos.id, fuel, focus, observedAt: now })
+      }
+      break
+    }
+    case 'fuel': {
+      if (event.enclosIndex === undefined) break
+      const enclos = byEnclosGameId.get(String(event.enclosIndex))
+      const { fuel, focus, unmapped: barGaps } = fuelFrom(event.bars, event.checked, calib)
+      if (barGaps.length) unmapped.push(...barGaps.map((bar) => ({ bar })))
+      if (enclos)
+        patches.push({ kind: 'enclos-fuel', enclosId: enclos.id, fuel, focus, observedAt: now })
+      break
+    }
+    case 'enclos-set': {
+      // Enclos identity is binding data; the caller links/creates the enclos rows.
+      for (const e of event.enclos)
+        patches.push({ kind: 'enclos-seen', index: e.index, enabled: e.enabled })
+      break
+    }
+  }
+
+  return { patches, unmatched, deviations, unmapped }
+}

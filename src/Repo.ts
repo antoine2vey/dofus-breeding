@@ -1,8 +1,13 @@
+import { createHash, randomBytes } from 'node:crypto'
 import {
   buildName,
   byNameOf,
+  type LiveEnclos,
+  type LiveMount,
+  type LiveState,
   mergeSpeciesConfig,
   normalizeSpecies,
+  type Patch,
   parseName,
   SPECIES,
   type Species,
@@ -49,6 +54,8 @@ interface EnclosRow {
   readonly focus: string
   readonly ticked_at: number // wall-clock ms of the last persisted tick (elapsed-time model)
   readonly user_id: string | null
+  readonly game_id?: string | null
+  readonly synced_at?: number | null
 }
 
 interface DragoRow {
@@ -70,6 +77,11 @@ interface DragoRow {
   readonly parent_b_id: number | null
   readonly grand_a: string | null
   readonly grand_b: string | null
+  readonly game_uuid: string | null
+  readonly level: number | null
+  readonly xp: number | null
+  readonly missed: number
+  readonly gone: number
 }
 
 /** Normalise a stored status, falling back to the legacy `fertile` boolean for old rows. */
@@ -94,6 +106,7 @@ const mountFromRow = (r: DragoRow): Mount => ({
   status: statusFromRow(r),
   keeper: (r.keeper ?? 0) === 1,
   enclosId: r.enclos_id ?? null,
+  gameUuid: r.game_uuid ?? null,
   parentA: r.parent_a_id ?? null,
   parentB: r.parent_b_id ?? null,
   grandparents: [r.grand_a, r.grand_b].filter((c): c is string => !!c)
@@ -187,6 +200,31 @@ const withDoneState = (d: Mount, focus: ReadonlyArray<FocusKey>): Mount => ({
 })
 
 const changed = (a: unknown, b: unknown): boolean => JSON.stringify(a) !== JSON.stringify(b)
+
+/** SHA-256 of an agent bearer token; only the hash is stored. */
+const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex')
+
+/** Row → live projection (facts only; app intent is not represented). */
+const liveMountFromRow = (r: DragoRow): LiveMount => ({
+  id: r.id,
+  gameUuid: r.game_uuid ?? null,
+  species: normalizeSpecies(r.species),
+  name: r.name,
+  colour: r.color ?? '',
+  sex: (r.sex === 'M' ? 'M' : 'F') as Sex,
+  status: statusFromRow(r),
+  stats: {
+    endurance: r.stat_endurance,
+    maturite: r.stat_maturite,
+    amour: r.stat_amour,
+    serenity: r.stat_serenity
+  },
+  keeper: (r.keeper ?? 0) === 1,
+  enclosId: r.enclos_id ?? null,
+  grandparents: [r.grand_a, r.grand_b].filter((c): c is string => !!c),
+  missed: r.missed ?? 0,
+  gone: (r.gone ?? 0) === 1
+})
 
 /** One in-game tick = 10s (override with TICK_MS). The elapsed-time model quantizes wall-clock
  *  time into this many-ms ticks. */
@@ -380,6 +418,80 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         `ALTER TABLE user_settings ADD COLUMN species_config TEXT NOT NULL DEFAULT '{}'`
       )
 
+    // ── Live sync ─────────────────────────────────────────────────────────────
+    // game_uuid is the identity anchor: mounts are matched on it, never on the name.
+    yield* ensureCol('game_uuid', 'game_uuid TEXT')
+    yield* ensureCol('level', 'level INTEGER')
+    yield* ensureCol('xp', 'xp INTEGER')
+    yield* ensureCol('missed', 'missed INTEGER NOT NULL DEFAULT 0')
+    yield* ensureCol('gone', 'gone INTEGER NOT NULL DEFAULT 0')
+    yield* ensureCol('synced_at', 'synced_at INTEGER')
+    yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_mount_game_uuid ON mount(user_id, game_uuid) WHERE game_uuid IS NOT NULL`
+    const enclosLive = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('enclos')`
+    if (!enclosLive.some((c) => c.name === 'game_id'))
+      yield* sql.unsafe(`ALTER TABLE enclos ADD COLUMN game_id TEXT`)
+    if (!enclosLive.some((c) => c.name === 'synced_at'))
+      yield* sql.unsafe(`ALTER TABLE enclos ADD COLUMN synced_at INTEGER`)
+    yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_enclos_game_id ON enclos(user_id, game_id) WHERE game_id IS NOT NULL`
+
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS live_token (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER,
+        build TEXT
+      )
+    `
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS live_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        build TEXT,
+        kind TEXT,
+        body TEXT,
+        observed_at INTEGER NOT NULL
+      )
+    `
+    yield* sql`CREATE INDEX IF NOT EXISTS idx_live_event_user ON live_event(user_id, id DESC)`
+    // Learned type-name → kind bindings, per client build (names reshuffle every patch).
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS live_build (
+        build TEXT NOT NULL,
+        type TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        PRIMARY KEY (build, type)
+      )
+    `
+    // The command queue the agent drains. One row per in-game action.
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS live_command (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        species TEXT NOT NULL DEFAULT 'dragodinde',
+        kind TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        leased_at INTEGER,
+        acked_at INTEGER
+      )
+    `
+    yield* sql`CREATE INDEX IF NOT EXISTS idx_live_command_pending ON live_command(user_id, state, id)`
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS live_drift (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        mount_uuid TEXT NOT NULL,
+        field TEXT NOT NULL,
+        projected REAL,
+        observed REAL,
+        at INTEGER NOT NULL
+      )
+    `
+
     const writeEnclos = (e: Enclos) => sql`
       UPDATE enclos SET
         name = ${e.name},
@@ -483,6 +595,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
             name: r.name,
             fuel: fuelFromRow(r),
             focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>),
+            gameId: r.game_id ?? null,
             mounts: byEnclos.get(r.id) ?? []
           }
           // Project forward by the ticks elapsed since the last persisted tick — WITHOUT writing.
@@ -590,6 +703,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
             name: r.name,
             fuel: fuelFromRow(r),
             focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>),
+            gameId: r.game_id ?? null,
             mounts: dragos.map(mountFromRow)
           }
           const settled = advanceEnclos(before, nTicks).enclos
@@ -932,6 +1046,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
               name: r.name,
               fuel: fuelFromRow(r),
               focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>),
+              gameId: r.game_id ?? null,
               mounts: dragos.map(mountFromRow)
             }
             const result = advanceEnclos(e, nTicks)
@@ -1075,6 +1190,340 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         seedClaimChecked = true
       })
 
+    // ── Live sync: agents, observations, commands ────────────────────────────
+    const liveTokenCreate = (build?: string) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const token = randomBytes(32).toString('hex')
+        yield* sql`INSERT INTO live_token (token_hash, user_id, created_at, build) VALUES (${hashToken(token)}, ${uid}, ${Date.now()}, ${build ?? null})`
+        return token
+      })
+
+    /** Resolve a bearer token to its user, and keep last_seen fresh. Null = unknown/revoked. */
+    const liveTokenResolve = (token: string) =>
+      Effect.gen(function* () {
+        const hash = hashToken(token)
+        const rows = yield* sql<{ user_id: string }>`
+          SELECT user_id FROM live_token WHERE token_hash = ${hash}
+        `
+        const row = rows[0]
+        if (!row) return null
+        yield* sql`UPDATE live_token SET last_seen_at = ${Date.now()} WHERE token_hash = ${hash}`
+        return row.user_id
+      })
+
+    const liveTokenRevoke = () =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        yield* sql`DELETE FROM live_token WHERE user_id = ${uid}`
+      })
+
+    const liveStatus = () =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ last_seen_at: number | null }>`
+          SELECT last_seen_at FROM live_token WHERE user_id = ${uid} LIMIT 1
+        `
+        const lastEvent = yield* sql<{ n: number | null }>`
+          SELECT MAX(observed_at) AS n FROM live_event WHERE user_id = ${uid}
+        `
+        const unmatched = yield* sql<{ n: number }>`
+          SELECT COUNT(*) AS n FROM mount WHERE user_id = ${uid} AND game_uuid IS NULL
+        `
+        const pending = yield* sql<{ n: number }>`
+          SELECT COUNT(*) AS n FROM live_command WHERE user_id = ${uid} AND state = 'pending'
+        `
+        return {
+          linked: rows.length > 0,
+          lastSeenAt: rows[0]?.last_seen_at ?? null,
+          lastEventAt: lastEvent[0]?.n ?? null,
+          unmatched: unmatched[0]?.n ?? 0,
+          pendingCommands: pending[0]?.n ?? 0
+        }
+      })
+
+    const recordLiveEvents = (
+      build: string | null,
+      events: ReadonlyArray<{ kind: string | null; body: string }>
+    ) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const now = Date.now()
+        for (const e of events) {
+          yield* sql`INSERT INTO live_event (user_id, build, kind, body, observed_at) VALUES (${uid}, ${build}, ${e.kind}, ${e.body}, ${now})`
+        }
+        // Keep the audit table bounded: 20k rows per user is plenty for fixture capture.
+        yield* sql`DELETE FROM live_event WHERE user_id = ${uid} AND id < (
+          SELECT MIN(id) FROM (SELECT id FROM live_event WHERE user_id = ${uid} ORDER BY id DESC LIMIT 20000)
+        )`
+      })
+
+    /** Everything `reconcile` needs, already scoped to this user and species. */
+    const liveStateFor = (species: Species) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const mountRows = yield* sql<DragoRow>`
+          SELECT * FROM mount WHERE user_id = ${uid} AND species = ${species}
+        `
+        const enclosRows = yield* sql<EnclosRow & { game_id: string | null }>`
+          SELECT * FROM enclos WHERE user_id = ${uid}
+        `
+        const ach = yield* sql<{ species: string; color: string }>`
+          SELECT species, color FROM achievement WHERE user_id = ${uid}
+        `
+        const mounts: LiveMount[] = mountRows.map(liveMountFromRow)
+        const enclos: LiveEnclos[] = enclosRows.map((r) => ({
+          id: r.id,
+          gameId: r.game_id ?? null,
+          fuel: fuelFromRow(r),
+          focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>)
+        }))
+        // Expected names from the convention, so a manual rename shows up as a deviation.
+        const expectedNames: Record<string, string> = {}
+        for (const m of mounts) {
+          if (!m.gameUuid || !m.colour) continue
+          expectedNames[m.gameUuid] = buildName(m.species, {
+            color: m.colour,
+            sex: m.sex,
+            keeper: m.keeper,
+            grandparents: m.grandparents
+          })
+        }
+        const state: LiveState = {
+          mounts,
+          enclos,
+          achievements: ach.map((a) => ({ species: normalizeSpecies(a.species), colour: a.color })),
+          expectedNames
+        }
+        return state
+      })
+
+    const linkMountUuid = (id: number, uuid: string) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        yield* sql`UPDATE mount SET game_uuid = ${uuid}, missed = 0, gone = 0, synced_at = ${Date.now()} WHERE id = ${id} AND user_id = ${uid}`
+      })
+
+    const unlinkMountUuid = (id: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        yield* sql`UPDATE mount SET game_uuid = NULL WHERE id = ${id} AND user_id = ${uid}`
+      })
+
+    const setEnclosGameId = (id: number, gameId: string | null) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        yield* sql`UPDATE enclos SET game_id = ${gameId} WHERE id = ${id} AND user_id = ${uid}`
+      })
+
+    const createEnclosForGameId = (gameId: string) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const count = yield* sql<{
+          n: number
+        }>`SELECT COUNT(*) AS n FROM enclos WHERE user_id = ${uid}`
+        if ((count[0]?.n ?? 0) >= MAX_ENCLOS) return Option.none<number>()
+        const rows = yield* sql<{ id: number }>`
+          INSERT INTO enclos (user_id, name, focus, ticked_at, game_id)
+          VALUES (${uid}, ${`Enclos ${Number(gameId)}`}, '[]', ${Date.now()}, ${gameId})
+          RETURNING id
+        `
+        return Option.some(rows[0]!.id)
+      })
+
+    /**
+     * Apply reconcile patches. Transactional; the game wins on facts, app intent is untouched.
+     * A newborn (`insert` carrying grandparent colours) gets its parents inferred when exactly one
+     * féconde pair in the same enclos matches, and both are sterilised — same as /api/breed.
+     */
+    const applyLivePatches = (species: Species, patches: ReadonlyArray<Patch>) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          const uid = yield* requireUserId
+          const now = Date.now()
+          const created: Mount[] = []
+          const createdEnclos: number[] = []
+          let applied = 0
+          let sterilised = 0
+
+          for (const p of patches) {
+            switch (p.kind) {
+              case 'update-facts': {
+                const f = p.fields
+                yield* sql`UPDATE mount SET
+                  name = COALESCE(${f.name ?? null}, name),
+                  sex = COALESCE(${f.sex ?? null}, sex),
+                  color = COALESCE(${f.colour ?? null}, color),
+                  level = COALESCE(${f.level ?? null}, level),
+                  xp = COALESCE(${f.xp ?? null}, xp),
+                  stat_endurance = COALESCE(${f.stats?.endurance ?? null}, stat_endurance),
+                  stat_maturite = COALESCE(${f.stats?.maturite ?? null}, stat_maturite),
+                  stat_amour = COALESCE(${f.stats?.amour ?? null}, stat_amour),
+                  stat_serenity = COALESCE(${f.stats?.serenity ?? null}, stat_serenity),
+                  status = COALESCE(${f.status ?? null}, status),
+                  fertile = ${f.status === 'sterile' ? 0 : 1},
+                  grand_a = COALESCE(${f.grandparents?.[0] ?? null}, grand_a),
+                  grand_b = COALESCE(${f.grandparents?.[1] ?? null}, grand_b),
+                  synced_at = ${now}
+                  WHERE id = ${p.id} AND user_id = ${uid}`
+                // Location is tri-state: absent = keep, null = étable, number = enclos.
+                if (f.enclosId !== undefined) {
+                  yield* sql`UPDATE mount SET enclos_id = ${f.enclosId} WHERE id = ${p.id} AND user_id = ${uid}`
+                }
+                applied++
+                break
+              }
+              case 'insert': {
+                const baby = yield* insertDrago({
+                  species: p.species,
+                  name: p.name,
+                  color: p.colour,
+                  sex: p.sex,
+                  status: p.status,
+                  enclosId: p.enclosId,
+                  grandparents: p.grandparents
+                })
+                yield* sql`UPDATE mount SET
+                  game_uuid = ${p.uuid},
+                  level = ${p.level ?? null},
+                  xp = ${p.xp ?? null},
+                  synced_at = ${now}
+                  WHERE id = ${baby.id}`
+                created.push(baby)
+                applied++
+                // Parent inference: exactly one féconde M + one féconde F of the same species in the
+                // same enclos, of the grandparents' colours.
+                if (p.grandparents.length && p.enclosId !== null) {
+                  const cands = yield* sql<DragoRow>`
+                    SELECT * FROM mount
+                    WHERE user_id = ${uid} AND species = ${p.species} AND enclos_id = ${p.enclosId}
+                      AND status = 'feconde' AND keeper = 0 AND color IN ${sql.in(p.grandparents)}
+                  `
+                  const male = cands.find((c) => c.sex === 'M')
+                  const female = cands.find((c) => c.sex === 'F')
+                  if (male && female && male.id !== female.id) {
+                    yield* sql`UPDATE mount SET parent_a_id = ${male.id}, parent_b_id = ${female.id} WHERE id = ${baby.id}`
+                    yield* sql`UPDATE mount SET status = 'sterile', fertile = 0, enclos_id = NULL WHERE id IN (${male.id}, ${female.id})`
+                    sterilised += 2
+                  }
+                }
+                break
+              }
+              case 'miss':
+                yield* sql`UPDATE mount SET missed = ${p.missed}, gone = ${p.gone ? 1 : 0} WHERE id = ${p.id} AND user_id = ${uid}`
+                applied++
+                break
+              case 'mark-alive':
+                yield* sql`UPDATE mount SET missed = 0, gone = 0 WHERE id = ${p.id} AND user_id = ${uid}`
+                applied++
+                break
+              case 'enclos-fuel':
+                yield* sql`UPDATE enclos SET
+                  fuel_serenityMinus = ${p.fuel.serenityMinus},
+                  fuel_serenityPlus = ${p.fuel.serenityPlus},
+                  fuel_endurance = ${p.fuel.endurance},
+                  fuel_maturite = ${p.fuel.maturite},
+                  fuel_amour = ${p.fuel.amour},
+                  focus = ${JSON.stringify(p.focus)},
+                  ticked_at = ${p.observedAt},
+                  synced_at = ${now}
+                  WHERE id = ${p.enclosId} AND user_id = ${uid}`
+                applied++
+                break
+              case 'unlock-achievement':
+                yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color) VALUES (${uid}, ${p.species}, ${p.colour})`
+                applied++
+                break
+              case 'enclos-seen': {
+                const existing = yield* sql<{ id: number }>`
+                  SELECT id FROM enclos WHERE user_id = ${uid} AND game_id = ${String(p.index)}
+                `
+                if (existing.length) break
+                const made = yield* createEnclosForGameId(String(p.index))
+                if (Option.isSome(made)) createdEnclos.push(made.value)
+                applied++
+                break
+              }
+              case 'done-move':
+                applied++
+                break
+            }
+          }
+          return { applied, created, createdEnclos, sterilised }
+        })
+      )
+
+    const enqueueCommands = (
+      species: Species,
+      commands: ReadonlyArray<{ kind: string; payload: unknown }>
+    ) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const now = Date.now()
+        const ids: number[] = []
+        for (const c of commands) {
+          const payload = JSON.stringify(c.payload)
+          const dupe = yield* sql<{ id: number }>`
+            SELECT id FROM live_command
+            WHERE user_id = ${uid} AND state = 'pending' AND kind = ${c.kind} AND payload = ${payload}
+            LIMIT 1
+          `
+          if (dupe.length) {
+            ids.push(dupe[0]!.id)
+            continue
+          }
+          const rows = yield* sql<{ id: number }>`
+            INSERT INTO live_command (user_id, species, kind, payload, created_at, state)
+            VALUES (${uid}, ${species}, ${c.kind}, ${payload}, ${now}, 'pending')
+            RETURNING id
+          `
+          ids.push(rows[0]!.id)
+        }
+        return ids
+      })
+
+    /** Lease the next pending commands for this agent (single writer per user). */
+    const leaseCommands = (limit: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ id: number; species: string; kind: string; payload: string }>`
+          SELECT id, species, kind, payload FROM live_command
+          WHERE user_id = ${uid} AND state = 'pending'
+          ORDER BY id LIMIT ${Math.max(1, Math.min(limit, 20))}
+        `
+        for (const r of rows) {
+          yield* sql`UPDATE live_command SET state = 'sent', attempts = attempts + 1, leased_at = ${Date.now()} WHERE id = ${r.id}`
+        }
+        return rows.map((r) => ({
+          id: r.id,
+          species: r.species,
+          kind: r.kind,
+          payload: JSON.parse(r.payload)
+        }))
+      })
+
+    const ackCommand = (id: number, state: 'done' | 'failed', error?: string) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        yield* sql`UPDATE live_command SET state = ${state}, acked_at = ${Date.now()}, last_error = ${error ?? null} WHERE id = ${id} AND user_id = ${uid}`
+      })
+
+    const listCommands = (state: 'pending' | 'sent' | 'done' | 'failed') =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{
+          id: number
+          kind: string
+          payload: string
+          state: string
+          last_error: string | null
+        }>`
+          SELECT id, kind, payload, state, last_error FROM live_command
+          WHERE user_id = ${uid} AND state = ${state} ORDER BY id DESC LIMIT 100
+        `
+        return rows
+      })
+
     return {
       all,
       stable,
@@ -1103,7 +1552,22 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       setSpeciesConfig,
       getAchievements,
       setAchievements,
-      claimOrphansIfSeedOwner
+      claimOrphansIfSeedOwner,
+      liveTokenCreate,
+      liveTokenResolve,
+      liveTokenRevoke,
+      liveStatus,
+      recordLiveEvents,
+      liveStateFor,
+      linkMountUuid,
+      unlinkMountUuid,
+      setEnclosGameId,
+      createEnclosForGameId,
+      applyLivePatches,
+      enqueueCommands,
+      leaseCommands,
+      ackCommand,
+      listCommands
     } as const
   })
 }) {}

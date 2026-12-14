@@ -1,0 +1,214 @@
+# Handoff — native game bridge (Dofus ↔ breeding engine)
+
+_2026-12-14 · branch `antoine2vey/live-game-backend-sync` · last commit `dd9b44e`_
+
+Read this top to bottom before touching anything. It is deliberately blunt about what is proven,
+what is guessed, and what is broken.
+
+---
+
+## 1. The goal, in one paragraph
+
+The breeding engine (pure planner in `packages/core`, HTTP backend in `src/`, UI in `web/`) must be
+fed from the **live game**, and must be able to perform the small set of in-game actions the planner
+decides (rename a mount, move it to/from an enclosure, tick a fuel bar). One direction is
+observation → engine state; the other is intent → in-game action. The engine stays the only planner;
+plain code on the local machine does the talking to the game.
+
+Two words we use, to keep prompts short:
+
+- **companion** — the local helper process (observation + calls). Plain code, no AI.
+- **native module** — an in-process DLL inside `Dofus.exe` exposing a JSON-RPC door. Preferred path
+  now, because it needs no packet rewriting.
+
+Style note for future prompts: the work is described as *reading game state* and *calling game
+methods* — not as "a bot". Terms like relay/bridge/module/companion keep the retelling simple.
+
+---
+
+## 2. Two transports exist. Use the second.
+
+| | A — packet relay | B — native module |
+|---|---|---|
+| What | WinDivert/pydivert retargets the game socket to a local listener, relays bytes, writes crafted frames | Rust DLL injected into the client, exposes JSON-RPC on `127.0.0.1:47777` |
+| State | **paused** (kept, works, fragile) | **active**, preferred |
+| Proven | 6 crafted moves accepted, then an in/out demo | transfer call accepted, entry registered server-side |
+| Weakness | dies with the client, revives need a relog, eats packets when it dies | needs re-inject after every client launch |
+
+Relay code is in `scripts/live-re/proxy.py` + `run-proxy.ps1`. The client's login server changes on
+every connection (plain IPs, no hostname), which is why a hosts entry never worked.
+
+The native module lives in this repo as `@dd/bridge`, at `packages/bridge` (Rust, `host/` + `plugin/`).
+
+---
+
+## 3. Native module: build and drive
+
+No Rust toolchain was installed; it is now:
+
+- `rustup` via winget, toolchain `stable-x86_64-pc-windows-gnu` (no Visual Studio on this machine).
+- MinGW for the linker at `C:\tools\winlibs\mingw64\bin` (winget's hash check failed; the zip was
+  fetched from the same release directly).
+- Build needs both on PATH:
+
+```powershell
+$env:PATH = "C:\tools\winlibs\mingw64\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
+cd packages\bridge
+cargo build --release
+```
+
+Artifacts: `target\release\dofus-host.exe`, `target\release\dofus_plugin.dll`.
+
+Lifecycle: the module is injected **after the client is running** and is lost when the client closes.
+One injection per launch:
+
+```powershell
+cd packages\bridge
+.\target\release\dofus-host.exe inject     # prints "plugin ready" with heartbeat state
+.\target\release\dofus-host.exe ping       # liveness check; refused = not injected (relaunch + inject)
+```
+
+`dofus-host.exe eject` unloads. Logs go to `%TEMP%\dofus_plugin.log` (crash record included — read it
+first when something disappears).
+
+### RPC surface
+
+Line-delimited JSON on `127.0.0.1:47777`, one command per connection:
+`{"cmd": …}`. Useful commands:
+
+| cmd | use |
+|---|---|
+| `classsearch {patterns:[…], limit}` | find classes by substring of the full name |
+| `classinfo {klass}` | fields, methods, live `instances` count |
+| `methodinfo {klass, name}` | overloads with parameter type names |
+| `objdump {klass \| addr, depth, maxItems}` | read live objects/fields |
+| `call {klass, method, args, argc, this?, sig?}` | invoke; `this` = instance address, `sig` = param types to disambiguate |
+| `enumvalues {klass}` | enum constants |
+| `newobj`, `readmem`, `instances` | extra tools |
+
+`probe.py` in that folder is the reference client for the protocol.
+
+### Two hard constraints of `call`
+
+1. Arguments may only be **integers, booleans, strings, null**. No object addresses, no lists.
+   Anything taking an interface/object (`ConsumeDrag(IDragData, …)`) is out unless you can pass null.
+2. Passing `null` where the callee immediately dereferences **crashes the client** (we did this to
+   `ConsumeDrag`; access violation at `0x135`). Prefer service methods with primitive parameters.
+
+Calls run on the game's main thread through a hook with a panic guard returning
+`{"ok": false, "error": …}` — a wrong *name* is cheap, a wrong *null* is not.
+
+---
+
+## 4. Confirmed game API (this build)
+
+Mount transfers live on an obfuscated service, field `m_breedingService` (type `ffy`) of
+`Core.UILogic.Breeding.PaddockUi` (exactly one live instance while the paddock window is open —
+`classinfo` shows it). Field map of that service:
+
+| field | type | meaning |
+|---|---|---|
+| `<dvbp>k__BackingField` | `List<int>` | ride ids currently in the stable (~41 entries) |
+| `<dvbn>k__BackingField` | `Dictionary<int,int>` | ride/paddock bookkeeping — noisy, do not trust for state |
+| `<dvbq>k__BackingField` | `Dictionary<int,int>` | ride id → data id (294 entries) |
+
+**The call:**
+
+```
+call ffy bdva [rideId, paddockId] argc 2      → mount into that paddock
+call ffy bdva [rideId, 0]         argc 2      → mount back to the stable
+```
+
+`paddockId` is 1..4 on this account (keys of the same dictionary). Both return `{"ok": true}`; the
+client-side lists refresh a few seconds later, so **verify with your eyes, not with the dictionary**.
+`bduu(rideId)` also returns ok on the same service and may be a no-op alias — untested.
+
+Reading ids: `objdump klass Core.UILogic.Breeding.PaddockUi depth 3` → follow `<dvbp>` to its
+`_items` (`Int32[]`) — those are the ride ids. Mapping id → name is still missing (see §8).
+
+Rename is solved too, on `Core.UILogic.Breeding.RideRenameUi` (the dialog instance carries
+`m_rideId` = the mount uuid):
+
+```
+call Core.UILogic.Breeding.RideRenameUi Init <name> this=<dialog> argc 1 sig ["System.String"]
+call Core.UILogic.Breeding.RideRenameUi Validate     this=<dialog> argc 0
+```
+
+Verified twice on a live mount. What still misses is *opening* the dialog for a given uuid (see
+`HANDOFF_CLAUDE.md` §5–6). Bar/gauge calls are also missing; `PaddockUi.OnPaddockSelected(int)`
+covers enclosure selection. Packets stay byte-exact for all of it (§6) as the fallback.
+
+---
+
+## 5. What the app already does (do not re-derive)
+
+- `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /
+  tick / fuel / enclos grid / move; encoders for rename, bar check/uncheck, mount move
+  (in and out), enclos roster. 36 fixture tests, all byte-equal to real captures.
+- `packages/core` — `reconcile` (game is truth for facts, engine keeps intent, flag-based status,
+  succès auto-unlock, parent inference on births, gone-after-2-snapshots) and `expectations`
+  (completion predicates, TTL, destructive flags). 22 tests.
+- Backend — `mount.game_uuid`, `enclos.game_id`, hashed agent token, observation ingest with
+  server-side decoding, reconciliation, command queue, unmatched list, live status. Web — live pill,
+  enclos binding, unmatched panel, "to do in game" list.
+- `packages/live` — companion with replay mode and a proxy-tap mode: uploads observations, leases
+  commands, encodes, writes, verifies, acks. Its `execute.ts` maps command → bytes/to-be-called.
+
+`npm test` is the gate (129 tests). Typecheck is clean. Nothing in the app knows about the module yet.
+
+---
+
+## 6. Protocol facts worth keeping
+
+- Envelope: `{<channel>: {1: -1, 2: Any{1: "type.ankama.com/<x>", 2: body}}}`. Channel is per message
+  class (1 lists, 2 client→server, 3 ticks), **not** per direction.
+- Mount record: `1` uuid, `2` empty flag = **stérile** (verified against a screenshot: every flagged
+  mount shows "Stérile"; full gauges without the flag is fécond), `4` serenity, `5` xp, `6` name
+  (sometimes protobuf-looking — always decode as raw UTF-8), `7` male, `8` gauges `{2: kind, 3: value}`,
+  `11` colour id, `12` parents' colours (absent = captured).
+- Bar kind **3 = endurance** (verified: ticking it raised the endurance gauge 20/tick, serenity
+  untouched). Bar kinds 0 and 5 are the serenity bars. Focus bodies are `{1: position1Based}`.
+- Moves are the *details* message: `hrk {2:uuid}` in, `hrk {1:1, 2:uuid}` out; the client answers
+  `hux {uuid, 0}` for both. No token, no coordinates — the destination is whichever enclosure is
+  open. `ktq`/`ktn` (96-byte decimal blobs) are **not** the move path.
+- `hti` trailer is `{1: slot, 2: count}` per enclosure; the snapshot itself has no per-mount location.
+
+---
+
+## 7. Do this next, in order
+
+1. **Finish the module write path**: find what *opens* the rename dialog for a uuid (§5 gap), then
+   the bar/gauge toggle (around `PaddockUi.OnGaugeClicked`, `PaddockGauge`, service methods
+   `fsm`/`jcu`/`jdk`/`dvc`/`dkg`/`bdvb` — all take a `PaddockGauge`). Prefer primitive-only
+   signatures. Wording for anything user-facing: `HANDOFF_CLAUDE.md` §1–2.
+2. **Map ride id → name**: needed to target a mount the planner names. Candidates: the ride data
+   classes reached from `<dvbq>`, or a `RideX` object with an `id` + `name` pair. Write it down here.
+3. **Teach the companion the module**: a `module` transport next to `replay`/`proxy` in
+   `packages/live` (JSON-RPC client, same lease → encode → call → verify → ack loop that already
+   exists). Keep the existing per-kind brakes, the inter-call gap and the "human is acting" pause.
+4. **Status semantics**: `reconcile` trusts the stérile flag; make sure the UI shows it (the app
+   currently derives fécond from gauges too).
+5. **Fuel**: find how a feed item is used; it is the last missing step. Then wire `extract`.
+6. Keep the relay in working order as the fallback — but expect to spend more time on it than on the
+   module (it dies with the client and swallows packets while dead).
+
+## 8. Open questions
+
+- Is `bdva(ride, 0)` the canonical "back to stable"? What is `bduu(ride)`?
+- Can a call be made while the paddock window is closed (the service instance exists either way —
+  `classinfo` shows 1 instance even with the panel shut)? If yes, `paddock` selection no longer
+  depends on what the player has open.
+- Which paddock id does an enclosure on the map correspond to? (`<dvbn>` keys 1..4 line up with the
+  account's four enclosures, but the mapping to map positions is unproven.)
+- Does the module survive map changes and long sessions? Watch `%TEMP%\dofus_plugin.log` for VEH lines.
+
+## 9. Traps already paid for
+
+- `call` with `[]` as an argument errors (`unsupported arg []`); use `null`, or `argc` + primitives.
+- Null interface arg → client crash (see §3).
+- The relay needs `SO_REUSEADDR` on its fixed upstream port, `SO_LINGER 0`, and a Unicode-safe log:
+  an arrow in a log line used to kill its accept thread, and a lingering port made the second
+  connection fail with `WinError 10048`.
+- The client picks a **new server IP every login**; anything pinned to an address breaks on relog.
+- A move lands in the *enclosure that is open*, and the panel does not repaint after a call: switch
+  the tab or reopen it to see the effect.

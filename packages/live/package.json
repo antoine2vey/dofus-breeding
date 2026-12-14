@@ -1,0 +1,15 @@
+{
+  "name": "@dd/live",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "dd-live": "./dist/cli.js" },
+  "dependencies": {
+    "@dd/core": "*",
+    "@dd/protocol": "*"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/cli.js"
+  }
+}

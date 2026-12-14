@@ -9,6 +9,7 @@
 // Pure. The deterministic source of truth for the Assistant; the AI orchestrates on top of it.
 
 import { cheptelAccounting } from './cheptel.js'
+import type { Expectation } from './expectations.js'
 import { type ExtractionCandidate, extractionCandidates } from './extraction.js'
 import { type BreedAction, type InvMount, type ReproStatus, recommend } from './recommend.js'
 import { baseColorsOf, colorsOf, genOf, type Species } from './species.js'
@@ -103,6 +104,10 @@ export interface AssistantPlan {
   readonly nextStep: NextStep
   /** Done colours with surplus copies you can extract (sacrifice) for a reward. */
   readonly extraction: ReadonlyArray<ExtractionCandidate>
+  /** Live expectations for the next step (set by the /api/assistant/plan route, not by the planner). */
+  readonly expectations?: ReadonlyArray<Expectation>
+  /** Mounts whose step cannot be sent because they have no game UUID yet. */
+  readonly unlinkable?: ReadonlyArray<number>
 }
 
 // NOTE: single-species. `mounts` must already be filtered to `species`; the enclos `count` is the

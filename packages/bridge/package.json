@@ -1,0 +1,12 @@
+{
+  "name": "@dd/bridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "In-process bridge inside the game client: JSON-RPC door for reading state and calling game methods",
+  "scripts": {
+    "build": "cargo build --release",
+    "inject": "target/release/dofus-host.exe inject",
+    "ping": "target/release/dofus-host.exe ping",
+    "eject": "target/release/dofus-host.exe eject"
+  }
+}
