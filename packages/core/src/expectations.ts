@@ -5,7 +5,13 @@
 // An expectation NEVER blocks: it expires, and the engine re-plans from whatever happened.
 
 import type { NextStep } from './assistant.js'
-import { type FuelKey, type LiveEvent, type LiveState } from './live.js'
+import {
+  DEFAULT_CALIBRATION,
+  type FuelKey,
+  type LiveEvent,
+  type LiveMount,
+  type LiveState
+} from './live.js'
 
 export type CommandKind = 'rename' | 'move' | 'breed' | 'clone' | 'fuel' | 'focus' | 'extract'
 
@@ -68,6 +74,73 @@ export interface ExpectationContext {
   readonly stableDestination: number
   /** Enclos game index for an app enclos id. */
   readonly gameIdOf: (enclosId: number) => string | undefined
+  /** Display name of an app enclos (falls back to the plan's names, then "Enclos <id>"). */
+  readonly enclosNameOf?: (enclosId: number) => string | undefined
+}
+
+/** One line of the "to do in game" list: a single click-level action, with exact names. */
+export interface ChecklistStep {
+  /** The expectation id when one proves this step landed; otherwise a display-only id. */
+  readonly id: string
+  readonly kind: CommandKind | 'feed' | 'capture'
+  readonly text: string
+  /** Exact in-game names of the mounts this step touches, in click order. */
+  readonly mounts: ReadonlyArray<string>
+  /** True when an expectation will notice the step landed (the mount is linked to the game). */
+  readonly tracked: boolean
+}
+
+/** Steps that happen in one place, in the order the player clicks them. */
+export interface ChecklistGroup {
+  readonly key: string
+  /** Where it happens: an enclosure's name, "Cloneur" or "À capturer". */
+  readonly place: string
+  readonly enclosId: number | null
+  readonly steps: ReadonlyArray<ChecklistStep>
+}
+
+const RAISE_STATS = ['endurance', 'maturite', 'amour'] as const
+const STAT_LABEL: Readonly<Record<(typeof RAISE_STATS)[number], string>> = {
+  endurance: 'Endurance',
+  maturite: 'Maturité',
+  amour: 'Amour'
+}
+const STAT_TARGET = 20000
+const MAX_CHECKED = 2
+const fmt = (n: number) => n.toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ')
+const quote = (name: string) => `« ${name} »`
+const list = (xs: ReadonlyArray<string>) =>
+  xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} et ${xs[xs.length - 1]}`
+
+/**
+ * What to feed in one raising enclosure: the stats still short of 20 000, neediest first, at most
+ * two checked at a time. In the model a bar drains exactly what it adds to each mount, so the fuel
+ * a stat still needs equals its largest deficit in the pen.
+ */
+export function feedPlan(
+  mounts: ReadonlyArray<Pick<LiveMount, 'stats'>>,
+  enclos: { fuel: Readonly<Record<FuelKey, number>>; focus: ReadonlyArray<FuelKey> } | undefined
+): Array<{
+  stat: (typeof RAISE_STATS)[number]
+  lowest: number
+  need: number
+  fuel: number | null
+  checked: boolean
+  now: boolean
+}> {
+  const rows = RAISE_STATS.map((stat) => {
+    const lowest = mounts.length ? Math.min(...mounts.map((m) => m.stats[stat])) : 0
+    return {
+      stat,
+      lowest,
+      need: Math.max(0, STAT_TARGET - lowest),
+      fuel: enclos ? enclos.fuel[stat] : null,
+      checked: enclos ? enclos.focus.includes(stat) : false
+    }
+  })
+    .filter((r) => r.need > 0)
+    .sort((a, b) => b.need - a.need || RAISE_STATS.indexOf(a.stat) - RAISE_STATS.indexOf(b.stat))
+  return rows.map((r, i) => ({ ...r, now: i < MAX_CHECKED }))
 }
 
 /**
@@ -204,7 +277,9 @@ function checker(command: Command): (event: LiveEvent, state: LiveState) => bool
         if (!enclos?.gameId) return false
         if (event.enclosIndex === undefined || String(event.enclosIndex) !== enclos.gameId)
           return false
-        const bar = event.bars.find((b) => b.kind === KIND_OF[command.bar])
+        const kind = barKindOf(state, command.bar)
+        if (kind === undefined) return false // unverified bar: never claim it landed
+        const bar = event.bars.find((b) => b.kind === kind)
         return bar !== undefined && bar.value >= command.target
       }
 
@@ -218,18 +293,20 @@ function checker(command: Command): (event: LiveEvent, state: LiveState) => bool
         const checked = new Set(
           event.checked.map((p) => event.bars.find((b) => b.position === p)?.kind)
         )
-        return command.bars.every((b) => checked.has(KIND_OF[b]))
+        return command.bars.every((b) => {
+          const kind = barKindOf(state, b)
+          return kind !== undefined && checked.has(kind)
+        })
       }
   }
 }
 
-/** Verified bar kinds only (0 = Serenity−, 5 = Serenity+); the rest default to the conventional order. */
-const KIND_OF: Readonly<Record<FuelKey, number>> = {
-  serenityMinus: 0,
-  serenityPlus: 5,
-  endurance: 2,
-  maturite: 1,
-  amour: 3
+/** Bar kind for a fuel key, from the calibration (verified: 0 = Serenity−, 5 = Serenity+,
+ *  3 = Endurance). Undefined for a bar nobody has verified yet — a checker must not guess. */
+const barKindOf = (state: LiveState, bar: FuelKey): number | undefined => {
+  const bars = (state.calibration ?? DEFAULT_CALIBRATION).bars
+  for (const [kind, key] of Object.entries(bars)) if (key === bar) return Number(kind)
+  return undefined
 }
 
 /** Drop expired expectations. */
