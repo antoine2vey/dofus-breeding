@@ -1361,7 +1361,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
                   stat_amour = COALESCE(${f.stats?.amour ?? null}, stat_amour),
                   stat_serenity = COALESCE(${f.stats?.serenity ?? null}, stat_serenity),
                   status = COALESCE(${f.status ?? null}, status),
-                  fertile = ${f.status === 'sterile' ? 0 : 1},
+                  fertile = CASE COALESCE(${f.status ?? null}, status) WHEN 'sterile' THEN 0 ELSE 1 END,
                   grand_a = COALESCE(${f.grandparents?.[0] ?? null}, grand_a),
                   grand_b = COALESCE(${f.grandparents?.[1] ?? null}, grand_b),
                   synced_at = ${now}

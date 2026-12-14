@@ -206,16 +206,22 @@ const statsFrom = (
 }
 
 /** Status from the record flag. The flag is the stérile marker (verified 2026-12-14: every flagged
- *  mount is full-gauge and the game shows them stérile). Without it, full gauges mean féconde. */
+ *  mount is full-gauge and the game shows them stérile; 17 full-gauge mounts without it are féconde).
+ *
+ *  The flag is authoritative only together with the gauges of the SAME record: a record that carries
+ *  its gauges is complete (every snapshot and tick record seen so far carries all three), so its
+ *  flag — present or absent — is the game's word. A record without gauges is partial: its missing
+ *  flag proves nothing, and remembered gauges must never promote anyone (a stérile mount holds 20 000
+ *  forever), so the previous status stands. */
 const statusFrom = (
   flag: boolean,
+  recordHasGauges: boolean,
   stats: LiveStats,
   previous: LiveMount['status'] | undefined
 ): LiveMount['status'] => {
   if (flag) return 'sterile'
-  if (breedReady(stats)) return 'feconde'
-  // Partial record without the flag: never invent fertility for a known sterile.
-  return previous === 'sterile' ? 'sterile' : 'fertile'
+  if (!recordHasGauges && previous) return previous
+  return breedReady(stats) ? 'feconde' : 'fertile'
 }
 
 const fuelFrom = (
@@ -297,7 +303,7 @@ export function reconcile(
     )
     const { stats, unmapped: gaugeGaps } = statsFrom(known?.stats, m.gauges, m.serenity, calib)
     if (gaugeGaps.length) unmapped.push(...gaugeGaps.map((gauge) => ({ gauge })))
-    const status = statusFrom(m.statusFlag, stats, known?.status)
+    const status = statusFrom(m.statusFlag, m.gauges.length > 0, stats, known?.status)
 
     if (colour && byNameOf(species).has(colour) && !unlocked.has(`${species}:${colour}`)) {
       unlocked.add(`${species}:${colour}`)

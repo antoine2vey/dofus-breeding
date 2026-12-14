@@ -136,6 +136,39 @@ describe('reconcile — facts', () => {
     expect(u2?.kind === 'update-facts' && u2.fields.status).toBe('sterile')
   })
 
+  it('a record without gauges is partial: its missing flag never promotes a stérile', () => {
+    const sterile = state({
+      mounts: [
+        mount({
+          status: 'sterile',
+          stats: { endurance: 20000, maturite: 20000, amour: 20000, serenity: 0 }
+        })
+      ]
+    })
+    const { patches } = reconcile(
+      sterile,
+      'dragodinde',
+      snap([observed({ gauges: [], statusFlag: false })]),
+      1,
+      idToName
+    )
+    const u = patches.find((p) => p.kind === 'update-facts')
+    expect(u?.kind === 'update-facts' && u.fields.status).toBe('sterile')
+  })
+
+  it('a tick of a flagged full-gauge mount keeps it stérile', () => {
+    const sterile = state({ mounts: [mount({ status: 'sterile' })] })
+    const { patches } = reconcile(
+      sterile,
+      'dragodinde',
+      { kind: 'tick', mount: observed({ statusFlag: true }), bars: [], checked: [], enclosIndex: 2 },
+      1,
+      idToName
+    )
+    const u = patches.find((p) => p.kind === 'update-facts')
+    expect(u?.kind === 'update-facts' && u.fields.status).toBe('sterile')
+  })
+
   it('inserts an unknown uuid with decoded colour, grandparents and stats', () => {
     const fresh = observed({ uuid: 'new-uuid', name: 'x', colourId: 33 })
     const { patches } = reconcile(state({ mounts: [] }), 'dragodinde', snap([fresh]), 1, idToName)
