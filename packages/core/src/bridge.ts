@@ -130,3 +130,39 @@ export function bridgeEvents(state: BridgeState, speciesLabel: string): LiveEven
   }
   return events
 }
+
+/** What the app has asked the game to do and the game has not confirmed yet. */
+export interface PendingIntents {
+  /** Mounts with a move queued or in flight. */
+  readonly moving: ReadonlySet<string>
+  /** Game paddocks with a bar change queued or in flight. */
+  readonly barsOf: ReadonlySet<number>
+}
+
+/**
+ * Keep a read from undoing what the player just asked for. The companion reads the game before it
+ * acts, so the read right after a drag still shows the old place: without this the app would snap
+ * the mount back until the move lands. Moving mounts keep their facts but make no location claim;
+ * a paddock with a pending bar change skips its fuel/bars update. Both resume once acked.
+ */
+export function holdIntents(
+  events: ReadonlyArray<LiveEvent>,
+  pending: PendingIntents
+): LiveEvent[] {
+  return events.flatMap((e): LiveEvent[] => {
+    if (e.kind === 'snapshot' && pending.moving.size)
+      return [
+        {
+          ...e,
+          mounts: e.mounts.map((m) => {
+            if (!pending.moving.has(m.uuid)) return m
+            const { enclosIndex: _held, ...rest } = m
+            return rest
+          })
+        }
+      ]
+    if (e.kind === 'fuel' && e.enclosIndex !== undefined && pending.barsOf.has(e.enclosIndex))
+      return []
+    return [e]
+  })
+}

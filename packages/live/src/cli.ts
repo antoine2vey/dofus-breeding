@@ -270,7 +270,12 @@ const runBridge = async () => {
       await backend.ack(inFlight.cmd.id, true).catch(() => {})
       inFlight = null
     } else if (Date.now() > inFlight.deadline) {
-      console.warn(`✗ ${inFlight.label} not observed in time`)
+      const uuid = (inFlight.cmd.payload as { uuid?: string }).uuid
+      const seen = uuid ? state.rides.find((r) => r.uuid === uuid)?.location : undefined
+      console.warn(
+        `✗ ${inFlight.label} not observed in time` +
+          (uuid ? ` (last read: ${seen ? JSON.stringify(seen) : 'not listed'})` : '')
+      )
       await backend.ack(inFlight.cmd.id, false, 'not observed in time').catch(() => {})
       inFlight = null
     }
@@ -281,9 +286,10 @@ const runBridge = async () => {
     const p = cmd.payload as Record<string, unknown>
     if (cmd.kind === 'move' && typeof p.uuid === 'string' && typeof p.destination === 'number') {
       const { uuid, destination } = p as { uuid: string; destination: number }
+      const from = typeof p.from === 'number' ? p.from : undefined
       return {
         label: `move #${cmd.id} ${uuid.slice(0, 8)} → ${destination || 'stable'}`,
-        run: () => moveRide(client, uuid, destination, { dryRun }),
+        run: () => moveRide(client, uuid, destination, { dryRun, ...(from !== undefined ? { from } : {}) }),
         observed: (state: ReadState) => rideIsAt(state, uuid, destination)
       }
     }

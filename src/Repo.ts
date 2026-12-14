@@ -899,24 +899,37 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
      *  destination 0, a bound enclos = its game index. Unbound enclos or unlinked mounts stay
      *  app-only. Only `moveDrago`/`moveMany` call this — reconcile writes locations directly, so a
      *  move the game reported never echoes back as a command. */
-    const queueGameMoves = (ids: ReadonlyArray<number>, enclosId: number | null) =>
+    /** App moves → game moves, for linked mounts. `from` is the enclos each mount left (null =
+     *  étable); it rides along as the game paddock (0 = étable) so the companion can open that
+     *  paddock to find a mount it cannot see. Unbound enclos on either side: app-only. */
+    const queueGameMoves = (
+      moves: ReadonlyArray<{ readonly id: number; readonly from: number | null }>,
+      enclosId: number | null
+    ) =>
       Effect.gen(function* () {
-        if (!ids.length) return
+        if (!moves.length) return
         const uid = yield* requireUserId
-        let destination = 0
-        if (enclosId !== null) {
-          const e = yield* sql<{ game_id: string | null }>`
-            SELECT game_id FROM enclos WHERE id = ${enclosId} AND user_id = ${uid}`
-          const gameId = Number(e[0]?.game_id)
-          if (!Number.isInteger(gameId) || gameId <= 0) return
-          destination = gameId
+        const enclos = yield* sql<{ id: number; game_id: string | null }>`
+          SELECT id, game_id FROM enclos WHERE user_id = ${uid}`
+        const gameOf = (id: number | null): number | undefined => {
+          if (id === null) return 0
+          const g = Number(enclos.find((e) => e.id === id)?.game_id)
+          return Number.isInteger(g) && g > 0 ? g : undefined
         }
-        const rows = yield* sql<{ species: string; game_uuid: string | null }>`
-          SELECT species, game_uuid FROM mount WHERE user_id = ${uid} AND id IN ${sql.in([...ids])}`
+        const destination = gameOf(enclosId)
+        if (destination === undefined) return
+        const fromById = new Map(moves.map((m) => [m.id, m.from]))
+        const rows = yield* sql<{ id: number; species: string; game_uuid: string | null }>`
+          SELECT id, species, game_uuid FROM mount
+          WHERE user_id = ${uid} AND id IN ${sql.in(moves.map((m) => m.id))}`
         for (const r of rows) {
           if (!r.game_uuid) continue
+          const from = gameOf(fromById.get(r.id) ?? null)
           yield* enqueueCommands(normalizeSpecies(r.species), [
-            { kind: 'move', payload: { uuid: r.game_uuid, destination } }
+            {
+              kind: 'move',
+              payload: { uuid: r.game_uuid, destination, ...(from !== undefined ? { from } : {}) }
+            }
           ])
         }
       })
@@ -937,7 +950,8 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
               return Option.none<Mount>()
           }
           yield* sql`UPDATE mount SET enclos_id = ${enclosId} WHERE id = ${id} AND user_id = ${uid}`
-          if (rows[0].enclos_id !== enclosId) yield* queueGameMoves([id], enclosId)
+          if (rows[0].enclos_id !== enclosId)
+            yield* queueGameMoves([{ id, from: rows[0].enclos_id ?? null }], enclosId)
           const after =
             yield* sql<DragoRow>`SELECT * FROM mount WHERE id = ${id} AND user_id = ${uid}`
           return Option.some(mountFromRow(after[0]))
@@ -1015,17 +1029,20 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         Effect.gen(function* () {
           const uid = yield* requireUserId
           const movedIds: number[] = []
+          const moves: Array<{ id: number; from: number | null }> = []
           let skipped = 0
           if (enclosId === null) {
             for (const id of ids) {
               const cur = yield* sql<{
                 id: number
-              }>`SELECT id FROM mount WHERE id = ${id} AND user_id = ${uid}`
+                enclos_id: number | null
+              }>`SELECT id, enclos_id FROM mount WHERE id = ${id} AND user_id = ${uid}`
               if (!cur[0]) continue
               yield* sql`UPDATE mount SET enclos_id = NULL WHERE id = ${id} AND user_id = ${uid}`
               movedIds.push(id)
+              if (cur[0].enclos_id !== null) moves.push({ id, from: cur[0].enclos_id })
             }
-            yield* queueGameMoves(movedIds, null)
+            yield* queueGameMoves(moves, null)
             return { movedIds, skipped }
           }
           const exists = yield* sql<{
@@ -1046,8 +1063,9 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
             yield* sql`UPDATE mount SET enclos_id = ${enclosId} WHERE id = ${id} AND user_id = ${uid}`
             count++
             movedIds.push(id)
+            moves.push({ id, from: cur[0].enclos_id ?? null })
           }
-          yield* queueGameMoves(movedIds, enclosId)
+          yield* queueGameMoves(moves, enclosId)
           return { movedIds, skipped }
         })
       )
@@ -1560,8 +1578,9 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
           payload: string
           state: string
           last_error: string | null
+          created_at: number
         }>`
-          SELECT id, kind, payload, state, last_error FROM live_command
+          SELECT id, kind, payload, state, last_error, created_at FROM live_command
           WHERE user_id = ${uid} AND state = ${state} ORDER BY id DESC LIMIT 100
         `
         return rows

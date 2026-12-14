@@ -8,6 +8,7 @@ import {
   type BridgeState,
   type Deviation,
   bridgeEvents,
+  holdIntents,
   buildName,
   cheptelAccounting,
   expectationsFor,
@@ -904,7 +905,19 @@ const router3 = router2.pipe(
       if (!state || !Array.isArray(state.rides) || !Array.isArray(state.paddocks)) {
         return HttpServerResponse.unsafeJson({ error: 'state required' }, { status: 400 })
       }
-      const events = bridgeEvents(state, SPECIES[species].label)
+      // Commands not yet confirmed: their mounts/paddocks keep the app's word until acked.
+      const open = [...(yield* repo.listCommands('pending')), ...(yield* repo.listCommands('sent'))]
+      const moving = new Set<string>()
+      const barsOf = new Set<number>()
+      // Only recent ones: with no companion executing, a pending command must not freeze a mount.
+      const since = Date.now() - 120_000
+      for (const c of open) {
+        if (c.created_at < since) continue
+        const p = JSON.parse(c.payload) as { uuid?: unknown; paddock?: unknown }
+        if (c.kind === 'move' && typeof p.uuid === 'string') moving.add(p.uuid)
+        if (c.kind === 'focus' && typeof p.paddock === 'number') barsOf.add(p.paddock)
+      }
+      const events = holdIntents(bridgeEvents(state, SPECIES[species].label), { moving, barsOf })
       const result = yield* reconcileEvents(species, events, BRIDGE_CALIBRATION)
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
         {

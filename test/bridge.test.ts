@@ -5,6 +5,7 @@ import {
   type BridgeState,
   BRIDGE_CALIBRATION,
   bridgeEvents,
+  holdIntents,
   readIsComplete,
   type LiveEvent,
   reconcile
@@ -104,6 +105,19 @@ describe('bridgeEvents', () => {
       'Dragodinde'
     ).find((e) => e.kind === 'snapshot')
     expect(snap?.kind === 'snapshot' && snap.partial).toBe(false)
+  })
+
+  it('holds the location of a mount being moved and the bars of a paddock being changed', () => {
+    const moving = ride({ uuid: 'mv', location: { kind: 'paddock', index: 3 } })
+    const events = holdIntents(bridgeEvents(state({ rides: [ride(), moving] }), 'Dragodinde'), {
+      moving: new Set(['mv']),
+      barsOf: new Set([3])
+    })
+    const snap = events.find((e) => e.kind === 'snapshot')
+    const mounts = snap?.kind === 'snapshot' ? snap.mounts : []
+    expect(mounts.find((m) => m.uuid === 'mv')).not.toHaveProperty('enclosIndex')
+    expect(mounts.find((m) => m.uuid !== 'mv')?.enclosIndex).toBeNull() // others untouched
+    expect(events.some((e) => e.kind === 'fuel')).toBe(false)
   })
 
   it('orders enclos tabs, then the herd, then the open paddock — unlocked tabs only', () => {

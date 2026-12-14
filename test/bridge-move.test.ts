@@ -11,32 +11,37 @@ import { withUser } from '../src/tenant.js'
 
 describe('planMove', () => {
   const stable = { inStable: true, inOpenPaddock: false }
-  it('moves a stable ride into the open paddock without selecting anything', () => {
-    expect(planMove({ ...stable, openIndex: 1 }, 1)).toEqual({ kind: 'act', from: 'stable' })
+  const inPaddock = (openIndex: number) => ({ inStable: false, inOpenPaddock: true, openIndex })
+  const hidden = (openIndex?: number) => ({
+    inStable: false,
+    inOpenPaddock: false,
+    ...(openIndex ? { openIndex } : {})
   })
-  it('selects the target paddock first when another one is open', () => {
-    expect(planMove({ ...stable, openIndex: 3 }, 1)).toEqual({
-      kind: 'act',
-      select: 1,
-      from: 'stable'
-    })
+  it('puts a stable ride into the open paddock, or opens the destination first', () => {
+    expect(planMove({ ...stable, openIndex: 1 }, 1)).toEqual({ kind: 'click', from: 'stable' })
+    expect(planMove({ ...stable, openIndex: 3 }, 1)).toEqual({ kind: 'select', paddock: 1 })
   })
-  it('sends a ride of the open paddock back to the stable', () => {
-    expect(planMove({ inStable: false, inOpenPaddock: true, openIndex: 1 }, 0)).toEqual({
-      kind: 'act',
-      from: 'paddock'
-    })
+  it('takes a ride out of the open paddock when it must go anywhere else', () => {
+    expect(planMove(inPaddock(1), 0)).toEqual({ kind: 'click', from: 'paddock' })
+    expect(planMove(inPaddock(1), 2)).toEqual({ kind: 'click', from: 'paddock' })
+  })
+  it('opens the paddock the app says it is in when it cannot be seen', () => {
+    expect(planMove(hidden(1), 0, 3)).toEqual({ kind: 'select', paddock: 3 })
+    expect(planMove(hidden(1), 2, 3)).toEqual({ kind: 'select', paddock: 3 })
+    expect(planMove(hidden(3), 0, 3).kind).toBe('refuse') // already open and still not there
+    expect(planMove(hidden(1), 0).kind).toBe('refuse') // no idea where it is
   })
   it('does nothing when the ride is already there', () => {
     expect(planMove(stable, 0)).toEqual({ kind: 'done' })
-    expect(planMove({ inStable: false, inOpenPaddock: true, openIndex: 2 }, 2)).toEqual({
-      kind: 'done'
-    })
+    expect(planMove(inPaddock(2), 2)).toEqual({ kind: 'done' })
   })
-  it('refuses what it cannot see or would need two hops for', () => {
-    expect(planMove({ inStable: false, inOpenPaddock: false, openIndex: 1 }, 0).kind).toBe('refuse')
-    expect(planMove({ inStable: false, inOpenPaddock: false, openIndex: 1 }, 2).kind).toBe('refuse')
-    expect(planMove({ inStable: false, inOpenPaddock: true, openIndex: 1 }, 2).kind).toBe('refuse')
+  it('a paddock-to-paddock move walks select → out → select → in', () => {
+    // Ride in closed paddock 3, paddock 1 open, going to 2.
+    expect(planMove(hidden(1), 2, 3)).toEqual({ kind: 'select', paddock: 3 })
+    expect(planMove(inPaddock(3), 2, 3)).toEqual({ kind: 'click', from: 'paddock' })
+    expect(planMove({ ...stable, openIndex: 3 }, 2, 3)).toEqual({ kind: 'select', paddock: 2 })
+    expect(planMove({ ...stable, openIndex: 2 }, 2, 3)).toEqual({ kind: 'click', from: 'stable' })
+    expect(planMove(inPaddock(2), 2, 3)).toEqual({ kind: 'done' })
   })
 })
 
@@ -96,8 +101,8 @@ it.effect(
         yield* repo.moveMany([linked.id], null)
 
         const queued = (yield* repo.listCommands('pending')).map((c) => JSON.parse(c.payload))
-        expect(queued).toContainEqual({ uuid: 'game-uuid', destination: 1 })
-        expect(queued).toContainEqual({ uuid: 'game-uuid', destination: 0 })
+        expect(queued).toContainEqual({ uuid: 'game-uuid', destination: 1, from: 0 })
+        expect(queued).toContainEqual({ uuid: 'game-uuid', destination: 0, from: 1 })
         expect(queued.every((q) => q.uuid === 'game-uuid')).toBe(true) // the unlinked one queued nothing
         expect(queued).toHaveLength(2) // the unbound enclos queued nothing
       })

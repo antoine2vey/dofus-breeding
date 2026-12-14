@@ -123,7 +123,8 @@ const readRide = async (
   client: BridgeClient,
   addr: string,
   inOpenPaddock: (uuid: string) => boolean,
-  openIndex: number | undefined
+  openIndex: number | undefined,
+  listedInStable: boolean
 ): Promise<BridgeRide> => {
   const F = LAYOUT.ride
   const o = await client.dump({ addr }, 1)
@@ -139,13 +140,14 @@ const readRide = async (
       }))
     : []
   const parents = [Number(o[F.parentA]) || 0, Number(o[F.parentB]) || 0]
-  const line = enumV(o[F.line])
-  // Membership in the open paddock's own list beats the line flag; a paddock ride we cannot place
-  // stays unnamed rather than being claimed for the étable.
+  // Location = the list the client shows it in. Listed in both (one list is stale for a moment
+  // after a paddock switch): the ride's own line flag decides, which the server's update sets.
+  const inOpen = inOpenPaddock(uuid) && openIndex !== undefined
+  const flag = enumV(o[F.line]) // 0 = stable, 1 = paddock
   const location: BridgeRide['location'] =
-    inOpenPaddock(uuid) && openIndex !== undefined
-      ? { kind: 'paddock', index: openIndex }
-      : line === 0
+    inOpen && (!listedInStable || flag === 1)
+      ? { kind: 'paddock', index: openIndex as number }
+      : listedInStable
         ? { kind: 'stable' }
         : { kind: 'paddock' }
   return {
@@ -195,14 +197,11 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
   const infoAddr = addrOf(ui[U.info])
   const info = infoAddr ? await client.dump({ addr: infoAddr }, 4) : undefined
   const openUuids = new Map<string, string>() // uuid → object address
-  // The open paddock's rides: its BreedingLine (where the client actually lists them), plus
-  // PaddockInfo.rides in case a build fills that one instead.
+  // The open paddock's rides: its BreedingLine, where the client lists them. (PaddockInfo.rides
+  // has always been empty; it is not read, so it can never contribute a stale entry.)
   const paddockLineAddr = addrOf(ui[U.paddock])
   const paddockLine = paddockLineAddr ? await client.dump({ addr: paddockLineAddr }, 3) : undefined
-  const openRideRefs = [
-    ...listItems(paddockLine?.[LAYOUT.line.list]),
-    ...(info ? listItems(info[LAYOUT.info.rides]) : [])
-  ]
+  const openRideRefs = listItems(paddockLine?.[LAYOUT.line.list])
   {
     for (const r of openRideRefs) {
       const a = addrOf(r)
@@ -236,12 +235,12 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
   const rides: BridgeRide[] = []
   for (const item of listItems(list)) {
     const a = addrOf(item)
-    if (a) rides.push(await readRide(client, a, (u) => openUuids.has(u), openIndex))
+    if (a) rides.push(await readRide(client, a, (u) => openUuids.has(u), openIndex, true))
   }
   // A ride listed only by the open paddock (not by the stable line) is still part of the herd.
   const seen = new Set(rides.map((r) => r.uuid))
   for (const [uuid, a] of openUuids)
-    if (!seen.has(uuid)) rides.push(await readRide(client, a, () => true, openIndex))
+    if (!seen.has(uuid)) rides.push(await readRide(client, a, () => true, openIndex, false))
 
   return {
     rides,
@@ -258,6 +257,10 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
 // does. Verified 2026-12-14 stable → paddock (HANDOFF_NATIVE.md §4c). The destination is the open
 // paddock, so a move into another paddock first selects it (PaddockUi.OnPaddockSelected(int)) and
 // re-reads the open index before doing anything else.
+
+/** OnPaddockSelected takes the 0-based tab, not the paddock: tab 2 opened paddock 3, tab 0
+ *  paddock 1 (verified 2026-12-14; the paddock list is loaded within 0.5 s). */
+const tabOf = (paddock: number) => paddock - 1
 
 export const ACTIONS = {
   doubleClick: { klass: 'Core.UILogic.Mount.BreedingLine', method: 'OnDoubleClick', sig: ['mj'] },
@@ -279,25 +282,30 @@ export interface RideWhere {
   readonly openIndex?: number
 }
 
-export type MovePlan =
+export type MoveStep =
   | { readonly kind: 'done' }
   | { readonly kind: 'refuse'; readonly reason: string }
-  | { readonly kind: 'act'; readonly select?: number; readonly from: 'stable' | 'paddock' }
+  | { readonly kind: 'select'; readonly paddock: number }
+  | { readonly kind: 'click'; readonly from: 'stable' | 'paddock' }
 
-/** What it takes to bring a ride to `destination` (0 = stable, n = paddock n). Pure. */
-export function planMove(where: RideWhere, destination: number): MovePlan {
-  if (destination === 0) {
-    if (where.inStable) return { kind: 'done' }
-    if (where.inOpenPaddock) return { kind: 'act', from: 'paddock' }
-    return { kind: 'refuse', reason: 'not in the stable nor the open paddock — open its paddock' }
+/**
+ * The next single step towards `destination` (0 = stable, n = paddock n). Pure. A ride is only
+ * visible in the stable or the open paddock, so: open the paddock it is in (`from`, the app's
+ * word for where it was) when it cannot be seen, take it out to the stable when it sits in the
+ * wrong paddock, open the destination, and double-click it in.
+ */
+export function planMove(where: RideWhere, destination: number, from?: number): MoveStep {
+  const open = where.openIndex
+  if (where.inOpenPaddock) {
+    if (destination !== 0 && open === destination) return { kind: 'done' }
+    return { kind: 'click', from: 'paddock' } // out to the stable, whatever comes next
   }
-  if (where.inOpenPaddock && where.openIndex === destination) return { kind: 'done' }
-  if (where.inOpenPaddock)
-    return { kind: 'refuse', reason: `in paddock ${where.openIndex}: send it to the stable first` }
-  if (!where.inStable) return { kind: 'refuse', reason: 'not found in the stable nor the open paddock' }
-  return where.openIndex === destination
-    ? { kind: 'act', from: 'stable' }
-    : { kind: 'act', select: destination, from: 'stable' }
+  if (where.inStable) {
+    if (destination === 0) return { kind: 'done' }
+    return open === destination ? { kind: 'click', from: 'stable' } : { kind: 'select', paddock: destination }
+  }
+  if (from !== undefined && from > 0 && from !== open) return { kind: 'select', paddock: from }
+  return { kind: 'refuse', reason: 'not in the stable nor the open paddock' }
 }
 
 interface Located {
@@ -306,6 +314,10 @@ interface Located {
   readonly paddockLine?: string
   readonly ride?: { readonly line: 'stable' | 'paddock'; readonly addr: string }
 }
+
+/** Ride object address → uuid, so finding a ride again costs a list read, not a read per ride.
+ *  Always confirmed on the object before use: an address can be reused after a collection. */
+const uuidAt = new Map<string, string>()
 
 /** Find one ride (by uuid) in the stable line and the open paddock's line. */
 async function locate(client: BridgeClient, uuid: string): Promise<Located> {
@@ -321,11 +333,22 @@ async function locate(client: BridgeClient, uuid: string): Promise<Located> {
   const scan = async (lineAddr: string | undefined) => {
     if (!lineAddr) return undefined
     const line = await client.dump({ addr: lineAddr }, 3)
-    for (const item of listItems(line[LAYOUT.line.list])) {
-      const a = addrOf(item)
-      if (!a) continue
+    const addrs = listItems(line[LAYOUT.line.list])
+      .map(addrOf)
+      .filter((a): a is string => !!a)
+    // Known addresses first (one call to confirm), then the unknown ones (one call each, cached).
+    for (const a of addrs)
+      if (uuidAt.get(a) === uuid) {
+        const o = await client.dump({ addr: a }, 1)
+        if (o[LAYOUT.ride.uuid] === uuid) return a
+        uuidAt.delete(a)
+      }
+    for (const a of addrs) {
+      if (uuidAt.has(a)) continue
       const o = await client.dump({ addr: a }, 1)
-      if (o[LAYOUT.ride.uuid] === uuid) return a
+      const u = o[LAYOUT.ride.uuid]
+      if (typeof u === 'string') uuidAt.set(a, u)
+      if (u === uuid) return a
     }
     return undefined
   }
@@ -355,58 +378,78 @@ export interface MoveOutcome {
 }
 
 /**
- * Carry out one move. Makes at most two calls (select, then double-click) and stops at the first
- * sign that the client is not in the expected state. Never passes null; the only object argument
- * is a ride object just read from the client's own list.
+ * Carry out one move, one step at a time (planMove), re-reading the client between steps: at most
+ * select → take out → select → put in. After a double-click that is not the last, waits until the
+ * client lists the ride elsewhere before going on, so a slow server never earns a second click.
+ * Never passes null; the only object argument is a ride object just read from the client's list.
  */
 export async function moveRide(
   client: BridgeClient,
   uuid: string,
   destination: number,
-  opts: { dryRun?: boolean; settleMs?: number } = {}
+  opts: { dryRun?: boolean; settleMs?: number; from?: number } = {}
 ): Promise<MoveOutcome> {
   const calls: Array<{ what: string; result: unknown }> = []
+  const selected = new Set<number>()
   let loc = await locate(client, uuid)
-  const plan = planMove(loc.where, destination)
-  if (plan.kind === 'done') return { ok: true, already: true, calls }
-  if (plan.kind === 'refuse') return { ok: false, error: plan.reason, calls }
-  if (opts.dryRun)
-    return { ok: true, calls: [{ what: `dry: ${JSON.stringify(plan)}`, result: null }] }
+  for (let i = 0; i < 6; i++) {
+    const step = planMove(loc.where, destination, opts.from)
+    if (step.kind === 'done') return i === 0 ? { ok: true, already: true, calls } : { ok: true, calls }
+    if (step.kind === 'refuse') return { ok: false, error: step.reason, calls }
+    if (opts.dryRun) return { ok: true, calls: [{ what: `dry: next ${JSON.stringify(step)}`, result: null }] }
 
-  if (plan.select !== undefined) {
-    const a = ACTIONS.selectPaddock
+    if (step.kind === 'select') {
+      if (selected.has(step.paddock))
+        return { ok: false, error: `paddock ${step.paddock} already selected once`, calls }
+      selected.add(step.paddock)
+      const a = ACTIONS.selectPaddock
+      const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [tabOf(step.paddock)] })
+      calls.push({ what: `${a.method}(paddock ${step.paddock})`, result: r })
+      if (r.ok !== true) return { ok: false, error: `select paddock ${step.paddock} failed`, calls }
+      await sleep(opts.settleMs ?? 800)
+      loc = await locate(client, uuid)
+      if (loc.where.openIndex !== step.paddock)
+        return { ok: false, error: `paddock ${step.paddock} did not open (open: ${loc.where.openIndex})`, calls }
+      continue
+    }
+
+    const ride = loc.ride
+    const lineAddr = step.from === 'stable' ? loc.stableLine : loc.paddockLine
+    if (!ride || ride.line !== step.from || !lineAddr)
+      return { ok: false, error: `ride no longer in the ${step.from} list`, calls }
+    const d = ACTIONS.doubleClick
     const r = await client.rpc({
       cmd: 'call',
-      klass: a.klass,
-      method: a.method,
+      klass: d.klass,
+      method: d.method,
+      this: lineAddr,
       argc: 1,
-      sig: a.sig,
-      args: [plan.select]
+      sig: d.sig,
+      args: [{ obj: ride.addr }]
     })
-    calls.push({ what: `${a.method}(${plan.select})`, result: r })
-    if (r.ok !== true) return { ok: false, error: `select paddock ${plan.select} failed`, calls }
-    await sleep(opts.settleMs ?? 800)
-    loc = await locate(client, uuid)
-    if (loc.where.openIndex !== plan.select)
-      return { ok: false, error: `paddock ${plan.select} did not open (open: ${loc.where.openIndex})`, calls }
+    calls.push({ what: `${d.method}(${uuid.slice(0, 8)}) on ${step.from}`, result: r })
+    if (r.ok !== true) return { ok: false, error: 'double-click call failed', calls }
+    // Wait until the client lists it on the other side before planning on. Right after a paddock
+    // switch the client has been seen to drop the ride from one list without adding it to the
+    // other until the lists reload: if it is in neither, reselect the open paddock once.
+    const other = step.from === 'stable' ? 'paddock' : 'stable'
+    let refreshed = false
+    let landed = false
+    for (let t = 0; t < 16 && !landed; t++) {
+      await sleep(500)
+      loc = await locate(client, uuid)
+      landed = loc.ride?.line === other
+      if (!landed && !loc.ride && t >= 5 && !refreshed && loc.where.openIndex !== undefined) {
+        refreshed = true
+        const a = ACTIONS.selectPaddock
+        const rr = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [tabOf(loc.where.openIndex)] })
+        calls.push({ what: `${a.method}(paddock ${loc.where.openIndex}) to reload the lists`, result: rr })
+        await sleep(opts.settleMs ?? 800)
+      }
+    }
+    if (!landed) return { ok: false, error: `double-clicked but never listed in the ${other}`, calls }
   }
-
-  const ride = loc.ride
-  const lineAddr = plan.from === 'stable' ? loc.stableLine : loc.paddockLine
-  if (!ride || ride.line !== plan.from || !lineAddr)
-    return { ok: false, error: `ride no longer in the ${plan.from} list`, calls }
-  const d = ACTIONS.doubleClick
-  const r = await client.rpc({
-    cmd: 'call',
-    klass: d.klass,
-    method: d.method,
-    this: lineAddr,
-    argc: 1,
-    sig: d.sig,
-    args: [{ obj: ride.addr }]
-  })
-  calls.push({ what: `${d.method}(${uuid.slice(0, 8)}) on ${plan.from}`, result: r })
-  return r.ok === true ? { ok: true, calls } : { ok: false, error: 'double-click call failed', calls }
+  return { ok: false, error: 'too many steps', calls }
 }
 
 /** Does a bridge read show the ride at `destination`? Undefined when the read cannot tell
@@ -468,7 +511,7 @@ export async function setFocus(
     if (opts.dryRun)
       return { ok: true, calls: [{ what: `dry: select ${paddock}, then set ${want}`, result: null }] }
     const a = ACTIONS.selectPaddock
-    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [paddock] })
+    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [tabOf(paddock)] })
     calls.push({ what: `${a.method}(${paddock})`, result: r })
     if (r.ok !== true) return { ok: false, error: `select paddock ${paddock} failed`, calls }
     await sleep(opts.settleMs ?? 800)
