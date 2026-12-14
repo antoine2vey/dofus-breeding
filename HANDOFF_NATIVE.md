@@ -246,6 +246,47 @@ read a method; name call targets by indexing `methodinfo` code addresses of the 
 Throttle: every bridge command is one TCP connection, and a few thousand in a burst exhaust
 Windows ephemeral ports (`EADDRINUSE`) for ~2 minutes.
 
+## 4d. The two-way loop, as wired (2026-12-14, bridge only)
+
+Everything below runs in `dd-live --bridge --execute`; each action was verified live on this
+client and is confirmed by a later read before the command is acked.
+
+| App action | Queued command | Client calls (on `PaddockUi` unless noted) |
+|---|---|---|
+| Move a linked mount (drag, bulk move) | `move {uuid, destination, from}` (0 = étable) | step by step: `OnPaddockSelected(tab)`, `BreedingLine.OnDoubleClick(mj)` on `paddock` (out) / `m_stable` (in) |
+| Change a bound enclos's bars | `focus {paddock, bars}` | `OnGaugeClicked(PaddockGauge)` for each bar that differs |
+| Rename a linked mount (or a convention rename) | `rename {uuid, name}` | `RideRenameUi.Init(BreedingLineType, uuid, current)`, `Init(text)`, `Validate()` |
+
+Facts established on the way:
+
+- **`OnPaddockSelected` takes the 0-based tab**, not the paddock (tab 2 opened paddock 3). The
+  paddock line is reloaded within 0.5 s.
+- **Paddock counts:** `ffy.<dvbn>` is `Dictionary<int,int>` paddock → mounts, for every paddock
+  (verified 1 → 2 on a move). With it the read knows when it is the whole herd (all closed paddocks
+  empty, the open one matching its list): snapshots are then complete and a linked mount absent
+  from two of them is flagged `gone` (UI: "plus en jeu"). The client holds no rides of closed
+  paddocks (all 102 `mj` instances are copies of the 68 listed).
+- **Bars, measured** (each switched on alone, mounts watched, +20 a 10 s tick, fuel drained the
+  same): `PaddockGauge` 1 Slapper = serenity−, 2 Patter = serenity+, 3 Blaster = endurance (only
+  while serenity < 0), 4 DrinkingTrough = maturité, 5 DragoButt = amour, 6 Feeder = XP (+30). The
+  bridge reports kind = enum − 1 and reconciles with `BRIDGE_CALIBRATION`; the packet calibration
+  is a different numbering and the old "enum = protocol kind + 1" inference was wrong.
+- **`OnGaugeClicked(g)`** looks `g` up in `PaddockInfo.activeGauges` (+0x2b0 → +0x20) and sends
+  enable or disable to the server; the server's reply updates the list (up to ~10 s).
+- **Rename window:** the 3-arg `RideRenameUi.Init(source, rideId, name)` sets `m_source` (+0x130)
+  and `m_rideId` (+0x138); `Validate` sends `(source, rideId, input text)`. One instance stays alive
+  after the first rename of the session; the companion refuses if there is none.
+- **A paddock switch can leave the lists inconsistent for a moment** (a ride taken out right after
+  a select was dropped from the paddock list before it appeared in the stable list, and once sat in
+  both). The read places a ride by list membership, and by its line flag `dfjw` only when it is in
+  both; the mover waits for each landing and reselects the open paddock once if the ride is in
+  neither list.
+- **Pending commands hold the app's word:** the companion reads before it acts, so a bridge read
+  skips the location of a mount with a move pending, the name of one with a rename pending, and
+  the bars of a paddock with a bar change pending (commands younger than 2 minutes only).
+- RPC budget: finding a ride again uses an address → uuid cache confirmed on the object; a full
+  read is still one call per ride, so keep the poll at 5 s.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /
@@ -283,22 +324,12 @@ Windows ephemeral ports (`EADDRINUSE`) for ~2 minutes.
 
 ## 7. Do this next, in order
 
-0. **Read path done** (§4b). Run the three checks in §4b, then keep `LAYOUT` current.
-1. **Finish the module write path**: find what *opens* the rename dialog for a uuid (§5 gap), then
-   the bar/gauge toggle (around `PaddockUi.OnGaugeClicked`, `PaddockGauge`, service methods
-   `fsm`/`jcu`/`jdk`/`dvc`/`dkg`/`bdvb` — all take a `PaddockGauge`). Prefer primitive-only
-   signatures. Wording for anything user-facing: `HANDOFF_CLAUDE.md` §1–2.
-2. **Map ride → name**: done for reading (§4b: `mj` carries uuid + name). For writing, find which
-   handle `bdva` really takes (see the correction in §4b).
-3. **Teach the companion the module**: moves done (§4c, `--bridge --execute`); rename and feed
-   remain. a `module` transport next to `replay`/`proxy` in
-   `packages/live` (JSON-RPC client, same lease → encode → call → verify → ack loop that already
-   exists). Keep the existing per-kind brakes, the inter-call gap and the "human is acting" pause.
-4. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`); the
-   bridge's `dfjz` feeds the same flag.
-5. **Fuel**: find how a feed item is used; it is the last missing step. Then wire `extract`.
-6. Keep the relay in working order as the fallback — but expect to spend more time on it than on the
-   module (it dies with the client and swallows packets while dead).
+0. Read path, whole-herd detection, moves (any paddock), bars and renames are done (§4b–§4d).
+1. **Feed (refill a bar with an item)**: `PaddockGaugeFillUi`, `FillGaugeItemData`,
+   `ConsumptionResult` are the leads; it spends inventory items, so test with one small item.
+2. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`).
+3. **Breeding / births** arrive as new rides in the read (parents included); nothing to call.
+4. Keep the relay in working order as the fallback (it dies with the client).
 
 ## 8. Open questions
 

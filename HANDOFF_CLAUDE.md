@@ -103,7 +103,9 @@ move — see `HANDOFF_NATIVE.md` §4c. The verified move is
 `BreedingLine.OnDoubleClick(mj)` on `PaddockUi.m_stable` (into the open paddock) or
 `PaddockUi.paddock` (back to the étable) with the ride object as `{"obj": …}`. It is wired: an app
 move of a linked mount queues a game move, and `dd-live --bridge --execute` performs and verifies it
-(`HANDOFF_NATIVE.md` §4c).
+(`HANDOFF_NATIVE.md` §4c). Since then bars (`OnGaugeClicked`) and renames (`RideRenameUi`) are wired
+the same way, moves work between any paddocks, and whole-herd reads flag mounts that left the game
+— the full table is `HANDOFF_NATIVE.md` §4d.
 
 Move (superseded) — `Core.UILogic.Breeding.PaddockUi`, field `m_breedingService` (type `ffy`):
 
