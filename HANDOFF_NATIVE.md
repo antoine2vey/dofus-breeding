@@ -305,9 +305,15 @@ Facts established on the way:
   The `instances` command's "first" pointer was garbage. The rename window is destroyed the same
   way: the opener above creates a new one.
 - **Paddock ride uuids are re-issued** when the breeding window is reopened (same name, colour,
-  level, XP; new `dfjm`); stable rides kept theirs. Reconcile relinks an unknown uuid to the one
-  linked mount with identical name/colour/sex/level/XP not listed under its old uuid (`relink`
-  patch) instead of inserting a duplicate.
+  level, XP; new `dfjm`); stable rides kept theirs within a session, but the scratch DB still held
+  66 stable rows under uuids from an earlier session: their twins were inserted, and once reads
+  were whole-herd the old rows were flagged "plus en jeu" (cleaned 2026-12-14). Rule now
+  (`reconcile`, the relink plan): an unknown uuid never becomes a row while a linked mount of the
+  same name/colour/sex is unlisted. Equal level+XP pairs at once; in a whole-herd read the rest pair
+  in level/XP order (XP never drops, so an old row pairs only with one at or above it); in a
+  partial read it is held back (`unmatched`) until a whole-herd read. A relinked row is revived
+  if it was gone and never counted missed. Tests: `test/bridge.test.ts` "a re-issued uuid never
+  becomes a duplicate row".
 - RPC budget: finding a ride again uses an address → uuid cache confirmed on the object; a full
   read is still one call per ride, so keep the poll at 5 s.
 

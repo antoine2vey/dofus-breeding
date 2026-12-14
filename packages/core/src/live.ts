@@ -328,25 +328,78 @@ export function reconcile(
   )
   const relinked = new Set<number>()
   /**
-   * The client re-issues uuids for paddock rides when the breeding window is reopened (seen
-   * 2026-12-14: same name, colour, level and XP, new uuid). An unknown uuid whose facts match
-   * exactly one linked mount that this event does not list under its old uuid is that mount.
-   * Level and XP must both be known and equal — XP alone is close to unique in a herd.
+   * Unknown uuids that are a mount we already have. The client re-issues uuids (seen 2026-12-14:
+   * paddock rides when the breeding window is reopened, and the whole stable between sessions —
+   * which once left 66 duplicate rows, the old ones flagged "plus en jeu"). An unknown uuid must
+   * never become a new row while it may be one of ours, so before any insert:
+   * - candidates are linked mounts of the same species, name, colour and sex that this event does
+   *   not list under their own uuid (gone ones included: that is how they come back);
+   * - a candidate with equal level and XP (both known) pairs with it when it is the only one;
+   * - in a whole-herd read every candidate is truly unlisted, so the rest pair in level/XP order —
+   *   XP never goes down, so an old row pairs only with a new one at or above it;
+   * - in a partial read a candidate may just sit in a paddock we did not see: an unknown uuid that
+   *   still has one is held back (unmatched) until a whole-herd read settles it.
+   * Only an unknown uuid with no candidate left is inserted.
    */
-  const relinkFor = (m: ObservedMount, colour: string | undefined): LiveMount | undefined => {
-    if (m.level === undefined || m.xp === undefined || !colour) return undefined
-    const hits = state.mounts.filter(
-      (k) =>
-        k.gameUuid &&
-        !listed.has(k.gameUuid) &&
-        !relinked.has(k.id) &&
-        k.name === m.name &&
-        k.colour === colour &&
-        k.sex === m.sex &&
-        k.level === m.level &&
-        k.xp === m.xp
-    )
-    return hits.length === 1 ? hits[0] : undefined
+  const relinkPlan = new Map<string, LiveMount>()
+  const heldBack = new Set<string>()
+  {
+    const complete = event.kind === 'snapshot' && !event.partial
+    const observed =
+      event.kind === 'snapshot' ? event.mounts : event.kind === 'tick' ? [event.mount] : []
+    const twinKey = (name: string, colour: string, sex: string) =>
+      `${name}\u0000${colour}\u0000${sex}`
+    const fresh = new Map<string, Array<{ m: ObservedMount }>>()
+    for (const m of observed) {
+      if (byUuid.has(m.uuid)) continue
+      const { colour } = resolveColor(species, m.colourId, m.parentColourIds, m.name, idToName)
+      if (!colour) continue
+      const k = twinKey(m.name, colour, m.sex)
+      fresh.set(k, [...(fresh.get(k) ?? []), { m }])
+    }
+    const olds = new Map<string, LiveMount[]>()
+    for (const k of state.mounts) {
+      if (!k.gameUuid || listed.has(k.gameUuid) || k.species !== species) continue
+      const key = twinKey(k.name, k.colour, k.sex)
+      if (fresh.has(key)) olds.set(key, [...(olds.get(key) ?? []), k])
+    }
+    const known = (n: number | null | undefined): n is number => typeof n === 'number'
+    const rank = (a: { level?: number | null; xp?: number | null }) =>
+      (known(a.level) ? a.level : -1) * 1e12 + (known(a.xp) ? a.xp : -1)
+    for (const [key, news] of fresh) {
+      let left = olds.get(key) ?? []
+      if (!left.length) continue
+      let rest: ObservedMount[] = []
+      for (const { m } of news) {
+        const same = left.filter(
+          (o) => known(m.level) && known(m.xp) && o.level === m.level && o.xp === m.xp
+        )
+        if (same.length === 1) {
+          relinkPlan.set(m.uuid, same[0])
+          left = left.filter((o) => o !== same[0])
+        } else rest.push(m)
+      }
+      if (complete) {
+        rest = [...rest].sort((a, b) => rank(a) - rank(b))
+        const unpaired: ObservedMount[] = []
+        for (const m of rest) {
+          const fits = left
+            .filter((o) =>
+              known(m.level) && known(m.xp) && known(o.level) && known(o.xp)
+                ? o.level <= m.level && o.xp <= m.xp
+                : left.length === 1 && rest.length === 1
+            )
+            .sort((a, b) => rank(a) - rank(b))
+          if (fits[0]) {
+            relinkPlan.set(m.uuid, fits[0])
+            left = left.filter((o) => o !== fits[0])
+          } else unpaired.push(m)
+        }
+        rest = unpaired
+      } else if (left.length) {
+        for (const m of rest) heldBack.add(m.uuid)
+      }
+    }
   }
 
   const observe = (m: ObservedMount, enclosId?: number | null) => {
@@ -358,8 +411,15 @@ export function reconcile(
       m.name,
       idToName
     )
+    if (!known && heldBack.has(m.uuid)) {
+      unmatched.push({
+        uuid: m.uuid,
+        reason: 'maybe a re-issued uuid: waiting for a whole-herd read'
+      })
+      return
+    }
     if (!known) {
-      const again = relinkFor(m, colour)
+      const again = relinkPlan.get(m.uuid)
       if (again) {
         relinked.add(again.id)
         byUuid.set(m.uuid, again)
@@ -435,7 +495,7 @@ export function reconcile(
         observe(m, where)
       }
       for (const known of event.partial ? [] : state.mounts) {
-        if (!known.gameUuid || seen.has(known.gameUuid)) continue
+        if (!known.gameUuid || seen.has(known.gameUuid) || relinked.has(known.id)) continue
         // Never seen in any snapshot since linking = still fresh; count only real disappearances.
         const missed = known.missed + 1
         if (missed >= MISS_LIMIT && !known.gone) {

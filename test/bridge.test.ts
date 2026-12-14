@@ -288,33 +288,152 @@ it.effect(
     )
 )
 
-it.effect('bridge ingest: a paddock ride re-issued under a new uuid is relinked, not duplicated', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const ingest = (s: BridgeState) =>
-        Effect.gen(function* () {
-          for (const event of bridgeEvents(s, 'Dragodinde')) {
-            const live = { ...(yield* repo.liveStateFor('dragodinde')), calibration: CALIBRATION }
-            const res = reconcile(live, 'dragodinde', event, Date.now(), (id) =>
-              colourIdToName('dragodinde', id)
-            )
-            yield* repo.applyLivePatches('dragodinde', res.patches)
-          }
-        })
-      const inPen = ride({ uuid: 'old-uuid', location: { kind: 'paddock', index: 3 } })
-      yield* ingest(state({ rides: [inPen] }))
-      const before = yield* repo.allMounts
-      // The breeding window was reopened: same mount, new uuid.
-      yield* ingest(state({ rides: [{ ...inPen, uuid: 'new-uuid' }] }))
-      const after = yield* repo.allMounts
-      expect(after).toHaveLength(before.length)
-      expect(after.find((m) => m.gameUuid === 'new-uuid')?.id).toBe(
-        before.find((m) => m.gameUuid === 'old-uuid')?.id
-      )
-      // A twin listed next to it (both uuids in one read) is a different mount: inserted.
-      yield* ingest(state({ rides: [{ ...inPen, uuid: 'new-uuid' }, { ...inPen, uuid: 'twin' }] }))
-      expect(yield* repo.allMounts).toHaveLength(before.length + 1)
-    })
-  )
+it.effect(
+  'bridge ingest: a paddock ride re-issued under a new uuid is relinked, not duplicated',
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = (s: BridgeState) =>
+          Effect.gen(function* () {
+            for (const event of bridgeEvents(s, 'Dragodinde')) {
+              const live = { ...(yield* repo.liveStateFor('dragodinde')), calibration: CALIBRATION }
+              const res = reconcile(live, 'dragodinde', event, Date.now(), (id) =>
+                colourIdToName('dragodinde', id)
+              )
+              yield* repo.applyLivePatches('dragodinde', res.patches)
+            }
+          })
+        const inPen = ride({ uuid: 'old-uuid', location: { kind: 'paddock', index: 3 } })
+        yield* ingest(state({ rides: [inPen] }))
+        const before = yield* repo.allMounts
+        // The breeding window was reopened: same mount, new uuid.
+        yield* ingest(state({ rides: [{ ...inPen, uuid: 'new-uuid' }] }))
+        const after = yield* repo.allMounts
+        expect(after).toHaveLength(before.length)
+        expect(after.find((m) => m.gameUuid === 'new-uuid')?.id).toBe(
+          before.find((m) => m.gameUuid === 'old-uuid')?.id
+        )
+        // A twin listed next to it (both uuids in one read) is a different mount: inserted.
+        yield* ingest(
+          state({
+            rides: [
+              { ...inPen, uuid: 'new-uuid' },
+              { ...inPen, uuid: 'twin' }
+            ]
+          })
+        )
+        expect(yield* repo.allMounts).toHaveLength(before.length + 1)
+      })
+    )
 )
+
+describe('bridge ingest: a re-issued uuid never becomes a duplicate row', () => {
+  const ingestWith = (repo: Effect.Effect.Success<typeof Repo>) => (s: BridgeState) =>
+    Effect.gen(function* () {
+      for (const event of bridgeEvents(s, 'Dragodinde')) {
+        const live = { ...(yield* repo.liveStateFor('dragodinde')), calibration: CALIBRATION }
+        const res = reconcile(live, 'dragodinde', event, Date.now(), (id) =>
+          colourIdToName('dragodinde', id)
+        )
+        yield* repo.applyLivePatches('dragodinde', res.patches)
+      }
+    })
+  const empty = [1, 2, 3, 4].map((index) => ({ index, count: 0 }))
+  const busy = empty.map((p) => (p.index === 2 ? { ...p, count: 1 } : p))
+  // Three namesakes (the naming convention repeats names), told apart only by XP.
+  const herd = [
+    ride({ uuid: 'a1', xp: 90960 }),
+    ride({ uuid: 'a2', xp: 92190, level: 76 }),
+    ride({ uuid: 'a3', xp: 95000, level: 76 })
+  ]
+  const ids = (repo: Effect.Effect.Success<typeof Repo>) =>
+    Effect.map(
+      repo.allMounts,
+      (ms) =>
+        Object.fromEntries(ms.map((m) => [m.gameUuid, { id: m.id, gone: !!m.gone }])) as Record<
+          string,
+          { id: number; gone: boolean }
+        >
+    )
+
+  it.effect('the whole stable re-issued at once, XP grown meanwhile: same rows, none gone', () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = ingestWith(repo)
+        yield* ingest(state({ rides: herd, paddockCounts: empty }))
+        const before = yield* ids(repo)
+        // New session: every uuid changed, and one mount gained XP in between.
+        const again = [
+          { ...herd[0], uuid: 'b1', xp: 91500 },
+          { ...herd[1], uuid: 'b2' },
+          { ...herd[2], uuid: 'b3' }
+        ]
+        for (let i = 0; i < 3; i++) yield* ingest(state({ rides: again, paddockCounts: empty }))
+        const after = yield* ids(repo)
+        expect(Object.keys(after).sort()).toEqual(['b1', 'b2', 'b3'])
+        expect(after.b1.id).toBe(before.a1.id)
+        expect(after.b2.id).toBe(before.a2.id)
+        expect(after.b3.id).toBe(before.a3.id)
+        expect(Object.values(after).some((m) => m.gone)).toBe(false)
+      })
+    )
+  )
+
+  it.effect(
+    'a partial read holds an unsure new uuid back; the next whole-herd read relinks it',
+    () =>
+      provide(
+        Effect.gen(function* () {
+          const repo = yield* Repo
+          const ingest = ingestWith(repo)
+          yield* ingest(state({ rides: herd, paddockCounts: empty }))
+          const before = yield* ids(repo)
+          // a1 re-issued with more XP; a closed paddock holds a mount, so the read is partial.
+          const moved = [{ ...herd[0], uuid: 'b1', xp: 91500 }, herd[1], herd[2]]
+          yield* ingest(state({ rides: moved, paddockCounts: busy }))
+          expect(Object.keys(yield* ids(repo)).sort()).toEqual(['a1', 'a2', 'a3'])
+          yield* ingest(state({ rides: moved, paddockCounts: empty }))
+          const after = yield* ids(repo)
+          expect(Object.keys(after).sort()).toEqual(['a2', 'a3', 'b1'])
+          expect(after.b1.id).toBe(before.a1.id)
+        })
+      )
+  )
+
+  it.effect('a mount flagged gone that comes back under a new uuid revives its row', () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = ingestWith(repo)
+        yield* ingest(state({ rides: herd, paddockCounts: empty }))
+        const before = yield* ids(repo)
+        for (let i = 0; i < 2; i++)
+          yield* ingest(state({ rides: herd.slice(1), paddockCounts: empty }))
+        expect((yield* ids(repo)).a1.gone).toBe(true)
+        yield* ingest(
+          state({ rides: [{ ...herd[0], uuid: 'b1' }, ...herd.slice(1)], paddockCounts: empty })
+        )
+        const after = yield* ids(repo)
+        expect(after.b1).toEqual({ id: before.a1.id, gone: false })
+        expect(Object.keys(after)).toHaveLength(3)
+      })
+    )
+  )
+
+  it.effect('a real newcomer (XP below every missing namesake) is still inserted', () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = ingestWith(repo)
+        yield* ingest(state({ rides: herd, paddockCounts: empty }))
+        // a3 sold; a newborn namesake appears: it cannot be a3 (XP never goes down).
+        const baby = ride({ uuid: 'baby', level: 1, xp: 0 })
+        yield* ingest(state({ rides: [herd[0], herd[1], baby], paddockCounts: empty }))
+        const after = yield* ids(repo)
+        expect(Object.keys(after).sort()).toEqual(['a1', 'a2', 'a3', 'baby'])
+      })
+    )
+  )
+})
