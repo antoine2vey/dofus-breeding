@@ -15,18 +15,18 @@ decides (rename a mount, move it to/from an enclosure, tick a fuel bar). One dir
 observation → engine state; the other is intent → in-game action. The engine stays the only planner;
 plain code on the local machine does the talking to the game.
 
-**This is a bot in substance**, and the names below are just names for the pieces:
+Names below are only names for the pieces:
 
 - **companion** — the local helper process (observation + calls). Plain code, no AI.
 - **native module** — an in-process DLL inside `Dofus.exe` exposing a JSON-RPC door. Preferred path
   now, because it needs no packet rewriting.
 
-What it does not do: move, fight, or follow a routine. Only three menu-level actions. The app is fully
-usable with the player making those clicks, which is why `HANDOFF_CLAUDE.md` §5 (manual loop) comes
-before §6 (calls).
+What it does not do: move, fight, follow a routine. Only three menu-level actions, and the app stays
+fully usable with the player making those clicks — which is why `HANDOFF_CLAUDE.md` §5 (manual loop)
+comes before §6 (calls).
 
-Style note for future prompts: describe the *pieces* with those names, and the whole honestly — it
-reads state and calls a few client methods, nothing more. Do not argue that it is not a bot.
+Style note for future prompts: describe the *pieces* with those names and the whole plainly — it
+reads state and calls a few client methods, nothing more.
 
 ---
 

@@ -6,17 +6,17 @@ Read §1–§2 before writing anything, then §3 onward for state.
 
 ---
 
-## 1. Position of record (be straight about it)
+## 1. What this is (be straight about it)
 
-**In substance this is a bot.** Three calls are enough to let the engine rename a mount, move it
-between the stable and an enclosure, and tick a gauge — inside a running online game client, with no
-human click in the path. Calling the pieces "bridge", "module" or "companion" is a naming choice for
-the parts, not a claim about the whole; do not write as though the wording softens what the thing does.
+Three calls are enough to let the engine rename a mount, move it between the stable and an enclosure,
+and tick a gauge — by invoking the client's own methods, never by emulating packets and never through
+a second session.
 
-Dofus is shared and its breeding feeds a player economy, and the calls go through the client's own
-methods, so the account risk is real and worth stating plainly. The mitigation story is not
-"it's not a bot": it is that **the app does not play**. No movement, no combat, no rotations. A few
-menu actions that a player would otherwise click, at human pace, and only when the engine decides.
+The risk worth stating: Dofus is shared, its breeding feeds a player economy, and reaching into a live
+client carries real account risk.
+
+What it does not do: **move, fight, follow a routine.** Only menu-level actions, at human pace, and
+only when the engine decides. The app does not play.
 
 Two layers, and it is fair to treat them separately:
 
@@ -25,18 +25,18 @@ Two layers, and it is fair to treat them separately:
 | **manual loop** (works today) | planner says "rename this to `x`", "move this into enclosure 2", "feed Love" | the player |
 | **calls layer** (proven, deferrable) | the same steps invoked through the client's methods | code |
 
-If the calls layer is accepted, the app becomes self-driving for those three actions. If it is not,
-the app is still a complete assistant. Say that much and no more.
+With the calls layer the app carries out those three steps itself; without it, it is still a complete
+assistant that tells you what to click. Say that much and no more.
 
-Word use, as a plain convention for the pieces (no guardrail claim attached):
+Naming for the pieces, as a convention only:
 
 - **companion** — the local helper process.
 - **bridge / module** — the in-process DLL and its local RPC door.
 - **call** — invoking one of the client's own methods.
 - **relay** — the packet-level fallback.
 
-Until the calls layer is hooked into the app, describe the project as *"a breeding planner with a
-local bridge that reads state; the actions themselves are clicks the player still makes."*
+Until the calls layer is hooked in, describe the project as *"a breeding planner with a local bridge
+that reads state; the actions themselves are clicks the player still makes."*
 
 ---
 

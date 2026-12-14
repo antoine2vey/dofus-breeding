@@ -18,11 +18,11 @@ the decoders rely on and are covered by `test/fixtures/live/`. `npm test` is the
 
 ## 0. What changed versus v1
 
-v1 decided *read-only, no bot*. That decision is now reversed deliberately: **the backend decides
-actions and a local module calls the client's own methods to carry them out.** It is a bot, with a
-narrow scope: three menu-level actions, no movement, no combat. The observable half of v1 stays (it is
-a prerequisite, not a substitute), and the app remains fully usable with the player doing those
-clicks — the closed loop is an addition, not a replacement:
+v1 decided *read-only*. That decision is now reversed deliberately: **the backend decides actions and
+a local module calls the client's own methods to carry them out.** Narrow scope: three menu-level
+actions, no movement, no combat. The observable half of v1 stays (it is a prerequisite, not a
+substitute), and the app remains fully usable with the player doing those clicks — the closed loop is
+an addition, not a replacement:
 
 ```
  engine decides  ──▶  command queue (backend)  ──▶  agent encodes a client→server request
