@@ -43,7 +43,10 @@ const state = (over: Partial<LiveState> = {}): LiveState => ({
   ],
   achievements: [],
   expectedNames: {},
-  calibration: DEFAULT_CALIBRATION,
+  calibration: {
+    bars: { 0: 'serenityMinus', 5: 'serenityPlus', 3: 'endurance' },
+    gauges: { 2: 'endurance', 1: 'maturite', 0: 'amour' }
+  },
   ...over
 })
 
@@ -92,10 +95,10 @@ describe('reconcile — facts', () => {
     expect(update.fields).not.toHaveProperty('parentA')
   })
 
-  it('promotes to féconde on a maxed gauge set and on the status flag', () => {
-    const { patches } = reconcile(state(), 'dragodinde', snap([observed()]), 1, idToName)
-    const update = patches.find((p) => p.kind === 'update-facts')
-    expect(update?.kind === 'update-facts' && update.fields.status).toBe('feconde')
+  it('reads the stérile flag as stérile, and full gauges without it as féconde', () => {
+    const plain = reconcile(state(), 'dragodinde', snap([observed()]), 1, idToName)
+    const u1 = plain.patches.find((p) => p.kind === 'update-facts')
+    expect(u1?.kind === 'update-facts' && u1.fields.status).toBe('feconde')
 
     const flagged = reconcile(
       state(),
@@ -114,14 +117,23 @@ describe('reconcile — facts', () => {
       idToName
     )
     const u2 = flagged.patches.find((p) => p.kind === 'update-facts')
-    expect(u2?.kind === 'update-facts' && u2.fields.status).toBe('feconde')
+    expect(u2?.kind === 'update-facts' && u2.fields.status).toBe('sterile')
   })
 
-  it('never un-sterilises a mount from gauges alone', () => {
+  it('trusts the observed flag over the remembered status', () => {
     const sterile = state({ mounts: [mount({ status: 'sterile' })] })
     const { patches } = reconcile(sterile, 'dragodinde', snap([observed()]), 1, idToName)
     const u = patches.find((p) => p.kind === 'update-facts')
-    expect(u?.kind === 'update-facts' && u.fields.status).toBe('sterile')
+    expect(u?.kind === 'update-facts' && u.fields.status).toBe('feconde')
+    const stillFlagged = reconcile(
+      sterile,
+      'dragodinde',
+      snap([observed({ statusFlag: true })]),
+      1,
+      idToName
+    )
+    const u2 = stillFlagged.patches.find((p) => p.kind === 'update-facts')
+    expect(u2?.kind === 'update-facts' && u2.fields.status).toBe('sterile')
   })
 
   it('inserts an unknown uuid with decoded colour, grandparents and stats', () => {
@@ -281,7 +293,7 @@ describe('reconcile — moves, fuel, focus', () => {
     const bars = [
       { kind: 5, value: 81700, position: 0 },
       { kind: 0, value: 86440, position: 1 },
-      { kind: 2, value: 90000, position: 2 }
+      { kind: 3, value: 90000, position: 2 }
     ]
     const { patches } = reconcile(
       state(),

@@ -5,8 +5,17 @@ import {
   colourIdToName,
   createFrameReader,
   decode,
+  decodeFocusRequest,
+  decodeMountDetailsRequest,
+  decodeMoveToken,
+  decodeRenameRequest,
+  enclosRoster,
+  focusToggle,
   frame,
   maskToPositions,
+  mountDetails,
+  mountMove,
+  mountRename,
   nameToColourId,
   positionsToMask,
   readFields,
@@ -203,7 +212,7 @@ describe('enclos flags and moves', () => {
   it('decodes a move to the étable (destination 0)', () => {
     const event = decode(body('s2c-mount-moved.body'))
     if (event?.kind !== 'mount-moved') throw new Error('not a move')
-    expect(event.uuid.startsWith('f7723e48')).toBe(true)
+    expect(event.uuid.startsWith('5cc3c4f6')).toBe(true)
     expect(event.destination).toBe(0)
   })
 })
@@ -228,5 +237,58 @@ describe('colours', () => {
 describe('wire', () => {
   it('rejects truncated len-delimited fields', () => {
     expect(readFields(Buffer.from([0x0a, 0x05, 0x01]))).toBeNull()
+  })
+})
+
+describe('encoders (byte-exact against the capture)', () => {
+  const uuid = '5cc3c4f6-657a-41f0-8114-0b11fc453394'
+
+  it('rebuilds the captured rename request', () => {
+    expect(mountRename({ uuid, name: 'a-f' }).toString('hex')).toBe(
+      body('c2s-mount-rename.body').toString('hex')
+    )
+  })
+
+  it('rebuilds the captured focus check and uncheck bodies identically', () => {
+    const captured = body('c2s-focus-check.body')
+    expect(focusToggle(2).toString('hex')).toBe(captured.toString('hex'))
+    expect(focusToggle(2).toString('hex')).toBe(body('c2s-focus-uncheck.body').toString('hex'))
+  })
+
+  it('rebuilds the captured details request, enclos variant and all', () => {
+    expect(mountDetails(uuid).toString('hex')).toBe(body('c2s-mount-details.body').toString('hex'))
+    expect(mountDetails(uuid, true).toString('hex')).toBe(
+      `0801${body('c2s-mount-details.body').toString('hex')}`
+    )
+  })
+
+  it('rebuilds the captured enclos roster request', () => {
+    expect(enclosRoster(3).toString('hex')).toBe(body('c2s-enclos-roster.body').toString('hex'))
+  })
+
+  it('decodes what it encodes', () => {
+    expect(decodeFocusRequest(focusToggle(4))).toBe(4)
+    expect(decodeRenameRequest(mountRename({ uuid, name: 'ad-f-q-q' }))).toEqual({
+      uuid,
+      name: 'ad-f-q-q'
+    })
+    expect(decodeMountDetailsRequest(mountDetails(uuid, true))).toEqual({ uuid, fromEnclos: true })
+  })
+})
+
+describe('move requests carry an opaque token', () => {
+  it('round-trips the captured 96-byte token through the decimal field', () => {
+    for (const f of ['c2s-mount-move-in.body', 'c2s-mount-move-out.body']) {
+      const captured = body(f)
+      const token = decodeMoveToken(captured)!
+      expect(token).toHaveLength(96)
+      expect(mountMove(token).toString('hex')).toBe(captured.toString('hex'))
+    }
+  })
+
+  it('gives different tokens for the two directions of the same mount', () => {
+    expect(decodeMoveToken(body('c2s-mount-move-in.body'))!.toString('hex')).not.toBe(
+      decodeMoveToken(body('c2s-mount-move-out.body'))!.toString('hex')
+    )
   })
 })

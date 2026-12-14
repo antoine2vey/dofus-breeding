@@ -39,8 +39,11 @@ export interface LiveCalibration {
 }
 
 export const DEFAULT_CALIBRATION: LiveCalibration = {
-  bars: { 0: 'serenityMinus', 5: 'serenityPlus', 1: 'maturite', 2: 'endurance', 3: 'amour' },
-  gauges: { 2: 'endurance', 1: 'maturite', 0: 'amour' }
+  // Bar kind → fuel. 0/5 serenity (verified), 3 = endurance (verified 2026-12-14: checking kind 3
+  // raised the endurance gauge). 1/2/4 = the remaining bars, still unverified.
+  bars: { 0: 'serenityMinus', 5: 'serenityPlus', 3: 'endurance' },
+  // Gauge kind → stat. 2 = endurance (verified: it is the gauge the endurance bar raised).
+  gauges: { 2: 'endurance' }
 }
 
 export interface ObservedMount {
@@ -202,14 +205,17 @@ const statsFrom = (
   return { stats, unmapped }
 }
 
+/** Status from the record flag. The flag is the stérile marker (verified 2026-12-14: every flagged
+ *  mount is full-gauge and the game shows them stérile). Without it, full gauges mean féconde. */
 const statusFrom = (
   flag: boolean,
   stats: LiveStats,
   previous: LiveMount['status'] | undefined
 ): LiveMount['status'] => {
-  if (flag) return 'feconde'
-  if (previous === 'sterile') return 'sterile'
-  return breedReady(stats) ? 'feconde' : 'fertile'
+  if (flag) return 'sterile'
+  if (breedReady(stats)) return 'feconde'
+  // Partial record without the flag: never invent fertility for a known sterile.
+  return previous === 'sterile' ? 'sterile' : 'fertile'
 }
 
 const fuelFrom = (

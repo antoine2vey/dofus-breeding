@@ -1,5 +1,6 @@
 export * from './colors.js'
 export * from './decode.js'
+export * from './encode.js'
 export * from './envelope.js'
 export * from './fingerprints.js'
 export * from './frames.js'
