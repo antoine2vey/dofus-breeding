@@ -94,8 +94,8 @@ Line-delimited JSON on `127.0.0.1:47777`, one command per connection:
 
 ### Two hard constraints of `call`
 
-1. Arguments may only be **integers, booleans, strings, null**. No object addresses, no lists.
-   Anything taking an interface/object (`ConsumeDrag(IDragData, …)`) is out unless you can pass null.
+1. Arguments: integers, booleans, strings, null, **and object pointers as `{"obj": "0x…"}`**
+   (verified 2026-12-14). Lists still need an existing object.
 2. Passing `null` where the callee immediately dereferences **crashes the client** (we did this to
    `ConsumeDrag`; access violation at `0x135`). Prefer service methods with primitive parameters.
 
@@ -116,11 +116,11 @@ Mount transfers live on an obfuscated service, field `m_breedingService` (type `
 | `<dvbn>k__BackingField` | `Dictionary<int,int>` | ride/paddock bookkeeping — noisy, do not trust for state |
 | `<dvbq>k__BackingField` | `Dictionary<int,int>` | ride id → data id (294 entries) |
 
-**The call:**
+**Superseded — see §4c: `bdva` is a local counter, not a move.** It was recorded as:
 
 ```
-call ffy bdva [rideId, paddockId] argc 2      → mount into that paddock
-call ffy bdva [rideId, 0]         argc 2      → mount back to the stable
+call ffy bdva [rideId, paddockId] argc 2      → (believed) mount into that paddock
+call ffy bdva [rideId, 0]         argc 2      → (believed) mount back to the stable
 ```
 
 `paddockId` is 1..4 on this account (keys of the same dictionary). Both return `{"ok": true}`; the
@@ -200,6 +200,39 @@ stable list, appears in the paddock line, `dfjw` = 1. Still to verify:
 
 Not readable without a `call`: the fuel/rides of paddocks that are not open (selecting one is
 `OnPaddockSelected(int)`). The app keeps their last observed fuel and projects it forward.
+
+## 4c. The real move, and a correction to §4 (2026-12-14, bridge only)
+
+**`ffy.bdva` and `ffy.bduu` do not move anything.** Their code was read through the bridge
+(`readmem` + MinGW `objdump`, call targets named from `methodinfo` code addresses):
+
+- `bdva(a, b)` = `dict[a] += b` (or `Add(a, b)`) on the service's `Dictionary<int,int>` at `+0x80`,
+  and nothing else: no message, no UI. The `{46 → 3}` entry seen in `<dvbk>` is what the earlier
+  `bdva(46, 3)` left behind. `46` is a colour id.
+- `bduu(x)` = `this[+0x88] = x`, a setter.
+
+So §4's "move" was a local counter. Whatever moved in that session was moved some other way.
+
+**The move that works** is the game's own double-click handler, with an object argument (`call`
+accepts `{"obj": "0x…"}`; the old "primitives only" limit is out of date):
+
+```
+call Core.UILogic.Mount.BreedingLine OnDoubleClick this=<line> argc 1 sig ["mj"] args [{"obj": <ride>}]
+```
+
+- `<line>` = `PaddockUi.m_stable` to move a stable ride **into the open paddock**; by symmetry
+  `PaddockUi.paddock` should move a paddock ride back to the stable (not yet tried).
+- `<ride>` = the `mj` address from that line's `<initialList>` (match on `dfjm` = uuid).
+- Verified once: `a-m-d-d` stable → paddock 1, `{"ok": true}`, and the bridge sync showed it in
+  Enclos 1 on the next 5 s poll. The destination is whatever paddock is open (`<dvbo>`); selecting
+  another is `OnPaddockSelected(int)`.
+- Object args proven harmless first with `mj.Equals(Object)` (self → true, other → false).
+
+Tooling note: prefer the bridge (`readmem`, `methodinfo`, `objdump`, `call`) over external RE tools
+for this client. `readmem` + `objdump -D -b binary -mi386:x86-64 --adjust-vma=<addr>` is enough to
+read a method; name call targets by indexing `methodinfo` code addresses of the classes involved.
+Throttle: every bridge command is one TCP connection, and a few thousand in a burst exhaust
+Windows ephemeral ports (`EADDRINUSE`) for ~2 minutes.
 
 ## 5. What the app already does (do not re-derive)
 
