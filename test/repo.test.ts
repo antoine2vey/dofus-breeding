@@ -177,7 +177,7 @@ it.effect('patchEnclos sets focus (shared) and clamps fuel', () =>
       const e = (yield* repo.all)[0]
       yield* repo.patchEnclos(e.id, { fuel: { amour: 999999 }, focus: ['amour'] })
       const after = (yield* repo.all)[0]
-      expect(after.fuel.amour).toBe(100000) // clamped
+      expect(after.fuel.amour).toBe(200000) // clamped
       expect(after.focus).toEqual(['amour'])
     })
   )

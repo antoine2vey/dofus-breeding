@@ -8,7 +8,21 @@ export const STAT_MAX = 20000 // endurance / maturite / amour cap
 export const SERENITY_MIN = -5000 // serenity scale / clamp range
 export const SERENITY_MAX = 5000
 export const SERENITY_GOAL = 200 // serenity "done" when within [-200, +200]
-export const FUEL_MAX = 100000
+// Fuel bars, as the game defines them (PaddockGaugesData, read from the client 2026-12-15): every
+// bar holds 0..200000 and drains per 10 s tick at a rate set by its step (upper bounds inclusive):
+// <= 80000 → 10, <= 140000 → 20, <= 180000 → 30, above → 40. The old model (max 100000, steps at
+// 40000/70000/90000) is gone from the game.
+export const FUEL_MAX = 200000
+export const FUEL_STEPS: ReadonlyArray<{ readonly upTo: number; readonly rate: number }> = [
+  { upTo: 80000, rate: 10 },
+  { upTo: 140000, rate: 20 },
+  { upTo: 180000, rate: 30 },
+  { upTo: FUEL_MAX, rate: 40 }
+]
+// Refuel policy: fill a bar to the top of step 3 and top it up once it has drained to the bottom of
+// it — 40000 of fuel spent at rate 30, i.e. two full mount stats (0..20000) per cycle.
+export const FUEL_TARGET = 180000
+export const FUEL_REFILL_AT = 140000
 export const MAX_ENCLOS = 6
 export const MAX_MOUNTS = 10 // hard cap of mounts placed in a single enclos
 export const MAX_DRAGODINDES = MAX_MOUNTS // back-compat alias
@@ -28,7 +42,7 @@ export interface Bar {
   readonly color: string
 }
 
-// Shared fuel bars at the enclos level. Each holds fuel 0..100000 and drains
+// Shared fuel bars at the enclos level. Each holds fuel 0..FUEL_MAX and drains
 // every tick, pushing `sign * rate` into every dragodinde's `target` stat.
 export const BARS: ReadonlyArray<Bar> = [
   { key: 'serenityMinus', label: 'Serenity -', target: 'serenity', sign: -1, color: '#d36bd1' },
@@ -93,11 +107,8 @@ export interface Enclos {
 
 /** Fuel value -> units gained/lost this tick (and units the fuel bar drains). */
 export const bandRate = (fuel: number): number => {
-  if (fuel > 90000) return 40
-  if (fuel > 70000) return 30
-  if (fuel > 40000) return 20
-  if (fuel > 0) return 10
-  return 0
+  if (fuel <= 0) return 0
+  return (FUEL_STEPS.find((s) => fuel <= s.upTo) ?? FUEL_STEPS[FUEL_STEPS.length - 1]).rate
 }
 
 export const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))

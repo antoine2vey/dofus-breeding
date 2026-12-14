@@ -1,12 +1,16 @@
 import type { Bar, Enclos, FocusKey, Meta, StatKey, Stats } from './types'
 
-export const FUEL_MAX = 100000
+// Game fuel model (see src/domain.ts): 0..200000, rate 10/20/30/40 up to 80k/140k/180k/200k.
+export const FUEL_MAX = 200000
+export const FUEL_STEP_TOPS = [80000, 140000, 180000] as const
+export const FUEL_TARGET = 180000
+export const FUEL_REFILL_AT = 140000
 
 export const FUEL_GRID = [
-  { v: 100000, label: '100 000' },
-  { v: 90000, label: '90 000' },
-  { v: 70000, label: '70 000' },
-  { v: 40000, label: '40 000' },
+  { v: 200000, label: '200 000' },
+  { v: 180000, label: '180 000' },
+  { v: 140000, label: '140 000' },
+  { v: 80000, label: '80 000' },
   { v: 0, label: '0' }
 ]
 
@@ -21,9 +25,9 @@ const MOODS: { min: number; face: string }[] = [
 export const moodFace = (serenity: number): string => MOODS.find((m) => serenity >= m.min)!.face
 
 export const rateFor = (fuel: number): number => {
-  if (fuel > 90000) return 40
-  if (fuel > 70000) return 30
-  if (fuel > 40000) return 20
+  if (fuel > 180000) return 40
+  if (fuel > 140000) return 30
+  if (fuel > 80000) return 20
   if (fuel > 0) return 10
   return 0
 }
@@ -65,7 +69,7 @@ export const focusLabels = (focus: FocusKey[], meta: Meta): string[] =>
 // ---- ETAs ----
 
 const stepBoundary = (fuel: number): number =>
-  fuel > 90000 ? 90000 : fuel > 70000 ? 70000 : fuel > 40000 ? 40000 : 0
+  fuel > 180000 ? 180000 : fuel > 140000 ? 140000 : fuel > 80000 ? 80000 : 0
 
 export const fmtK = (n: number): string => (n >= 1000 ? `${n / 1000}k` : `${n}`)
 

@@ -9,13 +9,14 @@ import {
   enclosDoneCount,
   etaNextStepSec,
   FUEL_MAX,
+  FUEL_STEP_TOPS,
   fmtEta,
   focusLabels,
   nextStepLabel,
   rateFor
 } from '../util'
 
-const TICKS = [40000, 70000, 90000]
+const TICKS = FUEL_STEP_TOPS
 
 /** Focus-safe number input (keeps typing across polls). */
 function NumInput({
