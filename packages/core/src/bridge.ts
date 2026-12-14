@@ -51,6 +51,9 @@ export interface BridgeState {
   readonly paddocks: ReadonlyArray<{ index: number; enabled: boolean }>
   /** Mounts per paddock, every paddock (open or not), all species — the client's own count. */
   readonly paddockCounts?: ReadonlyArray<{ index: number; count: number }>
+  /** Other paddocks opened one after another during this read (a survey): their bars, and their
+   *  rides are in `rides` with their index. */
+  readonly surveyed?: ReadonlyArray<BridgeOpenPaddock>
   readonly readAt: number
 }
 
@@ -60,18 +63,22 @@ export const rideOfSpecies = (ride: Pick<BridgeRide, 'family'>, speciesLabel: st
   fold(ride.family).startsWith(fold(speciesLabel))
 
 /**
- * Does this read see the whole herd? The client lists only the stable and the open paddock, so
- * the read is complete exactly when every other paddock is empty and the open paddock's count
- * matches what was listed there. Without counts it is never complete.
+ * Does this read see the whole herd? The client lists only the stable and the open paddock (plus,
+ * in a survey, each paddock opened in turn), so the read is complete exactly when every paddock it
+ * saw lists as many rides as the client counts there, and every paddock it did not see is empty.
+ * Without counts it is never complete.
  */
 export const readIsComplete = (state: BridgeState): boolean => {
   if (!state.paddockCounts) return false
-  const openIndex = state.openPaddock?.index
-  const listedOpen = state.rides.filter(
-    (r) => r.location.kind === 'paddock' && r.location.index === openIndex
-  ).length
+  const seen = new Set(
+    [state.openPaddock?.index, ...(state.surveyed ?? []).map((p) => p.index)].filter(
+      (i): i is number => i !== undefined
+    )
+  )
+  const listed = (index: number) =>
+    state.rides.filter((r) => r.location.kind === 'paddock' && r.location.index === index).length
   return state.paddockCounts.every((p) =>
-    p.index === openIndex ? p.count === listedOpen : p.count === 0
+    seen.has(p.index) ? p.count === listed(p.index) : p.count === 0
   )
 }
 
@@ -122,11 +129,11 @@ export function bridgeEvents(state: BridgeState, speciesLabel: string): LiveEven
     })
   }
 
-  const open = state.openPaddock
-  if (open) {
-    const bars: ObservedBar[] = open.bars.map((b, position) => ({ ...b, position }))
-    const checked = bars.filter((b) => open.checked.includes(b.kind)).map((b) => b.position)
-    events.push({ kind: 'fuel', bars, checked, enclosIndex: open.index })
+  // Bars of every paddock this read saw: the open one, then any surveyed.
+  for (const p of [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]) {
+    const bars: ObservedBar[] = p.bars.map((b, position) => ({ ...b, position }))
+    const checked = bars.filter((b) => p.checked.includes(b.kind)).map((b) => b.position)
+    events.push({ kind: 'fuel', bars, checked, enclosIndex: p.index })
   }
   return events
 }

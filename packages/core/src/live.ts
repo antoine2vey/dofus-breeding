@@ -123,6 +123,9 @@ export interface LiveMount {
   readonly keeper: boolean
   readonly enclosId: number | null
   readonly grandparents: ReadonlyArray<string>
+  /** Last level / XP the game reported (fingerprint for a relink, see reconcile). */
+  readonly level?: number | null
+  readonly xp?: number | null
   /** Full snapshots this mount has been missing from, consecutively. */
   readonly missed: number
   /** Already reported as "gone?" so we do not re-flag it on every snapshot. */
@@ -187,6 +190,8 @@ export type Patch =
   | { readonly kind: 'enclos-seen'; readonly index: number; readonly enabled: boolean }
   | { readonly kind: 'unlock-achievement'; readonly species: Species; readonly colour: string }
   | { readonly kind: 'done-move'; readonly id: number }
+  /** The game now reports this known mount under another uuid (see reconcile): re-anchor it. */
+  | { readonly kind: 'relink'; readonly id: number; readonly uuid: string }
   | { readonly kind: 'mark-alive'; readonly id: number }
 
 export interface Deviation {
@@ -313,8 +318,39 @@ export function reconcile(
   const deviations: Deviation[] = []
   const unmapped: Array<{ gauge?: number; bar?: number }> = []
 
+  // Uuids this event lists: a known mount listed under its own uuid is not a relink candidate.
+  const listed = new Set(
+    event.kind === 'snapshot'
+      ? event.mounts.map((m) => m.uuid)
+      : event.kind === 'tick'
+        ? [event.mount.uuid]
+        : []
+  )
+  const relinked = new Set<number>()
+  /**
+   * The client re-issues uuids for paddock rides when the breeding window is reopened (seen
+   * 2026-12-14: same name, colour, level and XP, new uuid). An unknown uuid whose facts match
+   * exactly one linked mount that this event does not list under its old uuid is that mount.
+   * Level and XP must both be known and equal — XP alone is close to unique in a herd.
+   */
+  const relinkFor = (m: ObservedMount, colour: string | undefined): LiveMount | undefined => {
+    if (m.level === undefined || m.xp === undefined || !colour) return undefined
+    const hits = state.mounts.filter(
+      (k) =>
+        k.gameUuid &&
+        !listed.has(k.gameUuid) &&
+        !relinked.has(k.id) &&
+        k.name === m.name &&
+        k.colour === colour &&
+        k.sex === m.sex &&
+        k.level === m.level &&
+        k.xp === m.xp
+    )
+    return hits.length === 1 ? hits[0] : undefined
+  }
+
   const observe = (m: ObservedMount, enclosId?: number | null) => {
-    const known = byUuid.get(m.uuid)
+    let known = byUuid.get(m.uuid)
     const { colour, grandparents } = resolveColor(
       species,
       m.colourId,
@@ -322,6 +358,15 @@ export function reconcile(
       m.name,
       idToName
     )
+    if (!known) {
+      const again = relinkFor(m, colour)
+      if (again) {
+        relinked.add(again.id)
+        byUuid.set(m.uuid, again)
+        patches.push({ kind: 'relink', id: again.id, uuid: m.uuid })
+        known = again
+      }
+    }
     const { stats, unmapped: gaugeGaps } = statsFrom(known?.stats, m.gauges, m.serenity, calib)
     if (gaugeGaps.length) unmapped.push(...gaugeGaps.map((gauge) => ({ gauge })))
     const status = statusFrom(m.statusFlag, m.gauges.length > 0, stats, known?.status)

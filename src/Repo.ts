@@ -223,6 +223,8 @@ const liveMountFromRow = (r: DragoRow): LiveMount => ({
   keeper: (r.keeper ?? 0) === 1,
   enclosId: r.enclos_id ?? null,
   grandparents: [r.grand_a, r.grand_b].filter((c): c is string => !!c),
+  level: r.level ?? null,
+  xp: r.xp ?? null,
   missed: r.missed ?? 0,
   gone: (r.gone ?? 0) === 1
 })
@@ -1479,6 +1481,10 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
               }
               case 'miss':
                 yield* sql`UPDATE mount SET missed = ${p.missed}, gone = ${p.gone ? 1 : 0} WHERE id = ${p.id} AND user_id = ${uid}`
+                applied++
+                break
+              case 'relink':
+                yield* sql`UPDATE mount SET game_uuid = ${p.uuid}, missed = 0, gone = 0 WHERE id = ${p.id} AND user_id = ${uid}`
                 applied++
                 break
               case 'mark-alive':

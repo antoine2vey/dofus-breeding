@@ -7,7 +7,7 @@
 // returning half-true state. Field meanings were established on 2026-12-14 (HANDOFF_NATIVE.md §4b).
 
 import net from 'node:net'
-import type { BridgeRide, BridgeState, FuelKey } from '@dd/core'
+import type { BridgeOpenPaddock, BridgeRide, BridgeState, FuelKey } from '@dd/core'
 
 export const LAYOUT = {
   paddockUi: 'Core.UILogic.Breeding.PaddockUi',
@@ -85,7 +85,33 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
     return root
   }
 
-  return { rpc, dump, ping: () => rpc({ cmd: 'ping' }) }
+  /**
+   * The live instance of a Unity UI class. Closing and reopening a window leaves the old C# object
+   * behind (seen 2026-12-14: two PaddockUi, the stale one answering calls made without `this`, so
+   * "disable gauge" came out as "enable"). A destroyed UnityEngine.Object has its native pointer
+   * (m_CachedPtr, +0x10) zeroed; the live one does not. Cached, re-checked with one read each use.
+   */
+  const live = new Map<string, string>()
+  const nativeOf = async (addr: string) => {
+    const r = await rpc({ cmd: 'readmem', addr: `0x${(BigInt(addr) + 0x10n).toString(16)}`, len: 8 })
+    return typeof r.hex === 'string' && /[1-9a-f]/i.test(r.hex)
+  }
+  const liveInstance = async (klass: string): Promise<string> => {
+    const cached = live.get(klass)
+    if (cached && (await nativeOf(cached))) return cached
+    const res = await rpc({ cmd: 'objdump', klass, depth: 0, maxInstances: 16, maxItems: 1 })
+    const addrs = (Array.isArray(res.objects) ? res.objects : [])
+      .map((o) => (typeof o === 'object' && o ? ((o as Json).$addr as string | undefined) : undefined))
+      .filter((a): a is string => !!a)
+    for (const a of addrs)
+      if (await nativeOf(a)) {
+        live.set(klass, a)
+        return a
+      }
+    throw new Error(`no live ${klass} (open that window in the game)`)
+  }
+
+  return { rpc, dump, liveInstance, ping: () => rpc({ cmd: 'ping' }) }
 }
 
 export type BridgeClient = ReturnType<typeof createBridgeClient>
@@ -171,7 +197,7 @@ const readRide = async (
  * only builds it once the breeding window has been opened this session) or the layout moved.
  */
 export async function readBridgeState(client: BridgeClient): Promise<BridgeState> {
-  const ui = await client.dump({ klass: LAYOUT.paddockUi }, 1)
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   const U = LAYOUT.ui
 
   // Paddock tabs.
@@ -331,7 +357,7 @@ const uuidAt = new Map<string, string>()
 
 /** Find one ride (by uuid) in the stable line and the open paddock's line. */
 async function locate(client: BridgeClient, uuid: string): Promise<Located> {
-  const ui = await client.dump({ klass: LAYOUT.paddockUi }, 1)
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   const stableLine = addrOf(ui[LAYOUT.ui.stable])
   if (!stableLine) throw layoutChanged(`${LAYOUT.ui.stable} missing on PaddockUi`)
   const paddockLine = addrOf(ui[LAYOUT.ui.paddock])
@@ -413,7 +439,7 @@ export async function moveRide(
         return { ok: false, error: `paddock ${step.paddock} already selected once`, calls }
       selected.add(step.paddock)
       const a = ACTIONS.selectPaddock
-      const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [tabOf(step.paddock)] })
+      const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: await client.liveInstance(LAYOUT.paddockUi), argc: 1, sig: a.sig, args: [tabOf(step.paddock)] })
       calls.push({ what: `${a.method}(paddock ${step.paddock})`, result: r })
       if (r.ok !== true) return { ok: false, error: `select paddock ${step.paddock} failed`, calls }
       await sleep(opts.settleMs ?? 800)
@@ -452,7 +478,7 @@ export async function moveRide(
       if (!landed && !loc.ride && t >= 5 && !refreshed && loc.where.openIndex !== undefined) {
         refreshed = true
         const a = ACTIONS.selectPaddock
-        const rr = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [tabOf(loc.where.openIndex)] })
+        const rr = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: await client.liveInstance(LAYOUT.paddockUi), argc: 1, sig: a.sig, args: [tabOf(loc.where.openIndex)] })
         calls.push({ what: `${a.method}(paddock ${loc.where.openIndex}) to reload the lists`, result: rr })
         await sleep(opts.settleMs ?? 800)
       }
@@ -521,7 +547,7 @@ export async function setFocus(
     if (opts.dryRun)
       return { ok: true, calls: [{ what: `dry: select ${paddock}, then set ${want}`, result: null }] }
     const a = ACTIONS.selectPaddock
-    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [tabOf(paddock)] })
+    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: await client.liveInstance(LAYOUT.paddockUi), argc: 1, sig: a.sig, args: [tabOf(paddock)] })
     calls.push({ what: `${a.method}(${paddock})`, result: r })
     if (r.ok !== true) return { ok: false, error: `select paddock ${paddock} failed`, calls }
     await sleep(opts.settleMs ?? 800)
@@ -533,11 +559,19 @@ export async function setFocus(
   if (!clicks.length) return { ok: true, already: true, calls }
   if (opts.dryRun) return { ok: true, calls: [{ what: `dry: click gauges ${clicks}`, result: null }] }
   // The handler dereferences PaddockInfo; never click without it.
-  const ui = await client.dump({ klass: LAYOUT.paddockUi }, 1)
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   if (!addrOf(ui[LAYOUT.ui.info])) return { ok: false, error: 'paddock details not loaded', calls }
   const g = ACTIONS.gaugeClick
   for (const gauge of clicks) {
-    const r = await client.rpc({ cmd: 'call', klass: g.klass, method: g.method, argc: 1, sig: g.sig, args: [gauge] })
+    const r = await client.rpc({
+      cmd: 'call',
+      klass: g.klass,
+      method: g.method,
+      this: await client.liveInstance(LAYOUT.paddockUi),
+      argc: 1,
+      sig: g.sig,
+      args: [gauge]
+    })
     calls.push({ what: `${g.method}(${gauge})`, result: r })
     if (r.ok !== true) return { ok: false, error: `gauge ${gauge} click failed`, calls }
     await sleep(opts.gapMs ?? 600)
@@ -573,8 +607,7 @@ export async function renameRide(
   const source = ride.location.kind === 'stable' ? 0 : 1
   if (opts.dryRun)
     return { ok: true, calls: [{ what: `dry: rename ${ride.name} → ${name} (source ${source})`, result: null }] }
-  const dlg = await client.dump({ klass: ACTIONS.renameTarget.klass }, 1).catch(() => undefined)
-  const dlgAddr = dlg ? addrOf(dlg) : undefined
+  const dlgAddr = await client.liveInstance(ACTIONS.renameTarget.klass).catch(() => undefined)
   if (!dlgAddr) return { ok: false, error: 'no rename window instance (open one rename in game once)', calls }
   const call = async (a: { klass: string; method: string; sig: readonly string[] }, args: unknown[]) => {
     const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: dlgAddr, argc: args.length, sig: a.sig, args })
@@ -588,4 +621,77 @@ export async function renameRide(
   if (!(await call(ACTIONS.renameText, [name]))) return { ok: false, error: 'rename text failed', calls }
   if (!(await call(ACTIONS.renameSend, []))) return { ok: false, error: 'rename send failed', calls }
   return { ok: true, calls }
+}
+
+// ── survey ───────────────────────────────────────────────────────────────────
+
+export interface SurveyOutcome {
+  /** One read covering every unlocked paddock; undefined when the survey was abandoned. */
+  readonly state?: BridgeState
+  readonly error?: string
+  readonly calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>
+}
+
+/**
+ * The client holds the bars and rides of the open paddock only, so to see every enclos: open each
+ * unlocked paddock in turn (OnPaddockSelected), read it, and reopen the paddock that was open.
+ * Returns one merged read — stable and open paddock from the final read, the other paddocks' rides
+ * and bars from their turn. Abandons (and still reopens the original paddock) as soon as a paddock
+ * does not open, e.g. because the player is clicking around.
+ */
+export async function surveyPaddocks(
+  client: BridgeClient,
+  opts: { settleMs?: number } = {}
+): Promise<SurveyOutcome> {
+  const calls: Array<{ what: string; result: unknown }> = []
+  const settle = opts.settleMs ?? 900
+  const first = await readBridgeState(client)
+  const back = first.openPaddock?.index
+  const select = async (paddock: number) => {
+    const a = ACTIONS.selectPaddock
+    const r = await client.rpc({
+      cmd: 'call',
+      klass: a.klass,
+      method: a.method,
+      this: await client.liveInstance(LAYOUT.paddockUi),
+      argc: 1,
+      sig: a.sig,
+      args: [tabOf(paddock)]
+    })
+    calls.push({ what: `${a.method}(paddock ${paddock})`, result: r })
+    await sleep(settle)
+    return r.ok === true
+  }
+  const surveyed: BridgeOpenPaddock[] = []
+  const seenRides = new Map<string, BridgeRide>()
+  let error: string | undefined
+  for (const p of first.paddocks.filter((x) => x.enabled && x.index !== back)) {
+    if (!(await select(p.index))) {
+      error = `select paddock ${p.index} failed`
+      break
+    }
+    const s = await readBridgeState(client)
+    if (s.openPaddock?.index !== p.index) {
+      error = `paddock ${p.index} did not open (open: ${s.openPaddock?.index})`
+      break
+    }
+    surveyed.push(s.openPaddock)
+    for (const r of s.rides)
+      if (r.location.kind === 'paddock' && r.location.index === p.index) seenRides.set(r.uuid, r)
+  }
+  if (back !== undefined) await select(back)
+  const last = await readBridgeState(client)
+  if (error) return { error, calls }
+  if (back !== undefined && last.openPaddock?.index !== back)
+    return { error: `paddock ${back} did not reopen`, calls }
+  // The final read is the freshest for the stable and the open paddock; a ride it lists wins.
+  const listed = new Set(last.rides.map((r) => r.uuid))
+  return {
+    state: {
+      ...last,
+      rides: [...last.rides, ...[...seenRides.values()].filter((r) => !listed.has(r.uuid))],
+      surveyed
+    },
+    calls
+  }
 }

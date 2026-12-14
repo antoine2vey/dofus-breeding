@@ -30,7 +30,8 @@ import {
   renameRide,
   readBridgeState,
   rideIsAt,
-  setFocus
+  setFocus,
+  surveyPaddocks
 } from './bridge.js'
 
 interface Pending {
@@ -57,6 +58,9 @@ const bridgeMode = flag('bridge')
 const printOnly = flag('print')
 const species = opt('species', 'dragodinde')
 const everyMs = Number(opt('every', '10000'))
+// Bridge: open every paddock in turn this often to read its bars and mounts (0 = never). Only with
+// --execute, since it clicks paddock tabs.
+const surveyMs = Number(opt('survey', '120000'))
 const execute = flag('execute')
 
 if (!token && !(bridgeMode && printOnly)) {
@@ -340,11 +344,41 @@ const runBridge = async () => {
     }
   }
 
+  // Survey pacing: never while an action is in flight, and not right after the player switched
+  // paddocks themselves (an open paddock that changed with no call of ours in the last 15 s).
+  let lastSurvey = 0
+  let lastOpen: number | undefined
+  let lastPlayerSwitch = 0
+  const surveyDue = (state: ReadState) => {
+    const open = state.openPaddock?.index
+    if (lastOpen !== undefined && open !== lastOpen && Date.now() - lastCall > 15_000)
+      lastPlayerSwitch = Date.now()
+    lastOpen = open
+    return (
+      execute &&
+      !dryRun &&
+      surveyMs > 0 &&
+      !inFlight &&
+      Date.now() - lastSurvey >= surveyMs &&
+      Date.now() - lastPlayerSwitch >= 30_000
+    )
+  }
+
   const tick = async () => {
     if (busy) return
     busy = true
     try {
-      const state = await readBridgeState(client)
+      let state = await readBridgeState(client)
+      if (surveyDue(state)) {
+        lastSurvey = Date.now()
+        const out = await surveyPaddocks(client)
+        lastCall = Date.now()
+        lastOpen = out.state?.openPaddock?.index ?? lastOpen
+        if (out.state) {
+          state = out.state
+          console.log(`  survey: ${out.state.surveyed?.length ?? 0} other paddocks read`)
+        } else console.warn(`  survey abandoned: ${out.error}`)
+      }
       const res = await backend.bridge(species, state)
       const open = state.openPaddock ? ` · enclos ${state.openPaddock.index} open` : ''
       const seen = readIsComplete(state) ? 'whole herd' : 'partial herd'

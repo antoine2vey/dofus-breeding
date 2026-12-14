@@ -284,6 +284,23 @@ Facts established on the way:
 - **Pending commands hold the app's word:** the companion reads before it acts, so a bridge read
   skips the location of a mount with a move pending, the name of one with a rename pending, and
   the bars of a paddock with a bar change pending (commands younger than 2 minutes only).
+- **Every enclos's bars: surveys.** The client holds bars and rides for the open paddock only
+  (`PaddockUi.m_gaugeValues`, `PaddockInfo`), fetched when a paddock is opened. With `--execute`,
+  the companion opens each unlocked paddock in turn every `--survey` ms (default 120000, 0 = off),
+  reads it, and reopens the one that was open; the merged read carries `surveyed` bars and those
+  paddocks' rides, so it is also a whole-herd read when several paddocks hold mounts. Skipped while
+  an action is in flight and for 30 s after the player switched paddocks themselves.
+- **Stale UI objects.** Closing and reopening the breeding window leaves the old `PaddockUi` alive
+  as a C# object: two instances, and a call without `this` could hit the dead one (its empty
+  `activeGauges` turned every "disable" into "enable"). The live one has a non-zero native pointer
+  (`m_CachedPtr`, +0x10). `client.liveInstance(klass)` picks it, and every read and call names it.
+  The `instances` command's "first" pointer was garbage. The rename window is destroyed the same
+  way: renames need a live `RideRenameUi` (opening a rename once in the game); what opens it from
+  code (the paddock context menu closures `InitContextMenuPaddock b__51_*`) is not found yet.
+- **Paddock ride uuids are re-issued** when the breeding window is reopened (same name, colour,
+  level, XP; new `dfjm`); stable rides kept theirs. Reconcile relinks an unknown uuid to the one
+  linked mount with identical name/colour/sex/level/XP not listed under its old uuid (`relink`
+  patch) instead of inserting a duplicate.
 - RPC budget: finding a ride again uses an address → uuid cache confirmed on the object; a full
   read is still one call per ride, so keep the poll at 5 s.
 

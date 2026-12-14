@@ -122,6 +122,23 @@ describe('bridgeEvents', () => {
     expect(events.some((e) => e.kind === 'fuel')).toBe(false)
   })
 
+  it('a survey sends the bars of every paddock and sees the whole herd across occupied paddocks', () => {
+    const inOpen = ride({ uuid: 'o', location: { kind: 'paddock', index: 3 } })
+    const inOne = ride({ uuid: 'p1', location: { kind: 'paddock', index: 1 } })
+    const counts = [1, 2, 3, 4].map((index) => ({
+      index,
+      count: index === 1 || index === 3 ? 1 : 0
+    }))
+    const bars = (v: number) => [0, 1, 2, 3, 4, 5].map((kind) => ({ kind, value: v }))
+    const surveyed = [1, 2, 4].map((index) => ({ index, bars: bars(1000 * index), checked: [] }))
+    const s = state({ rides: [ride(), inOpen, inOne], paddockCounts: counts, surveyed })
+    expect(readIsComplete(s)).toBe(true)
+    // Without paddock 1 surveyed its mount is unseen: partial.
+    expect(readIsComplete({ ...s, surveyed: surveyed.filter((p) => p.index !== 1) })).toBe(false)
+    const fuels = bridgeEvents(s, 'Dragodinde').filter((e) => e.kind === 'fuel')
+    expect(fuels.map((e) => (e.kind === 'fuel' ? e.enclosIndex : 0))).toEqual([1, 2, 4, 3])
+  })
+
   it('orders enclos tabs, then the herd, then the open paddock — unlocked tabs only', () => {
     const events = bridgeEvents(state(), 'Dragodinde')
     expect(events.map((e) => e.kind)).toEqual(['enclos-set', 'snapshot', 'fuel'])
@@ -269,4 +286,35 @@ it.effect(
         expect(yield* goneOf).toBeFalsy()
       })
     )
+)
+
+it.effect('bridge ingest: a paddock ride re-issued under a new uuid is relinked, not duplicated', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const ingest = (s: BridgeState) =>
+        Effect.gen(function* () {
+          for (const event of bridgeEvents(s, 'Dragodinde')) {
+            const live = { ...(yield* repo.liveStateFor('dragodinde')), calibration: CALIBRATION }
+            const res = reconcile(live, 'dragodinde', event, Date.now(), (id) =>
+              colourIdToName('dragodinde', id)
+            )
+            yield* repo.applyLivePatches('dragodinde', res.patches)
+          }
+        })
+      const inPen = ride({ uuid: 'old-uuid', location: { kind: 'paddock', index: 3 } })
+      yield* ingest(state({ rides: [inPen] }))
+      const before = yield* repo.allMounts
+      // The breeding window was reopened: same mount, new uuid.
+      yield* ingest(state({ rides: [{ ...inPen, uuid: 'new-uuid' }] }))
+      const after = yield* repo.allMounts
+      expect(after).toHaveLength(before.length)
+      expect(after.find((m) => m.gameUuid === 'new-uuid')?.id).toBe(
+        before.find((m) => m.gameUuid === 'old-uuid')?.id
+      )
+      // A twin listed next to it (both uuids in one read) is a different mount: inserted.
+      yield* ingest(state({ rides: [{ ...inPen, uuid: 'new-uuid' }, { ...inPen, uuid: 'twin' }] }))
+      expect(yield* repo.allMounts).toHaveLength(before.length + 1)
+    })
+  )
 )
