@@ -126,8 +126,17 @@ client-side lists refresh a few seconds later, so **verify with your eyes, not w
 Reading ids: `objdump klass Core.UILogic.Breeding.PaddockUi depth 3` → follow `<dvbp>` to its
 `_items` (`Int32[]`) — those are the ride ids. Mapping id → name is still missing (see §8).
 
-Renames and bar ticks are **not** solved through the module yet. Packets are byte-exact for them
-(§6), so either call the equivalent game method (to be found) or use the relay.
+Rename is solved too, on `Core.UILogic.Breeding.RideRenameUi` (the dialog instance carries
+`m_rideId` = the mount uuid):
+
+```
+call Core.UILogic.Breeding.RideRenameUi Init <name> this=<dialog> argc 1 sig ["System.String"]
+call Core.UILogic.Breeding.RideRenameUi Validate     this=<dialog> argc 0
+```
+
+Verified twice on a live mount. What still misses is *opening* the dialog for a given uuid (see
+`HANDOFF_CLAUDE.md` §5–6). Bar/gauge calls are also missing; `PaddockUi.OnPaddockSelected(int)`
+covers enclosure selection. Packets stay byte-exact for all of it (§6) as the fallback.
 
 ---
 
@@ -168,10 +177,10 @@ Renames and bar ticks are **not** solved through the module yet. Packets are byt
 
 ## 7. Do this next, in order
 
-1. **Finish the module write path**: find the rename method (start from `Core.UILogic.Breeding.RideRenameUi`,
-   `classsearch` "rename"/"ride", `classinfo`/`methodinfo`) and the bar/gauge toggle (around
-   `PaddockUi.OnGaugeClicked`, `PaddockGauge`, the service's `fsm`/`jcu`/`jdk`/`dvc`/`dkg`/`bdvb`
-   methods — all take a `PaddockGauge`). Prefer primitive-only signatures.
+1. **Finish the module write path**: find what *opens* the rename dialog for a uuid (§5 gap), then
+   the bar/gauge toggle (around `PaddockUi.OnGaugeClicked`, `PaddockGauge`, service methods
+   `fsm`/`jcu`/`jdk`/`dvc`/`dkg`/`bdvb` — all take a `PaddockGauge`). Prefer primitive-only
+   signatures. Wording for anything user-facing: `HANDOFF_CLAUDE.md` §1–2.
 2. **Map ride id → name**: needed to target a mount the planner names. Candidates: the ride data
    classes reached from `<dvbq>`, or a `RideX` object with an `id` + `name` pair. Write it down here.
 3. **Teach the companion the module**: a `module` transport next to `replay`/`proxy` in
