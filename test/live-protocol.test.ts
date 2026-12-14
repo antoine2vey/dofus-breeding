@@ -14,6 +14,8 @@ import {
   frame,
   maskToPositions,
   mountDetails,
+  mountMoveIn,
+  mountMoveOut,
   mountMove,
   mountRename,
   nameToColourId,
@@ -290,5 +292,24 @@ describe('move requests carry an opaque token', () => {
     expect(decodeMoveToken(body('c2s-mount-move-in.body'))!.toString('hex')).not.toBe(
       decodeMoveToken(body('c2s-mount-move-out.body'))!.toString('hex')
     )
+  })
+})
+
+describe('mount moves (the real message is the details one)', () => {
+  const uuid = '5bfdea39-38cf-4ab3-a6f8-45d780c921b8'
+
+  it('moves into the open enclos with the plain body', () => {
+    expect(mountMoveIn(uuid).toString('hex')).toBe(body('c2s-mount-move-in.body').toString('hex').slice(0, 0) + '1224' + Buffer.from(uuid).toString('hex'))
+  })
+
+  it('moves back to the étable with field 1 = 1', () => {
+    expect(mountMoveOut(uuid).toString('hex')).toBe('0801' + mountMoveIn(uuid).toString('hex'))
+  })
+
+  it('matches the captured bodies byte for byte', () => {
+    const plain = body('c2s-mount-details.body')
+    const fromEnclos = body('c2s-mount-details-enclos.body')
+    expect(mountMoveIn(decodeMountDetailsRequest(plain)!.uuid).toString('hex')).toBe(plain.toString('hex'))
+    expect(mountMoveOut(decodeMountDetailsRequest(fromEnclos)!.uuid).toString('hex')).toBe(fromEnclos.toString('hex'))
   })
 })

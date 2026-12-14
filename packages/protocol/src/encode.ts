@@ -30,11 +30,15 @@ export const mountRename = (r: MountRename): Buffer =>
 // 0-based array position. Check and uncheck are two different message types with the SAME body.
 export const focusToggle = (position1Based: number): Buffer => uint(1, position1Based)
 
-// ── Mount details ───────────────────────────────────────────────────────
-// Captured: `{2: uuid}`. The variant `{1: 1, 2: uuid}` is what the client sends when the mount is
-// currently in an enclos (the server then answers with a move back to the étable).
+// ── Mount action (details AND moves, one message) ────────────────────────
+// `hrk {2: uuid}` does two things at once: it opens the mount's details, and it moves the mount INTO
+// the enclos currently open in the client. `hrk {1: 1, 2: uuid}` moves it back to the étable.
+// The server answers `hux {uuid, 0}` for both. No token, no coordinates: destination is context.
+export const mountMoveIn = (uuid: string): Buffer => str(2, uuid)
+export const mountMoveOut = (uuid: string): Buffer => Buffer.concat([uint(1, 1), str(2, uuid)])
+/** @deprecated alias kept for the details-only reader; same bytes as mountMoveIn. */
 export const mountDetails = (uuid: string, fromEnclos = false): Buffer =>
-  fromEnclos ? Buffer.concat([uint(1, 1), str(2, uuid)]) : str(2, uuid)
+  fromEnclos ? mountMoveOut(uuid) : mountMoveIn(uuid)
 
 // ── Enclos roster ───────────────────────────────────────────────────────
 // Captured: `{2: enclosIndex}` — sent when the client opens/switches to an enclos.

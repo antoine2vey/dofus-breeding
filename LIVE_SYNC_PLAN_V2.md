@@ -11,7 +11,7 @@ _Date: 2026-12-14 · Branch: `antoine2vey/live-game-backend-sync` · Supersedes 
 | **M1a** schema, agent tokens, `/api/live/events`, `reconcile`, `expectations`, command queue | **done** — 22 tests, end-to-end replay verified (`scripts/live-smoke.mjs`) |
 | **M1b** web (live pill, badges, unmatched panel, Expected/Done) | not started |
 | **M2** agent replay source + verify-and-ack loop | **done (replay)**; WinDivert sniff/NAT not started |
-| **M3/M4** injection (rename + move) | blocked on captures 0.3 / 0.4 |
+| **M3/M4** writes (rename + move) | move proven twice: crafted frames through a relay, then a direct in-process call (see HANDOFF_NATIVE.md); rename/bar calls still to find |
 
 `@dd/protocol` byte-verified `hti`, `hsp`, `htw`, `htb`, `hux`, `hrk`; the shapes below are the ones
 the decoders rely on and are covered by `test/fixtures/live/`. `npm test` is the regression gate.
@@ -40,7 +40,7 @@ queue drain. No AI in the loop; the engine (`@dd/core`) is the only planner.
 
 | # | Decision | Consequence |
 |---|---|---|
-| D1 | **Write transport = WinDivert local NAT proxy.** The game server is a raw EC2 IP (`54.229.21.174:5555`, verified: no PTR/hostname), so no hosts-file redirect. | One elevated process owns the connection. The proxy terminates the game socket on both legs and pumps bytes; injection is a plain `write()` on our server-side leg, so there is no TCP sequence surgery. |
+| D1 | **Write transport = in-process native module** (JSON-RPC into the client). A WinDivert relay was built first and stays as fallback. Original wording: **Write transport = WinDivert local NAT proxy.** The game server is a raw EC2 IP (`54.229.21.174:5555`, verified: no PTR/hostname), so no hosts-file redirect. | One elevated process owns the connection. The proxy terminates the game socket on both legs and pumps bytes; injection is a plain `write()` on our server-side leg, so there is no TCP sequence surgery. |
 | D2 | **Engine is authoritative for intent; game is authoritative for facts.** | Trust matrix in §2. Names/actions come from the engine; gauges/serenity/fuel/location/existence come from the game. |
 | D3 | **Auto-execute with brakes**, not click-per-action. | Global stop, per-action-type toggles, `dryRun`, rate budget, verify-before/after every send. |
 | D4 | **First writable milestone = rename + move.** | Lowest blast radius, unblocks convention + raise/return; breed/clone/fuel follow. |

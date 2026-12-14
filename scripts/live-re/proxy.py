@@ -40,13 +40,23 @@ counters = collections.Counter()
 state = {"upstream": 0, "downstream": 0, "injected": 0, "connections": []}
 # client ephemeral port → game server IP of that flow (the address the client believes in)
 peers = {}
-# recent client→server requests: {t, type, body_hex} — how tokens get harvested
+# rolling taps for the agent: {seq, t, type, hex}
 c2s_log = collections.deque(maxlen=200)
+s2c_log = collections.deque(maxlen=600)
+tap_seq = 0
 lock = threading.Lock()
 
 
 def log(msg):
-    print(f"[proxy] {msg}", flush=True)
+    # The console codepage cannot encode every character we print (e.g. arrows); a raise here used
+    # to kill the accept thread, so encoding failures must never escape.
+    try:
+        print(f"[proxy] {msg}", flush=True)
+    except Exception:
+        try:
+            print(f"[proxy] {str(msg).encode('ascii', 'replace').decode()}", flush=True)
+        except Exception:
+            pass
 
 
 # ── varint / framing helpers (mirror of packages/protocol) ────────────────
@@ -135,12 +145,17 @@ def pump_upstream(conn, upstream):
                 t, b = body_of(f)
                 if t:
                     with lock:
-                        c2s_log.append({"t": time.time(), "type": t, "hex": b.hex()})
+                        tap_seq += 1
+                        c2s_log.append({"seq": tap_seq, "t": time.time(), "type": t, "hex": b.hex()})
     except OSError:
         pass
     finally:
         try:
             upstream.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        try:
+            upstream.close()
         except OSError:
             pass
 
@@ -153,10 +168,12 @@ def pump_downstream(conn, upstream):
             if not data:
                 break
             for f in frames(data):
-                t = type_of(f)
+                t, b = body_of(f)
                 if t:
                     with lock:
                         counters[t] += 1
+                        tap_seq += 1
+                        s2c_log.append({"seq": tap_seq, "t": time.time(), "type": t, "hex": b.hex()})
             conn.sendall(data)
             with lock:
                 state["downstream"] += len(data)
@@ -176,21 +193,41 @@ def accept_loop(game_host, game_port):
     srv.listen(4)
     log(f"listening on 0.0.0.0:{LISTEN_PORT} (server learned per flow)")
     while True:
-        conn, peer = srv.accept()
+        try:
+            conn, peer = srv.accept()
+        except OSError as err:
+            log(f"accept failed: {err}")
+            time.sleep(0.5)
+            continue
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         with lock:
             target = peers.get(peer[1]) or state.get("discovered") or game_host
         upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        # A fixed source port keeps our own outbound packets out of the redirect filter.
-        try:
-            upstream.bind(("0.0.0.0", UPSTREAM_BIND))
-        except OSError:
-            pass
+        # A fixed source port keeps our own outbound packets out of the redirect filter. The port is
+        # reused immediately (SO_REUSEADDR) and the socket is closed hard (SO_LINGER 0), otherwise the
+        # second connection fails with WinError 10048 while the previous socket sits in TIME_WAIT.
+        upstream.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        upstream.setsockopt(
+            socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+        )
+        for attempt in range(20):
+            try:
+                upstream.bind(("0.0.0.0", UPSTREAM_BIND))
+                break
+            except OSError as err:
+                if attempt == 19:
+                    log(f"cannot bind upstream source port {UPSTREAM_BIND}: {err}")
+                else:
+                    time.sleep(0.15)
         upstream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         try:
             upstream.connect((target, game_port))
         except OSError as err:
             log(f"upstream connect to {target}:{game_port} failed: {err}")
+            conn.close()
+            continue
+        except Exception as err:
+            log(f"upstream connect crashed: {err}")
             conn.close()
             continue
         log(f"connection from {peer[0]}:{peer[1]} → {target}:{game_port}")
@@ -228,17 +265,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        # Build the body under the lock, write it outside: a slow control client must never stall
+        # the packet loop.
         if self.path == "/status":
             with lock:
-                self._json(200, {k: v for k, v in state.items() if k != "sock"})
-        elif self.path == "/types":
+                body = {k: v for k, v in state.items() if k != "sock"}
+            return self._json(200, body)
+        if self.path == "/types":
             with lock:
-                self._json(200, dict(counters))
-        elif self.path == "/c2s":
+                body = dict(counters)
+            return self._json(200, body)
+        if self.path.startswith("/c2s") or self.path.startswith("/s2c"):
+            after = 0
+            if "?after=" in self.path:
+                try:
+                    after = int(self.path.split("?after=")[1])
+                except ValueError:
+                    after = 0
+            buf = c2s_log if self.path.startswith("/c2s") else s2c_log
             with lock:
-                self._json(200, {"log": list(c2s_log)})
-        else:
-            self._json(404, {"error": "not found"})
+                body = {"log": [e for e in buf if e["seq"] > after], "next": tap_seq}
+            return self._json(200, body)
+        self._json(404, {"error": "not found"})
 
     def do_POST(self):
         n = int(self.headers.get("content-length") or 0)
@@ -285,30 +333,40 @@ def main():
         f"(tcp and tcp.SrcPort == 5555 and tcp.DstPort != {UPSTREAM_BIND})"
     )
     log(f"filter: {flt}")
-    with pydivert.WinDivert(flt) as w:
-        for packet in w:
-            try:
-                if packet.dst_port == 5555 and packet.src_port != 5555:
-                    # client → game: remember the real server, aim the packet at ourselves
-                    with lock:
-                        peers[packet.src_port] = packet.dst_addr
-                    if not state.get("discovered"):
-                        state["discovered"] = packet.dst_addr
-                        log(f"game server for this session: {packet.dst_addr}")
-                    packet.dst_addr = packet.src_addr
-                else:
-                    # our reply → client: restore the server as source address
-                    with lock:
-                        server = peers.get(packet.dst_port)
-                    if not server:
+    while True:
+        try:
+            with pydivert.WinDivert(flt) as w:
+                for packet in w:
+                    try:
+                        if packet.dst_port == 5555 and packet.src_port != 5555:
+                        # client → game: remember the real server, aim the packet at ourselves
+                            with lock:
+                                peers[packet.src_port] = packet.dst_addr
+                            if not state.get("discovered"):
+                                state["discovered"] = packet.dst_addr
+                                log(f"game server for this session: {packet.dst_addr}")
+                            packet.dst_addr = packet.src_addr
+                        else:
+                            # our reply → client: restore the server as source address
+                            with lock:
+                                server = peers.get(packet.dst_port)
+                            if not server:
+                                w.send(packet)
+                                continue
+                            packet.src_addr = server
+                        packet.recalculate_checksums()
                         w.send(packet)
-                        continue
-                    packet.src_addr = server
-                packet.recalculate_checksums()
-                w.send(packet)
-            except Exception as err:  # never let one packet kill the relay
-                log(f"packet error: {err}")
+                    except Exception as err:  # never let one packet kill the relay
+                        log(f"packet error: {err}")
+        except Exception as err:
+            log(f"HANDLE died ({err}); restarting in 1s")
+            time.sleep(1)
 
 
 if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     main()
