@@ -317,6 +317,36 @@ Facts established on the way:
 - RPC budget: finding a ride again uses an address → uuid cache confirmed on the object; a full
   read is still one call per ride, so keep the poll at 5 s.
 
+### 4e. Fuel model and refuelling (2026-12-15)
+
+- **Bar steps** come from the client's `PaddockGaugesData` (6 gauges, identical tiers): max 200000,
+  rate 10/20/30/40 per tick up to 80000/140000/180000/200000 (inclusive upper bounds). The app's
+  old model (100000, steps 40k/70k/90k) was replaced in `src/domain.ts` and `web/src/util.ts`.
+  Policy: fill to 180000, top up at 140000 (40000 at rate 30 = two full mount stats).
+- **Extracts** are items of type 326 with one `EffectInstancePaddockGauge` effect: `actionId`
+  3810 + 2 × bar kind (3810 Slapper … 3820 Feeder), `gaugeValue` per item, `cap` (80000, 140000,
+  180000; 0 = uncapped). An item never fills past its cap — the server spends nothing on a bar
+  already at or over it (that is why the first test, an 80000-capped Extrait d'Amour on a bar at
+  89940, did nothing) — and spends a last overshooting item partly (`partialUsed`).
+- **Filling from code** (`fillPaddock`): the fill window is opened by `gjw.blij(cep)`,
+  `cep.ctor(List<lz> items, StorageUI, PaddockUi)`; `PaddockGaugeFillUi.Init` reads each entry's
+  quantity at +0x48 and its item data (uid at +0x14) at +0x60. The companion copies the breeding
+  inventory list (`List.GetRange` via `call` klass `@this`, which dispatches on the instance's
+  inflated class), swaps in `newobj me {dfim: qty, dfiq: realItemData}` entries, opens the window,
+  calls `SendSimulationRequest` (the server answers into `m_currentConsumptionResultById`), then
+  `OnApply` — which posts `dhm(Dictionary<int,int> uid → qty)` on the bus. Found by scanning for
+  calls to `PaddockGaugeFillUi.Init` (opener) and rip-relative references to `dhm` (the inventory's
+  "use on paddock" path posts the same event: type 326 only, quantity popup above 1).
+- **Planning** (`planRefuel`, `@dd/core`): per bar, tier by tier, cheapest cap first (140k-capped
+  items to 140000, then 180k-capped ones), one apply per tier; stock shared, never overspent.
+- **Companion**: `--refuel` (with `--execute`) refuels any read bar ≤ `--refuel-at` to
+  `--refuel-to`; closed paddocks through `--survey` (10 min is plenty: 40000 at rate 30 ≈ 37 h).
+  One paddock at a time; 10 min rest after a refuel, 60 min when the stock fell short.
+- 2026-12-15 fill: 24 bars from ~72–90k to 180000 except enclos 3 amour 178000 / XP 150620 and
+  enclos 4 amour 140000 / XP 141340 (out of 180k-capped amour and XP extracts).
+- **Crash** 2026-12-15 00:05: access violation in the il2cpp runtime (null write) during a
+  companion read; the client restarted and needed a re-inject. Cause unproven.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /
@@ -355,8 +385,8 @@ Facts established on the way:
 ## 7. Do this next, in order
 
 0. Read path, whole-herd detection, moves (any paddock), bars and renames are done (§4b–§4d).
-1. **Feed (refill a bar with an item)**: `PaddockGaugeFillUi`, `FillGaugeItemData`,
-   `ConsumptionResult` are the leads; it spends inventory items, so test with one small item.
+1. **Feed**: done (§4e) — `fillPaddock`, `planRefuel`, `--refuel`. Next: show the extract stock
+   and the Feeder (XP) bar in the app, and buy/craft alerts when a tier runs short.
 2. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`).
 3. **Breeding / births** arrive as new rides in the read (parents included); nothing to call.
 4. Keep the relay in working order as the fallback (it dies with the client).

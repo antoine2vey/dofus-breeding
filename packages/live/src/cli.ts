@@ -10,6 +10,9 @@
 //   --bridge --execute              also carry out queued `move` commands through the client's own
 //                                   double-click handler, one at a time, verified on later reads
 //                                   (add --dry-run to log the plan without calling anything)
+//   --bridge --execute --refuel     also refuel: a bar read at or below --refuel-at (140000) is filled
+//                                   back to --refuel-to (180000) with the extracts carried, cheapest
+//                                   cap first. Spends items. Closed paddocks are seen through --survey.
 //
 // In proxy mode the loop taps both directions: server frames are decoded and uploaded, leased
 // commands are encoded, injected and acknowledged once the server's own events prove them done.
@@ -29,6 +32,9 @@ import {
   nameIsAt,
   renameRide,
   readBridgeState,
+  REFUEL_AT,
+  REFUEL_TO,
+  refuelPaddock,
   rideIsAt,
   setFocus,
   surveyPaddocks
@@ -62,6 +68,9 @@ const everyMs = Number(opt('every', '10000'))
 // --execute, since it clicks paddock tabs.
 const surveyMs = Number(opt('survey', '120000'))
 const execute = flag('execute')
+const refuel = flag('refuel')
+const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
+const refuelTo = Number(opt('refuel-to', String(REFUEL_TO)))
 
 if (!token && !(bridgeMode && printOnly)) {
   console.error('DD_LIVE_TOKEN is required')
@@ -256,7 +265,8 @@ const runBridge = async () => {
   }
   console.log(
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
-      (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only')
+      (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only') +
+      (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '')
   )
   let busy = false
   type ReadState = Awaited<ReturnType<typeof readBridgeState>>
@@ -364,6 +374,34 @@ const runBridge = async () => {
     )
   }
 
+  // Refuel: one paddock at a time, never with an action in flight. After an attempt the paddock rests
+  // (10 min; 60 min when the stock could not cover it) so a bar we cannot fill is not retried every tick.
+  const refuelRest = new Map<number, number>()
+  const refuelDue = (state: ReadState): number | undefined => {
+    if (!execute || !refuel || dryRun || inFlight) return undefined
+    const seen = [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]
+    const low = seen.find(
+      (p) => (refuelRest.get(p.index) ?? 0) <= Date.now() && p.bars.some((b) => b.value <= refuelAt && b.value < refuelTo)
+    )
+    return low?.index
+  }
+  const runRefuel = async (paddock: number) => {
+    const out = await refuelPaddock(client, paddock, { to: refuelTo, at: refuelAt })
+    lastCall = Date.now()
+    const shortBars = Object.entries(out.short)
+    refuelRest.set(paddock, Date.now() + (shortBars.length || !out.ok ? 60 : 10) * 60_000)
+    if (!out.ok) {
+      console.warn(`✗ refuel enclos ${paddock}: ${out.error}`)
+      for (const c of out.calls.slice(-6)) console.warn(`  call ${c.what} → ${JSON.stringify(c.result)}`)
+      return
+    }
+    const filled = out.filled.map((f) => `bar ${f.kind} ${f.from}→${f.to}`).join(', ')
+    console.log(
+      `⛽ refuel enclos ${paddock}: ${filled || 'nothing to fill'}` +
+        (shortBars.length ? ` · short of extracts: ${shortBars.map(([k, n]) => `bar ${k} −${n}`).join(', ')}` : '')
+    )
+  }
+
   const tick = async () => {
     if (busy) return
     busy = true
@@ -390,6 +428,8 @@ const runBridge = async () => {
       )
       await settle(state)
       await act()
+      const low = refuelDue(state)
+      if (low !== undefined) await runRefuel(low)
     } catch (err) {
       console.error(`bridge tick failed: ${(err as Error).message}`)
     } finally {

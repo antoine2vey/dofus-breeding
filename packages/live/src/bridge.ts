@@ -7,7 +7,17 @@
 // returning half-true state. Field meanings were established on 2026-12-14 (HANDOFF_NATIVE.md §4b).
 
 import net from 'node:net'
-import type { BridgeOpenPaddock, BridgeRide, BridgeState, FuelKey } from '@dd/core'
+import {
+  type BridgeOpenPaddock,
+  type BridgeRide,
+  type BridgeState,
+  barOfAction,
+  type Extract,
+  type FuelKey,
+  planRefuel,
+  REFUEL_AT,
+  REFUEL_TO
+} from '@dd/core'
 
 export const LAYOUT = {
   paddockUi: 'Core.UILogic.Breeding.PaddockUi',
@@ -23,6 +33,28 @@ export const LAYOUT = {
   // What opens the rename window: handler service gjw, method blik(cfi), cfi = request
   // (rideId, name, BreedingLineType). See openRenameWindow.
   renameOpen: { service: 'gjw', handler: 'blik', event: 'cfi' },
+  // Filling bars with extracts (2026-12-15, see fillPaddock). The breeding window's inventory panel
+  // is the StorageUI whose owner is the live BreedingUi; its list holds `me` entries (stack quantity
+  // at +0x48, item data at +0x60 whose uid is at +0x14 — what PaddockGaugeFillUi.Init reads).
+  fill: {
+    breedingUi: 'Core.UILogic.Breeding.BreedingUi',
+    storage: 'Core.UILogic.Inventory.Uis.StorageUI',
+    owner: 'm_owner',
+    items: 'm_itemsInventoryItems', // List<lz>
+    entry: 'me',
+    qty: 'dfim',
+    data: 'dfiq', // md: uid dfgw, template dfhk (ItemData: id, typeId), effects dfhj
+    ref: '<dfin>k__BackingField',
+    uid: 'dfgw',
+    template: 'dfhk',
+    effects: 'dfhj',
+    extractType: 326,
+    request: 'cep', // .ctor(List<lz> items, StorageUI, PaddockUi)
+    service: 'gjw',
+    opener: 'blij', // gjw.blij(cep) — shows the fill window with those items at their quantity
+    window: 'Core.UILogic.Breeding.PaddockGaugeFillUi',
+    results: 'm_currentConsumptionResultById'
+  },
   service: {
     openPaddock: '<dvbo>k__BackingField', // index of the open paddock (verified: 3 → 1)
     counts: '<dvbn>k__BackingField' // Dictionary<int,int> paddock → mounts (verified: 1 → 2 on a move)
@@ -758,3 +790,193 @@ export async function surveyPaddocks(
     calls
   }
 }
+
+// ── refuel ───────────────────────────────────────────────────────────────────
+
+/** An extract stack in the breeding window's inventory panel. */
+export interface ExtractStack extends Extract {
+  readonly uid: number
+  /** The client's `me` entry (read-only use: its item data and display ref). */
+  readonly entry: string
+  readonly data: string
+  readonly ref: string
+}
+
+const breedingStorage = async (client: BridgeClient) => {
+  const F = LAYOUT.fill
+  const owner = await client.liveInstance(F.breedingUi)
+  const r = await client.rpc({ cmd: 'objdump', klass: F.storage, depth: 1, maxInstances: 16, maxItems: 1 })
+  const st = (Array.isArray(r.objects) ? (r.objects as Json[]) : []).find((o) => addrOf(o[F.owner]) === owner)
+  const storage = addrOf(st)
+  const list = addrOf(st?.[F.items])
+  if (!storage || !list) throw layoutChanged('breeding inventory panel (StorageUI.m_owner / m_itemsInventoryItems)')
+  return { storage, list }
+}
+
+/**
+ * Every extract stack the player carries: item type 326, one paddock-gauge effect naming the bar,
+ * the amount per item and the cap (2026-12-15: 36 stacks, caps 80000 / 140000 / 180000 / 0).
+ */
+export async function readExtracts(client: BridgeClient): Promise<ExtractStack[]> {
+  const F = LAYOUT.fill
+  const { list } = await breedingStorage(client)
+  const out: ExtractStack[] = []
+  for (const it of listItems(await client.dump({ addr: list }, 2, 256))) {
+    const entry = addrOf(it)
+    if (!entry) continue
+    const o = await client.dump({ addr: entry }, 3, 1)
+    const data = o[F.data] as Json | null
+    const tpl = data?.[F.template] as Json | null
+    if (tpl?.typeId !== F.extractType) continue
+    const effects = addrOf(data?.[F.effects])
+    if (!effects) continue
+    for (const e of listItems(await client.dump({ addr: effects }, 3, 8)) as Json[]) {
+      const bar = barOfAction(enumV(e?.actionId) ?? -1)
+      if (bar === undefined || typeof e.gaugeValue !== 'number') continue
+      out.push({
+        id: Number(tpl.id),
+        bar,
+        add: e.gaugeValue,
+        cap: Number(e.cap) || 0,
+        qty: Number(o[F.qty]) || 0,
+        uid: Number(data?.[F.uid]) || 0,
+        entry,
+        data: addrOf(data) as string,
+        ref: addrOf(o[F.ref]) as string
+      })
+    }
+  }
+  return out
+}
+
+/**
+ * Pour extracts into the OPEN paddock the way the game's fill window does: build the window's item
+ * list (a copy of the inventory list holding fresh `me` entries with the wanted quantity, pointing at
+ * the real item data), open it with gjw.blij(cep), ask the server for its simulation, then
+ * PaddockGaugeFillUi.OnApply. Verified 2026-12-15 (24 fills, e.g. 1 × 6000 Slapper: 81440 → 87440).
+ * The new list and entries are pinned by `newobj` (a few hundred bytes per fill).
+ */
+export async function fillPaddock(
+  client: BridgeClient,
+  paddock: number,
+  items: ReadonlyArray<{ readonly id: number; readonly qty: number }>,
+  stock: ReadonlyArray<ExtractStack>
+): Promise<MoveOutcome & { readonly before?: Record<number, number>; readonly after?: Record<number, number> }> {
+  const F = LAYOUT.fill
+  const calls: Array<{ what: string; result: unknown }> = []
+  const barsOf = (s: BridgeState) => Object.fromEntries((s.openPaddock?.bars ?? []).map((b) => [b.kind, b.value]))
+  const state = await readBridgeState(client)
+  if (state.openPaddock?.index !== paddock) return { ok: false, error: `paddock ${paddock} is not open`, calls }
+  const before = barsOf(state)
+  const { storage, list } = await breedingStorage(client)
+  const paddockUi = await client.liveInstance(LAYOUT.paddockUi)
+  let mine: string | undefined
+  for (const want of items) {
+    const s = stock.find((x) => x.id === want.id)
+    if (!s) return { ok: false, error: `extract ${want.id} not carried`, calls }
+    if (want.qty > s.qty) return { ok: false, error: `extract ${want.id}: ${want.qty} wanted, ${s.qty} carried`, calls }
+    const fake = await client.rpc({ cmd: 'newobj', klass: F.entry, fields: { [F.qty]: want.qty, [F.data]: { obj: s.data }, [F.ref]: { obj: s.ref } } })
+    if (fake.ok !== true || typeof fake.addr !== 'string') return { ok: false, error: 'newobj entry failed', calls: [...calls, { what: 'newobj', result: fake }] }
+    if (!mine) {
+      // A copy of the inventory list gives a List of the right element type; then swap its entry.
+      const idx = listItems(await client.dump({ addr: list }, 2, 256)).findIndex((x) => addrOf(x) === s.entry)
+      const g = await client.rpc({ cmd: 'call', klass: '@this', method: 'GetRange', this: list, argc: 2, args: [Math.max(0, idx), 1] })
+      if (g.ok !== true || typeof g.returned !== 'string') return { ok: false, error: 'copy of the item list failed', calls: [...calls, { what: 'GetRange', result: g }] }
+      mine = g.returned
+      const r = await client.rpc({ cmd: 'call', klass: '@this', method: 'set_Item', this: mine, argc: 2, args: [0, { obj: fake.addr }] })
+      if (r.ok !== true) return { ok: false, error: 'set_Item failed', calls: [...calls, { what: 'set_Item', result: r }] }
+    } else {
+      const r = await client.rpc({ cmd: 'call', klass: '@this', method: 'Add', this: mine, argc: 1, args: [{ obj: fake.addr }] })
+      if (r.ok !== true) return { ok: false, error: 'Add failed', calls: [...calls, { what: 'Add', result: r }] }
+    }
+    calls.push({ what: `item ${want.id} × ${want.qty}`, result: { uid: s.uid } })
+  }
+  if (!mine) return { ok: true, already: true, calls }
+  const req = await client.rpc({ cmd: 'newobj', klass: F.request })
+  if (typeof req.addr !== 'string') return { ok: false, error: 'newobj request failed', calls }
+  const c = await client.rpc({ cmd: 'call', klass: F.request, method: '.ctor', this: req.addr, argc: 3, sig: ['System.Collections.Generic.List`1', 'Core.UILogic.Inventory.Uis.StorageUI', LAYOUT.paddockUi], args: [{ obj: mine }, { obj: storage }, { obj: paddockUi }] })
+  if (c.ok !== true) return { ok: false, error: 'fill request ctor failed', calls: [...calls, { what: 'cep.ctor', result: c }] }
+  const service = addrOf(await client.dump({ klass: F.service }, 0))
+  if (!service) return { ok: false, error: 'no fill window service', calls }
+  const o = await client.rpc({ cmd: 'call', klass: F.service, method: F.opener, this: service, argc: 1, sig: [F.request], args: [{ obj: req.addr }] })
+  calls.push({ what: `${F.service}.${F.opener}(request)`, result: o })
+  if (o.ok !== true) return { ok: false, error: 'fill window did not open', calls }
+  await sleep(600)
+  const w = await client.liveInstance(F.window).catch(() => undefined)
+  if (!w) return { ok: false, error: 'no live fill window', calls }
+  const sim = await client.rpc({ cmd: 'call', klass: F.window, method: 'SendSimulationRequest', this: w, argc: 0, args: [] })
+  calls.push({ what: 'SendSimulationRequest()', result: sim })
+  let simulated = false
+  for (let t = 0; t < 12 && !simulated; t++) {
+    await sleep(400)
+    const dict = (await client.dump({ addr: w }, 2))[F.results] as Json | null
+    simulated = Number(dict?._count) > 0
+  }
+  if (!simulated) return { ok: false, error: 'the server sent no simulation', calls }
+  const a = await client.rpc({ cmd: 'call', klass: F.window, method: 'OnApply', this: w, argc: 1, sig: ['UnityEngine.UIElements.VisualElement'], args: [{ obj: w }] })
+  calls.push({ what: 'OnApply()', result: a })
+  if (a.ok !== true) return { ok: false, error: 'apply failed', calls }
+  for (let t = 0; t < 16; t++) {
+    await sleep(500)
+    const s = await readBridgeState(client)
+    if (s.openPaddock?.index !== paddock) continue
+    const after = barsOf(s)
+    if (Object.keys(after).some((k) => (after[Number(k)] ?? 0) > (before[Number(k)] ?? 0))) return { ok: true, calls, before, after }
+  }
+  return { ok: false, error: 'no bar rose after the apply', calls, before }
+}
+
+export interface RefuelOutcome {
+  readonly ok: boolean
+  readonly error?: string
+  readonly filled: ReadonlyArray<{ readonly kind: number; readonly from: number; readonly to: number }>
+  readonly short: Readonly<Record<number, number>>
+  readonly calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>
+}
+
+/**
+ * Refuel one paddock: open it, top every bar at or below `at` back up to `to` (planRefuel: one fill
+ * per cap tier, cheapest first), then reopen the paddock that was open. Spends inventory items.
+ */
+export async function refuelPaddock(
+  client: BridgeClient,
+  paddock: number,
+  opts: { readonly to?: number; readonly at?: number; readonly dryRun?: boolean } = {}
+): Promise<RefuelOutcome> {
+  const calls: Array<{ what: string; result: unknown }> = []
+  const first = await readBridgeState(client)
+  const back = first.openPaddock?.index
+  const select = async (p: number) => {
+    const a = ACTIONS.selectPaddock
+    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: await client.liveInstance(LAYOUT.paddockUi), argc: 1, sig: a.sig, args: [tabOf(p)] })
+    calls.push({ what: `${a.method}(paddock ${p})`, result: r })
+    await sleep(900)
+    return (await readBridgeState(client)).openPaddock?.index === p
+  }
+  const done = (o: Omit<RefuelOutcome, 'calls'>) => ({ ...o, calls })
+  if (back !== paddock && !(await select(paddock))) return done({ ok: false, error: `paddock ${paddock} did not open`, filled: [], short: {} })
+  try {
+    let state = await readBridgeState(client)
+    const start = state.openPaddock?.bars ?? []
+    let stock = await readExtracts(client)
+    const plan = planRefuel(start, stock, opts)
+    if (opts.dryRun || plan.passes.length === 0)
+      return done({ ok: true, filled: [], short: plan.short })
+    for (const pass of plan.passes) {
+      const out = await fillPaddock(client, paddock, pass, stock)
+      calls.push(...out.calls)
+      if (!out.ok) return done({ ok: false, error: out.error, filled: [], short: plan.short })
+      stock = await readExtracts(client)
+    }
+    state = await readBridgeState(client)
+    const end = Object.fromEntries((state.openPaddock?.bars ?? []).map((b) => [b.kind, b.value]))
+    const filled = start
+      .filter((b) => plan.expect[b.kind] !== undefined)
+      .map((b) => ({ kind: b.kind, from: b.value, to: end[b.kind] ?? b.value }))
+    return done({ ok: true, filled, short: plan.short })
+  } finally {
+    if (back !== undefined && back !== paddock) await select(back)
+  }
+}
+
+export { REFUEL_AT, REFUEL_TO }
