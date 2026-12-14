@@ -36,6 +36,8 @@ export interface Mount {
   status: ReproStatus
   keeper: boolean
   enclosId: number | null // null = in the stable (étable)
+  /** Game UUID once linked by the live agent. */
+  gameUuid?: string | null
   parentA: number | null
   parentB: number | null
   grandparents: string[]
@@ -49,6 +51,8 @@ export interface Enclos {
   name: string
   fuel: Record<FuelKey, number>
   focus: FocusKey[]
+  /** Game enclos index once bound (move commands need it). */
+  gameId?: string | null
   mounts: Mount[]
 }
 
@@ -82,6 +86,8 @@ export interface AppState {
     webhookConfigured: boolean
     aiConfigured: boolean
     webhookUrl: string
+    /** An agent token exists, i.e. live sync is set up for this user. */
+    liveConfigured: boolean
     speciesConfig: SpeciesConfig
   }
   meta: Meta

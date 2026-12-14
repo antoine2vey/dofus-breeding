@@ -54,6 +54,8 @@ interface EnclosRow {
   readonly focus: string
   readonly ticked_at: number // wall-clock ms of the last persisted tick (elapsed-time model)
   readonly user_id: string | null
+  readonly game_id?: string | null
+  readonly synced_at?: number | null
 }
 
 interface DragoRow {
@@ -104,6 +106,7 @@ const mountFromRow = (r: DragoRow): Mount => ({
   status: statusFromRow(r),
   keeper: (r.keeper ?? 0) === 1,
   enclosId: r.enclos_id ?? null,
+  gameUuid: r.game_uuid ?? null,
   parentA: r.parent_a_id ?? null,
   parentB: r.parent_b_id ?? null,
   grandparents: [r.grand_a, r.grand_b].filter((c): c is string => !!c)
@@ -592,6 +595,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
             name: r.name,
             fuel: fuelFromRow(r),
             focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>),
+            gameId: r.game_id ?? null,
             mounts: byEnclos.get(r.id) ?? []
           }
           // Project forward by the ticks elapsed since the last persisted tick — WITHOUT writing.
@@ -699,6 +703,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
             name: r.name,
             fuel: fuelFromRow(r),
             focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>),
+            gameId: r.game_id ?? null,
             mounts: dragos.map(mountFromRow)
           }
           const settled = advanceEnclos(before, nTicks).enclos
@@ -1041,6 +1046,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
               name: r.name,
               fuel: fuelFromRow(r),
               focus: sanitizeFocus(JSON.parse(r.focus) as ReadonlyArray<string>),
+              gameId: r.game_id ?? null,
               mounts: dragos.map(mountFromRow)
             }
             const result = advanceEnclos(e, nTicks)

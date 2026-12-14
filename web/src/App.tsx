@@ -5,6 +5,7 @@ import { AssistantTab } from './components/AssistantTab'
 import { BreedingTree } from './components/BreedingTree'
 import { EnclosWorkspace } from './components/EnclosWorkspace'
 import { HerdTab } from './components/HerdTab'
+import { LiveBar } from './components/LiveBar'
 import { NamingTab } from './components/NamingTab'
 import { OddsCalculator } from './components/OddsCalculator'
 import { OnboardingWizard } from './components/OnboardingWizard'
@@ -12,7 +13,7 @@ import { SettingsDialog } from './components/SettingsDialog'
 import { SuccesTab } from './components/SuccesTab'
 import type { AppState, DragoPatch, EnclosPatch, Species } from './types'
 
-type SettingsSection = 'webhook' | 'ai' | 'species'
+type SettingsSection = 'webhook' | 'ai' | 'species' | 'live'
 
 // Each tab is a real route, so a refresh / deep link lands back on the same tab. Paths are the
 // source of truth for "which tab is active"; per-page filters live in the query string (see the
@@ -196,8 +197,16 @@ export default function App() {
           ))}
         </nav>
         <div className="settings">
+          <LiveBar mounts={allMounts} enclos={enclos} onChanged={refresh} />
           <button className="ghost" title="Tutoriel" onClick={() => setWizardOpen(true)}>
             ?
+          </button>
+          <button
+            className="ghost"
+            title="Agent live (dofus)"
+            onClick={() => setSettingsSection('live')}
+          >
+            📡 Live {settings.liveConfigured && <span className="cfg-check">✓</span>}
           </button>
           <button className="ghost" title="Espèces" onClick={() => setSettingsSection('species')}>
             🧬 Espèces

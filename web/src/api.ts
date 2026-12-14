@@ -26,6 +26,22 @@ export interface SettingsResult {
   speciesConfig?: SpeciesConfig
 }
 
+export interface LiveStatus {
+  linked: boolean
+  lastSeenAt: number | null
+  lastEventAt: number | null
+  unmatched: number
+  pendingCommands: number
+}
+
+export interface LiveCommand {
+  id: number
+  kind: string
+  payload: string
+  state: string
+  last_error: string | null
+}
+
 // A 401 from any API call means the session is gone — let the app flip to the login wall.
 let onUnauthorized: () => void = () => {}
 export const setUnauthorizedHandler = (fn: () => void): void => {
@@ -217,5 +233,38 @@ export const api = {
   testNotify: () =>
     fetch('/api/test-notify', { method: 'POST' }).then((r) =>
       json<{ ok: boolean; reason?: string }>(r)
-    )
+    ),
+
+  // ── live agent (read-only until the write path lands) ────────────────────
+  liveStatus: () => fetch('/api/live/status').then((r) => json<LiveStatus>(r)),
+  liveToken: () =>
+    fetch('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
+  liveTokenRevoke: () =>
+    fetch('/api/live/token', { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
+  liveLink: (mountId: number, uuid: string) =>
+    fetch('/api/live/link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mountId, uuid })
+    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
+  liveUnlink: (mountId: number) =>
+    fetch('/api/live/unlink', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mountId })
+    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
+  setEnclosGameId: (id: number, gameId: string | null) =>
+    fetch(`/api/live/enclos/${id}/game`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gameId })
+    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
+  liveSync: (body: { species: Species; targetGen: number; level: number; optimakina: boolean }) =>
+    fetch('/api/live/commands/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then((r) => json<{ queued: number; unlinkable: number[]; summary: string }>(r)),
+  liveCommands: (state = 'pending') =>
+    fetch(`/api/live/commands?state=${state}`).then((r) => json<{ commands: LiveCommand[] }>(r))
 }

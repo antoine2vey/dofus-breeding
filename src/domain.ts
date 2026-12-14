@@ -66,6 +66,8 @@ export interface Mount {
   readonly status: ReproStatus // sterile (bred) → fertile (not ready) → feconde (ready now)
   readonly keeper: boolean // the achievement copy to protect from breeding
   readonly enclosId: number | null // null = in the stable (étable); otherwise the enclos it's in
+  /** Game UUID once the live agent has linked this row (identity anchor — never match on the name). */
+  readonly gameUuid?: string | null
   readonly parentA: number | null // mount id of a parent (for genealogy / grandparents)
   readonly parentB: number | null
   // Grandparent colours (= this mount's parents' colours) stored denormalised, so they survive
@@ -82,6 +84,8 @@ export interface Enclos {
   readonly fuel: Readonly<Record<FuelKey, number>>
   // Focus lives on the enclos and applies to every mount inside it (species-agnostic pen).
   readonly focus: ReadonlyArray<FocusKey>
+  /** Game enclos index (1..6) once bound — the destination a move command must name. */
+  readonly gameId?: string | null
   readonly mounts: ReadonlyArray<Mount>
 }
 

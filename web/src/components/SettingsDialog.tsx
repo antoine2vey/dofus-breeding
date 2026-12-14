@@ -15,7 +15,7 @@ export function SettingsDialog({
   speciesMeta
 }: {
   open: boolean
-  section: 'webhook' | 'ai' | 'species'
+  section: 'webhook' | 'ai' | 'species' | 'live'
   onClose: () => void
   onConfigured: (configured: boolean) => void
   aiConfigured?: boolean
@@ -32,6 +32,8 @@ export function SettingsDialog({
   // each change (the parent refresh via onConfigured re-seeds it when the dialog re-opens).
   const [cfg, setCfg] = useState<SpeciesConfig>(speciesConfig)
   const [speciesMsg, setSpeciesMsg] = useState('')
+  const [liveToken, setLiveToken] = useState('')
+  const [liveMsg, setLiveMsg] = useState('')
 
   useEffect(() => {
     const dlg = ref.current
@@ -157,6 +159,66 @@ export function SettingsDialog({
           {aiMsg && <p className="hint">{aiMsg}</p>}
         </>
       )}
+      {section === 'live' && (
+        <>
+          <h2>Agent live (dofus)</h2>
+          <p className="hint">
+            L'agent observe le trafic du client et remplit l'app tout seul (cheptel, carburant,
+            naissances, succès). Rien n'est envoyé au jeu tant que l'injection n'est pas activée. Le
+            jeton n'est affiché qu'une fois.
+          </p>
+          {liveToken ? (
+            <>
+              <input
+                type="text"
+                readOnly
+                value={liveToken}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <p className="hint">
+                Colle-le dans l'agent : <code>DD_LIVE_TOKEN</code>. Régénérer invalide l'ancien.
+              </p>
+            </>
+          ) : (
+            <p className="hint">Aucun jeton affiché — génère-en un, ou révoque celui qui existe.</p>
+          )}
+          <div className="row">
+            <button
+              onClick={async () => {
+                const r = await api.liveToken()
+                setLiveToken(r.token)
+                setLiveMsg('✓ Jeton créé — copie-le maintenant.')
+                onConfigured(true)
+              }}
+            >
+              {liveToken ? 'Régénérer' : 'Générer un jeton'}
+            </button>
+            <button
+              className="ghost"
+              onClick={async () => {
+                await api.liveTokenRevoke()
+                setLiveToken('')
+                setLiveMsg('Jeton révoqué — l’ancien agent est déconnecté.')
+                onConfigured(false)
+              }}
+            >
+              Révoquer
+            </button>
+            <button className="ghost" onClick={onClose}>
+              Close
+            </button>
+          </div>
+          {liveMsg && <p className="hint">{liveMsg}</p>}
+          <p className="hint">
+            Lancement (dossier de flux réassemblé) :{' '}
+            <code>
+              DD_LIVE_BACKEND=&lt;url&gt; DD_LIVE_TOKEN=… node packages/live/dist/cli.js --dir
+              &lt;dir&gt; --dry-run
+            </code>
+          </p>
+        </>
+      )}
+
       {section === 'species' && (
         <>
           <h2>Espèces & objectifs</h2>

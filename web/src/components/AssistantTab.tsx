@@ -772,6 +772,47 @@ export function AssistantTab({
                   </div>
                 )}
 
+              {/* ── Live expectations: what the agent will do in game, and what proves it done ── */}
+              {plan && (plan.expectations?.length ?? 0) > 0 && (
+                <div className="step-group">
+                  <div className="step-title">
+                    📡 À faire en jeu <span className="muted small">vérifié automatiquement</span>
+                    <button
+                      className="mini ghost"
+                      style={{ marginLeft: 6 }}
+                      disabled={busy}
+                      onClick={async () => {
+                        const r = await api.liveSync({
+                          species: roadmapSpecies,
+                          targetGen,
+                          level,
+                          optimakina
+                        })
+                        await refetchPlan()
+                        if (r.unlinkable.length)
+                          setPlanErr(`${r.unlinkable.length} monture(s) sans lien en jeu.`)
+                      }}
+                    >
+                      mettre en file
+                    </button>
+                  </div>
+                  {plan.expectations!.slice(0, 12).map((e) => (
+                    <div className="step-row" key={e.id}>
+                      <span className="sr-main">{e.label}</span>
+                      <span className="sr-odds small muted">{e.command.kind}</span>
+                      <span className="sr-act small muted">
+                        {e.precheck ? 'vérif. avant envoi' : 'simple'}
+                      </span>
+                    </div>
+                  ))}
+                  {(plan.expectations?.length ?? 0) > 12 && (
+                    <div className="muted small">
+                      +{(plan.expectations?.length ?? 0) - 12} autre(s)
+                    </div>
+                  )}
+                </div>
+              )}
+
               {ns && ns.raise.length > 0 && (
                 <div className="step-group">
                   <div className="step-title">

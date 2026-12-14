@@ -249,12 +249,19 @@ const router1 = HttpRouter.empty.pipe(
       const webhookConfigured = yield* discord.isConfigured
       const aiConfigured = yield* repo.hasAiKey
       const webhookUrl = yield* repo.getWebhook // owner's own webhook, for their settings input
+      const live = yield* repo.liveStatus()
       const tickMs = yield* Config.integer('TICK_MS').pipe(Config.withDefault(10000))
       return HttpServerResponse.unsafeJson({
         enclos,
         stable,
         achievements,
-        settings: { webhookConfigured, aiConfigured, webhookUrl, speciesConfig },
+        settings: {
+          webhookConfigured,
+          aiConfigured,
+          webhookUrl,
+          liveConfigured: live.linked,
+          speciesConfig
+        },
         meta: {
           fuelBars: BARS,
           focusable: FOCUSABLE,
