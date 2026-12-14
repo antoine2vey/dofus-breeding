@@ -7,6 +7,9 @@
 //   --bridge [--every 10000]        poll the in-process bridge (read-only: objdump only) and post
 //                                   the herd + open enclosure to /api/live/bridge
 //   --bridge --print                read once and print the state (no backend, no token)
+//   --bridge --execute              also carry out queued `move` commands through the client's own
+//                                   double-click handler, one at a time, verified on later reads
+//                                   (add --dry-run to log the plan without calling anything)
 //
 // In proxy mode the loop taps both directions: server frames are decoded and uploaded, leased
 // commands are encoded, injected and acknowledged once the server's own events prove them done.
@@ -18,7 +21,7 @@ import { createBackend, type IngestResult, type LeasedCommand } from './backend.
 import { encode, TYPES } from './execute.js'
 import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
 import { replaySource } from './replay.js'
-import { createBridgeClient, readBridgeState } from './bridge.js'
+import { createBridgeClient, moveRide, readBridgeState, rideIsAt } from './bridge.js'
 
 interface Pending {
   cmd: LeasedCommand
@@ -44,6 +47,7 @@ const bridgeMode = flag('bridge')
 const printOnly = flag('print')
 const species = opt('species', 'dragodinde')
 const everyMs = Number(opt('every', '10000'))
+const execute = flag('execute')
 
 if (!token && !(bridgeMode && printOnly)) {
   console.error('DD_LIVE_TOKEN is required')
@@ -236,8 +240,55 @@ const runBridge = async () => {
     console.log(JSON.stringify(await readBridgeState(client), null, 2))
     return
   }
-  console.log(`bridge → ${backendUrl} every ${everyMs} ms (${species})`)
+  console.log(
+    `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
+      (execute ? ` · executing moves${dryRun ? ' (dry run)' : ''}` : ' · read-only')
+  )
   let busy = false
+  // One move in flight at a time; acked once a later read shows the ride where it was sent.
+  let inFlight: { cmd: LeasedCommand; uuid: string; destination: number; deadline: number } | null =
+    null
+  let lastCall = 0
+
+  const settle = async (state: Awaited<ReturnType<typeof readBridgeState>>) => {
+    if (!inFlight) return
+    const at = rideIsAt(state, inFlight.uuid, inFlight.destination)
+    if (at === true) {
+      console.log(`✓ move #${inFlight.cmd.id} observed`)
+      await backend.ack(inFlight.cmd.id, true).catch(() => {})
+      inFlight = null
+    } else if (Date.now() > inFlight.deadline) {
+      console.warn(`✗ move #${inFlight.cmd.id} not observed in time`)
+      await backend.ack(inFlight.cmd.id, false, 'not observed in time').catch(() => {})
+      inFlight = null
+    }
+  }
+
+  const act = async () => {
+    if (!execute || inFlight || Date.now() - lastCall < minGapMs) return
+    const [cmd] = await backend.lease(1)
+    if (!cmd) return
+    const p = cmd.payload as { uuid?: unknown; destination?: unknown }
+    if (cmd.kind !== 'move' || typeof p.uuid !== 'string' || typeof p.destination !== 'number') {
+      console.warn(`✗ ${cmd.kind} #${cmd.id}: the bridge transport only moves mounts`)
+      await backend.ack(cmd.id, false, 'not supported by the bridge transport').catch(() => {})
+      return
+    }
+    const out = await moveRide(client, p.uuid, p.destination, { dryRun })
+    lastCall = Date.now()
+    for (const c of out.calls) console.log(`  call ${c.what} → ${JSON.stringify(c.result)}`)
+    if (!out.ok) {
+      console.warn(`✗ move #${cmd.id} ${p.uuid.slice(0, 8)} → ${p.destination}: ${out.error}`)
+      await backend.ack(cmd.id, false, out.error).catch(() => {})
+    } else if (out.already || dryRun) {
+      console.log(`· move #${cmd.id} ${out.already ? 'already there' : 'dry run'}`)
+      await backend.ack(cmd.id, true).catch(() => {})
+    } else {
+      console.log(`→ move #${cmd.id} ${p.uuid.slice(0, 8)} → ${p.destination || 'stable'}`)
+      inFlight = { cmd, uuid: p.uuid, destination: p.destination, deadline: Date.now() + verifyMs }
+    }
+  }
+
   const tick = async () => {
     if (busy) return
     busy = true
@@ -251,8 +302,10 @@ const runBridge = async () => {
           (res.unmatched?.length ? ` · ${res.unmatched.length} unmatched` : '') +
           (res.unmapped?.length ? ` · ${res.unmapped.length} unmapped` : '')
       )
+      await settle(state)
+      await act()
     } catch (err) {
-      console.error(`bridge read/post failed: ${(err as Error).message}`)
+      console.error(`bridge tick failed: ${(err as Error).message}`)
     } finally {
       busy = false
     }

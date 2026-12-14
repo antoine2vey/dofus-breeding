@@ -221,12 +221,24 @@ call Core.UILogic.Mount.BreedingLine OnDoubleClick this=<line> argc 1 sig ["mj"]
 ```
 
 - `<line>` = `PaddockUi.m_stable` to move a stable ride **into the open paddock**; by symmetry
-  `PaddockUi.paddock` should move a paddock ride back to the stable (not yet tried).
+  `PaddockUi.paddock` moves a paddock ride back to the stable (verified 2026-12-14).
 - `<ride>` = the `mj` address from that line's `<initialList>` (match on `dfjm` = uuid).
 - Verified once: `a-m-d-d` stable → paddock 1, `{"ok": true}`, and the bridge sync showed it in
   Enclos 1 on the next 5 s poll. The destination is whatever paddock is open (`<dvbo>`); selecting
   another is `OnPaddockSelected(int)`.
+- Both directions now run from the companion (below), each confirmed by the next read.
 - Object args proven harmless first with `mj.Equals(Object)` (self → true, other → false).
+
+**Wired (2026-12-14).** `dd-live --bridge --execute [--dry-run]` leases one `move` command at a time
+(`{uuid, destination}`, 0 = étable, n = game paddock), plans it with `planMove` (at most
+`OnPaddockSelected(n)` then one `OnDoubleClick`; refuses what it cannot see — rides in a closed
+paddock, paddock → other paddock), re-reads after the select and fails if `<dvbo>` did not follow,
+never passes null, then acks only when a later read shows the ride there (`rideIsAt`; ack false after
+20 s). Other command kinds are acked false. Commands come from the backend: an app move of a mount
+with a `game_uuid` into an enclos with a `game_id` (or to the étable) queues one
+(`Repo.queueGameMoves`, from `moveDrago`/`moveMany`), and `POST /api/live/commands` queues one by
+hand. Verified live: queued by hand paddock 1 → étable, and by the app's move endpoint étable →
+Enclos 1; both acked `done`. `OnPaddockSelected` (moves into a non-open paddock) is still untried.
 
 Tooling note: prefer the bridge (`readmem`, `methodinfo`, `objdump`, `call`) over external RE tools
 for this client. `readmem` + `objdump -D -b binary -mi386:x86-64 --adjust-vma=<addr>` is enough to
@@ -278,7 +290,8 @@ Windows ephemeral ports (`EADDRINUSE`) for ~2 minutes.
    signatures. Wording for anything user-facing: `HANDOFF_CLAUDE.md` §1–2.
 2. **Map ride → name**: done for reading (§4b: `mj` carries uuid + name). For writing, find which
    handle `bdva` really takes (see the correction in §4b).
-3. **Teach the companion the module**: a `module` transport next to `replay`/`proxy` in
+3. **Teach the companion the module**: moves done (§4c, `--bridge --execute`); rename and feed
+   remain. a `module` transport next to `replay`/`proxy` in
    `packages/live` (JSON-RPC client, same lease → encode → call → verify → ack loop that already
    exists). Keep the existing per-kind brakes, the inter-call gap and the "human is acting" pause.
 4. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`); the

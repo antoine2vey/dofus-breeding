@@ -1017,6 +1017,36 @@ const router3 = router2.pipe(
     })
   ),
 
+  // Queue one game action by hand (the UI's per-mount buttons, or a test from the shell).
+  HttpRouter.post(
+    '/api/live/commands',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as {
+        species?: string
+        kind?: string
+        payload?: { uuid?: unknown; destination?: unknown }
+      }
+      const p = body.payload ?? {}
+      if (
+        body.kind !== 'move' ||
+        typeof p.uuid !== 'string' ||
+        typeof p.destination !== 'number' ||
+        !Number.isInteger(p.destination) ||
+        p.destination < 0
+      ) {
+        return HttpServerResponse.unsafeJson(
+          { error: 'only {kind: "move", payload: {uuid, destination}} is accepted' },
+          { status: 400 }
+        )
+      }
+      const ids = yield* repo.enqueueCommands(normalizeSpecies(body.species), [
+        { kind: 'move', payload: { uuid: p.uuid, destination: p.destination } }
+      ])
+      return HttpServerResponse.unsafeJson({ queued: ids })
+    })
+  ),
+
   HttpRouter.get(
     '/api/live/commands',
     Effect.gen(function* () {

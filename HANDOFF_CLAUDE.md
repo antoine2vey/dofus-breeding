@@ -100,7 +100,10 @@ Calls run on the game's main thread behind a panic guard returning `{"ok": false
 
 **Correction (2026-12-14):** the `bdva` "move" below is a local counter (`dict[a] += b`), not a
 move — see `HANDOFF_NATIVE.md` §4c. The verified move is
-`BreedingLine.OnDoubleClick(mj)` on `PaddockUi.m_stable` with the ride object as `{"obj": …}`.
+`BreedingLine.OnDoubleClick(mj)` on `PaddockUi.m_stable` (into the open paddock) or
+`PaddockUi.paddock` (back to the étable) with the ride object as `{"obj": …}`. It is wired: an app
+move of a linked mount queues a game move, and `dd-live --bridge --execute` performs and verifies it
+(`HANDOFF_NATIVE.md` §4c).
 
 Move (superseded) — `Core.UILogic.Breeding.PaddockUi`, field `m_breedingService` (type `ffy`):
 
