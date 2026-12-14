@@ -3,6 +3,7 @@
 import {
   type BridgeRide,
   type BridgeState,
+  BRIDGE_CALIBRATION,
   bridgeEvents,
   readIsComplete,
   type LiveEvent,
@@ -47,7 +48,7 @@ const state = (over: Partial<BridgeState> = {}): BridgeState => ({
   openPaddock: {
     index: 3,
     bars: [0, 1, 2, 3, 4, 5].map((kind) => ({ kind, value: 80000 + kind })),
-    checked: [3, 5]
+    checked: [2, 1]
   },
   paddocks: [1, 2, 3, 4, 5, 6].map((index) => ({ index, enabled: index <= 4 })),
   readAt: 0,
@@ -142,7 +143,7 @@ describe('bridgeEvents', () => {
       { kind: 'fuel' }
     >
     expect(fuel.enclosIndex).toBe(3)
-    expect(fuel.checked.map((p) => fuel.bars[p]?.kind)).toEqual([3, 5])
+    expect(fuel.checked.map((p) => fuel.bars[p]?.kind)).toEqual([1, 2])
   })
 
   it('keeps only the session species, and sends no snapshot when none was read', () => {
@@ -156,10 +157,7 @@ const TestRepo = Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: 
 const provide = <A, E>(self: Effect.Effect<A, E, Repo>) =>
   withUser('u-bridge', self).pipe(Effect.provide(TestRepo))
 
-const CALIBRATION = {
-  bars: { 0: 'serenityMinus', 5: 'serenityPlus', 3: 'endurance' },
-  gauges: { 2: 'endurance', 1: 'maturite', 0: 'amour' }
-} as const
+const CALIBRATION = BRIDGE_CALIBRATION
 
 it.effect('bridge ingest: enclos tabs, herd, location, fuel and focus land in the app', () =>
   provide(
@@ -195,8 +193,8 @@ it.effect('bridge ingest: enclos tabs, herd, location, fuel and focus land in th
           .map((e) => e.gameId)
           .sort()
       ).toEqual(['1', '2', '3', '4'])
-      expect(pen3?.focus).toEqual(['endurance', 'serenityPlus'])
-      expect(pen3?.fuel.endurance).toBe(80003)
+      expect(pen3?.focus).toEqual(['serenityPlus', 'endurance'])
+      expect(pen3?.fuel.endurance).toBe(80002)
 
       const mounts = yield* repo.allMounts
       const a = mounts.find((m) => m.gameUuid === 'pen-uuid')

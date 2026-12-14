@@ -16,12 +16,20 @@
 // Nothing leaves the machine except mount/enclos/succès events.
 
 import { createFrameReader, decode, unwrap, wrapAny, type GameEvent } from '@dd/protocol'
-import { type Command, readIsComplete } from '@dd/core'
+import { type Command, type FuelKey, readIsComplete } from '@dd/core'
 import { createBackend, type IngestResult, type LeasedCommand } from './backend.js'
 import { encode, TYPES } from './execute.js'
 import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
 import { replaySource } from './replay.js'
-import { createBridgeClient, moveRide, readBridgeState, rideIsAt } from './bridge.js'
+import {
+  createBridgeClient,
+  focusIsAt,
+  GAUGE_OF,
+  moveRide,
+  readBridgeState,
+  rideIsAt,
+  setFocus
+} from './bridge.js'
 
 interface Pending {
   cmd: LeasedCommand
@@ -242,50 +250,77 @@ const runBridge = async () => {
   }
   console.log(
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
-      (execute ? ` · executing moves${dryRun ? ' (dry run)' : ''}` : ' · read-only')
+      (execute ? ` · executing moves and bars${dryRun ? ' (dry run)' : ''}` : ' · read-only')
   )
   let busy = false
-  // One move in flight at a time; acked once a later read shows the ride where it was sent.
-  let inFlight: { cmd: LeasedCommand; uuid: string; destination: number; deadline: number } | null =
-    null
+  type ReadState = Awaited<ReturnType<typeof readBridgeState>>
+  // One action in flight at a time; acked once a later read shows its effect.
+  let inFlight: {
+    cmd: LeasedCommand
+    label: string
+    observed: (state: ReadState) => boolean | undefined
+    deadline: number
+  } | null = null
   let lastCall = 0
 
-  const settle = async (state: Awaited<ReturnType<typeof readBridgeState>>) => {
+  const settle = async (state: ReadState) => {
     if (!inFlight) return
-    const at = rideIsAt(state, inFlight.uuid, inFlight.destination)
-    if (at === true) {
-      console.log(`✓ move #${inFlight.cmd.id} observed`)
+    if (inFlight.observed(state) === true) {
+      console.log(`✓ ${inFlight.label} observed`)
       await backend.ack(inFlight.cmd.id, true).catch(() => {})
       inFlight = null
     } else if (Date.now() > inFlight.deadline) {
-      console.warn(`✗ move #${inFlight.cmd.id} not observed in time`)
+      console.warn(`✗ ${inFlight.label} not observed in time`)
       await backend.ack(inFlight.cmd.id, false, 'not observed in time').catch(() => {})
       inFlight = null
     }
+  }
+
+  /** Parse a leased command into what to run and how to see it landed; null = unsupported. */
+  const plan = (cmd: LeasedCommand) => {
+    const p = cmd.payload as Record<string, unknown>
+    if (cmd.kind === 'move' && typeof p.uuid === 'string' && typeof p.destination === 'number') {
+      const { uuid, destination } = p as { uuid: string; destination: number }
+      return {
+        label: `move #${cmd.id} ${uuid.slice(0, 8)} → ${destination || 'stable'}`,
+        run: () => moveRide(client, uuid, destination, { dryRun }),
+        observed: (state: ReadState) => rideIsAt(state, uuid, destination)
+      }
+    }
+    const bars = Array.isArray(p.bars) ? p.bars.filter((b): b is FuelKey => b in GAUGE_OF) : null
+    if (cmd.kind === 'focus' && typeof p.paddock === 'number' && bars) {
+      const paddock = p.paddock
+      return {
+        label: `bars #${cmd.id} enclos ${paddock} → [${bars.join(', ')}]`,
+        run: () => setFocus(client, paddock, bars, { dryRun }),
+        observed: (state: ReadState) => focusIsAt(state, paddock, bars)
+      }
+    }
+    return null
   }
 
   const act = async () => {
     if (!execute || inFlight || Date.now() - lastCall < minGapMs) return
     const [cmd] = await backend.lease(1)
     if (!cmd) return
-    const p = cmd.payload as { uuid?: unknown; destination?: unknown }
-    if (cmd.kind !== 'move' || typeof p.uuid !== 'string' || typeof p.destination !== 'number') {
-      console.warn(`✗ ${cmd.kind} #${cmd.id}: the bridge transport only moves mounts`)
+    const job = plan(cmd)
+    if (!job) {
+      console.warn(`✗ ${cmd.kind} #${cmd.id}: not supported by the bridge transport`)
       await backend.ack(cmd.id, false, 'not supported by the bridge transport').catch(() => {})
       return
     }
-    const out = await moveRide(client, p.uuid, p.destination, { dryRun })
+    const out = await job.run()
     lastCall = Date.now()
     for (const c of out.calls) console.log(`  call ${c.what} → ${JSON.stringify(c.result)}`)
     if (!out.ok) {
-      console.warn(`✗ move #${cmd.id} ${p.uuid.slice(0, 8)} → ${p.destination}: ${out.error}`)
+      console.warn(`✗ ${job.label}: ${out.error}`)
       await backend.ack(cmd.id, false, out.error).catch(() => {})
     } else if (out.already || dryRun) {
-      console.log(`· move #${cmd.id} ${out.already ? 'already there' : 'dry run'}`)
+      console.log(`· ${job.label} ${out.already ? 'already so' : 'dry run'}`)
       await backend.ack(cmd.id, true).catch(() => {})
     } else {
-      console.log(`→ move #${cmd.id} ${p.uuid.slice(0, 8)} → ${p.destination || 'stable'}`)
-      inFlight = { cmd, uuid: p.uuid, destination: p.destination, deadline: Date.now() + verifyMs }
+      console.log(`→ ${job.label}`)
+      inFlight = { cmd, label: job.label, observed: job.observed, deadline: Date.now() + verifyMs }
     }
   }
 

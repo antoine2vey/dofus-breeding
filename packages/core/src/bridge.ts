@@ -7,7 +7,8 @@
 //  - ride colour id and parent colour ids share the protocol's id space (colourIdToName applies);
 //  - ride gauge keys 0/1/2 are the protocol's gauge kinds;
 //  - the ride's fertility boolean is false exactly on the stérile mounts;
-//  - PaddockGauge enum values are the protocol's bar kinds + 1 (inferred from matching drain).
+//  - bar kinds here are the client's PaddockGauge enum − 1, a numbering of their own: reconcile
+//    bridge events with BRIDGE_CALIBRATION (measured), not the packet calibration.
 
 import type { LiveEvent, LiveSex, ObservedBar, ObservedMount } from './live.js'
 

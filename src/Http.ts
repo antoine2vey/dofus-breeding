@@ -4,6 +4,7 @@ import {
   type AssistMount,
   arbitrate,
   assistantPlan,
+  BRIDGE_CALIBRATION,
   type BridgeState,
   type Deviation,
   bridgeEvents,
@@ -11,6 +12,7 @@ import {
   cheptelAccounting,
   expectationsFor,
   extractionCandidates,
+  type LiveCalibration,
   type LiveEvent,
   normalizeSpecies,
   recommend,
@@ -788,10 +790,17 @@ const router2 = router1.pipe(
 /** Fold reconcile events into the store one at a time, refreshing the live state after every
  *  event that changed something (later events must see rows earlier ones created). Shared by the
  *  packet ingest and the bridge ingest so there is exactly one reconcile path. */
-const reconcileEvents = (species: Species, events: ReadonlyArray<LiveEvent>) =>
+const reconcileEvents = (
+  species: Species,
+  events: ReadonlyArray<LiveEvent>,
+  calibration?: LiveCalibration
+) =>
   Effect.gen(function* () {
     const repo = yield* Repo
-    let state = yield* repo.liveStateFor(species)
+    const stateNow = Effect.map(repo.liveStateFor(species), (s) =>
+      calibration ? { ...s, calibration } : s
+    )
+    let state = yield* stateNow
     const unmatched: unknown[] = []
     const deviations: Deviation[] = []
     const unmapped: unknown[] = []
@@ -806,7 +815,7 @@ const reconcileEvents = (species: Species, events: ReadonlyArray<LiveEvent>) =>
         applied.patches += done.applied
         applied.created += done.created.length
         applied.sterilised += done.sterilised
-        state = yield* repo.liveStateFor(species)
+        state = yield* stateNow
       }
     }
     // One line per distinct unmapped kind, not one per mount that carried it.
@@ -896,7 +905,7 @@ const router3 = router2.pipe(
         return HttpServerResponse.unsafeJson({ error: 'state required' }, { status: 400 })
       }
       const events = bridgeEvents(state, SPECIES[species].label)
-      const result = yield* reconcileEvents(species, events)
+      const result = yield* reconcileEvents(species, events, BRIDGE_CALIBRATION)
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
         {
           kind: 'bridge',

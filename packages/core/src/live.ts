@@ -49,6 +49,18 @@ export const DEFAULT_CALIBRATION: LiveCalibration = {
   gauges: { 0: 'amour', 1: 'maturite', 2: 'endurance' }
 }
 
+/**
+ * Bar numbering of the in-process bridge: kind = the client's PaddockGauge enum − 1. Measured
+ * 2026-12-14 by switching each bar on alone in a paddock and watching the mounts tick (+20 a tick,
+ * the bar draining the same): 1 Slapper = serenity−, 2 Patter = serenity+, 3 Blaster = endurance
+ * (only while serenity < 0), 4 DrinkingTrough = maturité, 5 DragoButt = amour, 6 Feeder = XP
+ * (+30 a tick; no fuel key, so it stays unmapped). This is NOT the packet protocol's numbering.
+ */
+export const BRIDGE_CALIBRATION: LiveCalibration = {
+  bars: { 0: 'serenityMinus', 1: 'serenityPlus', 2: 'endurance', 3: 'maturite', 4: 'amour' },
+  gauges: DEFAULT_CALIBRATION.gauges
+}
+
 export interface ObservedMount {
   readonly uuid: string
   readonly name: string

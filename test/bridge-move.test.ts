@@ -5,7 +5,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer, Option } from 'effect'
 import { describe } from 'vitest'
-import { planMove, rideIsAt } from '../packages/live/src/bridge.js'
+import { focusIsAt, planFocus, planMove, rideIsAt } from '../packages/live/src/bridge.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -102,4 +102,41 @@ it.effect(
         expect(queued).toHaveLength(2) // the unbound enclos queued nothing
       })
     )
+)
+
+describe('planFocus', () => {
+  // Bridge kinds are gauge enum − 1: serenity− 0, serenity+ 1, endurance 2, maturité 3, amour 4.
+  it('clicks only the bars that differ, never the feeder', () => {
+    expect(planFocus([], ['amour', 'maturite'])).toEqual([4, 5])
+    expect(planFocus([4, 3], ['amour', 'maturite'])).toEqual([])
+    expect(planFocus([1, 5], ['endurance'])).toEqual([2, 3]) // serenity+ off, endurance on; feeder kept
+    expect(planFocus([0], [])).toEqual([1])
+  })
+  it('reads whether a paddock shows exactly these bars', () => {
+    const s = (index: number, checked: number[]) =>
+      ({ rides: [], openPaddock: { index, bars: [], checked }, paddocks: [], readAt: 0 }) as const
+    expect(focusIsAt(s(1, [2, 5]), 1, ['endurance'])).toBe(true)
+    expect(focusIsAt(s(1, [2]), 1, ['endurance', 'amour'])).toBe(false)
+    expect(focusIsAt(s(2, [2]), 1, ['endurance'])).toBeUndefined()
+  })
+})
+
+it.effect('changing the bars of a bound enclos queues the game bars; unbound or unchanged queue nothing', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      yield* repo.applyLivePatches('dragodinde', [{ kind: 'enclos-seen', index: 2, enabled: true }])
+      const all = yield* repo.all
+      const bound = all.find((e) => e.gameId === '2')!
+      const unbound = all.find((e) => !e.gameId)
+      yield* repo.patchEnclos(bound.id, { focus: ['amour', 'maturite'] })
+      yield* repo.patchEnclos(bound.id, { focus: ['maturite', 'amour'] }) // same set: nothing
+      yield* repo.patchEnclos(bound.id, { name: 'renamed' }) // no focus in the edit: nothing
+      if (unbound) yield* repo.patchEnclos(unbound.id, { focus: ['endurance'] })
+      const queued = (yield* repo.listCommands('pending'))
+        .filter((c) => c.kind === 'focus')
+        .map((c) => JSON.parse(c.payload))
+      expect(queued).toEqual([{ paddock: 2, bars: ['amour', 'maturite'] }])
+    })
+  )
 )

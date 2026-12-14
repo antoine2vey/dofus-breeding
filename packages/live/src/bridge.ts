@@ -7,7 +7,7 @@
 // returning half-true state. Field meanings were established on 2026-12-14 (HANDOFF_NATIVE.md §4b).
 
 import net from 'node:net'
-import type { BridgeRide, BridgeState } from '@dd/core'
+import type { BridgeRide, BridgeState, FuelKey } from '@dd/core'
 
 export const LAYOUT = {
   paddockUi: 'Core.UILogic.Breeding.PaddockUi',
@@ -216,7 +216,7 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
     info && openIndex !== undefined
       ? {
           index: openIndex,
-          // PaddockGauge enum = protocol bar kind + 1; enum 0 is an unused slot.
+          // Bridge bar kind = PaddockGauge enum − 1 (BRIDGE_CALIBRATION); enum 0 is an unused slot.
           bars: dictEntries(info[LAYOUT.info.gauges])
             .map((e) => ({ kind: (enumV(e.key) ?? 0) - 1, value: Number(e.value) || 0 }))
             .filter((b) => b.kind >= 0)
@@ -261,7 +261,15 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
 
 export const ACTIONS = {
   doubleClick: { klass: 'Core.UILogic.Mount.BreedingLine', method: 'OnDoubleClick', sig: ['mj'] },
-  selectPaddock: { klass: LAYOUT.paddockUi, method: 'OnPaddockSelected', sig: ['System.Int32'] }
+  selectPaddock: { klass: LAYOUT.paddockUi, method: 'OnPaddockSelected', sig: ['System.Int32'] },
+  // Toggle one bar of the open paddock: the client looks the gauge up in PaddockInfo.activeGauges
+  // and sends "enable" or "disable" to the server, whose reply updates that list (seen to take up
+  // to ~10 s). Its only dereference is PaddockInfo, checked before calling. Verified 2026-12-14.
+  gaugeClick: {
+    klass: LAYOUT.paddockUi,
+    method: 'OnGaugeClicked',
+    sig: ['Core.UILogic.Breeding.PaddockGauge']
+  }
 } as const
 
 export interface RideWhere {
@@ -410,4 +418,76 @@ export function rideIsAt(state: BridgeState, uuid: string, destination: number):
   if (r.location.kind === 'paddock' && r.location.index !== undefined)
     return r.location.index === destination
   return r.location.kind === 'stable' ? false : undefined
+}
+
+// ── bars ─────────────────────────────────────────────────────────────────────
+
+/** App bar → the client's PaddockGauge enum (= bridge bar kind + 1; measured, see
+ *  BRIDGE_CALIBRATION). Enum 6 (Feeder, XP) has no app bar and is never touched. */
+export const GAUGE_OF: Readonly<Record<FuelKey, number>> = {
+  serenityMinus: 1,
+  serenityPlus: 2,
+  endurance: 3,
+  maturite: 4,
+  amour: 5
+}
+
+/** Gauge enums to click so that the app bars checked are exactly `want`. Pure. */
+export function planFocus(checkedKinds: ReadonlyArray<number>, want: ReadonlyArray<FuelKey>): number[] {
+  const on = new Set(checkedKinds.map((k) => k + 1))
+  const target = new Set(want.map((b) => GAUGE_OF[b]))
+  return Object.values(GAUGE_OF)
+    .filter((g) => on.has(g) !== target.has(g))
+    .sort((a, b) => a - b)
+}
+
+/** Does a bridge read show exactly these app bars checked in `paddock`? Undefined when another
+ *  paddock is open (the read cannot tell). */
+export function focusIsAt(
+  state: BridgeState,
+  paddock: number,
+  want: ReadonlyArray<FuelKey>
+): boolean | undefined {
+  if (state.openPaddock?.index !== paddock) return undefined
+  return planFocus(state.openPaddock.checked, want).length === 0
+}
+
+/**
+ * Make the paddock's checked bars match `want`: select the paddock if another is open, then click
+ * each bar that differs, one at a time. Refuses when the paddock details are not loaded.
+ */
+export async function setFocus(
+  client: BridgeClient,
+  paddock: number,
+  want: ReadonlyArray<FuelKey>,
+  opts: { dryRun?: boolean; settleMs?: number; gapMs?: number } = {}
+): Promise<MoveOutcome> {
+  const calls: Array<{ what: string; result: unknown }> = []
+  let state = await readBridgeState(client)
+  if (state.openPaddock?.index !== paddock) {
+    if (opts.dryRun)
+      return { ok: true, calls: [{ what: `dry: select ${paddock}, then set ${want}`, result: null }] }
+    const a = ACTIONS.selectPaddock
+    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, argc: 1, sig: a.sig, args: [paddock] })
+    calls.push({ what: `${a.method}(${paddock})`, result: r })
+    if (r.ok !== true) return { ok: false, error: `select paddock ${paddock} failed`, calls }
+    await sleep(opts.settleMs ?? 800)
+    state = await readBridgeState(client)
+    if (state.openPaddock?.index !== paddock)
+      return { ok: false, error: `paddock ${paddock} did not open (open: ${state.openPaddock?.index})`, calls }
+  }
+  const clicks = planFocus(state.openPaddock?.checked ?? [], want)
+  if (!clicks.length) return { ok: true, already: true, calls }
+  if (opts.dryRun) return { ok: true, calls: [{ what: `dry: click gauges ${clicks}`, result: null }] }
+  // The handler dereferences PaddockInfo; never click without it.
+  const ui = await client.dump({ klass: LAYOUT.paddockUi }, 1)
+  if (!addrOf(ui[LAYOUT.ui.info])) return { ok: false, error: 'paddock details not loaded', calls }
+  const g = ACTIONS.gaugeClick
+  for (const gauge of clicks) {
+    const r = await client.rpc({ cmd: 'call', klass: g.klass, method: g.method, argc: 1, sig: g.sig, args: [gauge] })
+    calls.push({ what: `${g.method}(${gauge})`, result: r })
+    if (r.ok !== true) return { ok: false, error: `gauge ${gauge} click failed`, calls }
+    await sleep(opts.gapMs ?? 600)
+  }
+  return { ok: true, calls }
 }

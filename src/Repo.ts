@@ -727,6 +727,19 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         const name = typeof body.name === 'string' ? body.name.slice(0, 40) : r.name
         yield* writeEnclos({ id, name, fuel, focus, mounts: [] })
         yield* sql`UPDATE enclos SET ticked_at = ${now} WHERE id = ${id}`
+        // A bound enclos whose bars the player changed in the app: ask the game for the same bars.
+        // Reconcile writes focus with its own SQL, so a change read from the game never echoes.
+        const before = sanitizeFocus(JSON.parse(rows[0].focus) as ReadonlyArray<string>)
+        const paddock = Number(r.game_id)
+        if (
+          Array.isArray(body.focus) &&
+          Number.isInteger(paddock) &&
+          paddock > 0 &&
+          changed([...before].sort(), [...focus].sort())
+        )
+          yield* enqueueCommands('dragodinde', [
+            { kind: 'focus', payload: { paddock, bars: focus } }
+          ])
 
         // Focus changed -> resync each mount's done-state (re-arm if newly unsatisfied; mark
         // satisfied if it already meets the new focus -> no ping).
