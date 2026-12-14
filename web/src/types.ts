@@ -38,6 +38,8 @@ export interface Mount {
   enclosId: number | null // null = in the stable (étable)
   /** Game UUID once linked by the live agent. */
   gameUuid?: string | null
+  /** No longer in the game (the companion saw the whole herd without it). */
+  gone?: boolean
   parentA: number | null
   parentB: number | null
   grandparents: string[]

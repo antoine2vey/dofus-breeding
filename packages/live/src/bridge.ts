@@ -20,7 +20,10 @@ export const LAYOUT = {
   },
   line: { list: '<initialList>k__BackingField' },
   info: { rides: 'rides', gauges: 'gaugesValues', active: 'activeGauges' },
-  service: { openPaddock: '<dvbo>k__BackingField' }, // index of the open paddock (verified: 3 → 1)
+  service: {
+    openPaddock: '<dvbo>k__BackingField', // index of the open paddock (verified: 3 → 1)
+    counts: '<dvbn>k__BackingField' // Dictionary<int,int> paddock → mounts (verified: 1 → 2 on a move)
+  },
   ride: {
     uuid: 'dfjm',
     colourId: 'dfjn',
@@ -182,6 +185,12 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
   const service = serviceAddr ? await client.dump({ addr: serviceAddr }, 1) : undefined
   const rawOpen = Number(service?.[LAYOUT.service.openPaddock])
   const openIndex = Number.isInteger(rawOpen) && rawOpen > 0 ? rawOpen : undefined
+  const countsAddr = addrOf(service?.[LAYOUT.service.counts])
+  const paddockCounts = countsAddr
+    ? dictEntries(await client.dump({ addr: countsAddr }, 3))
+        .map((e) => ({ index: Number(e.key), count: Number(e.value) }))
+        .filter((p) => Number.isInteger(p.index) && p.index > 0 && Number.isInteger(p.count))
+    : undefined
 
   const infoAddr = addrOf(ui[U.info])
   const info = infoAddr ? await client.dump({ addr: infoAddr }, 4) : undefined
@@ -234,7 +243,13 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
   for (const [uuid, a] of openUuids)
     if (!seen.has(uuid)) rides.push(await readRide(client, a, () => true, openIndex))
 
-  return { rides, openPaddock, paddocks, readAt: Date.now() }
+  return {
+    rides,
+    openPaddock,
+    paddocks,
+    ...(paddockCounts ? { paddockCounts } : {}),
+    readAt: Date.now()
+  }
 }
 
 // ── actions ─────────────────────────────────────────────────────────────────

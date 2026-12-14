@@ -16,7 +16,7 @@
 // Nothing leaves the machine except mount/enclos/succès events.
 
 import { createFrameReader, decode, unwrap, wrapAny, type GameEvent } from '@dd/protocol'
-import type { Command } from '@dd/core'
+import { type Command, readIsComplete } from '@dd/core'
 import { createBackend, type IngestResult, type LeasedCommand } from './backend.js'
 import { encode, TYPES } from './execute.js'
 import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
@@ -296,8 +296,9 @@ const runBridge = async () => {
       const state = await readBridgeState(client)
       const res = await backend.bridge(species, state)
       const open = state.openPaddock ? ` · enclos ${state.openPaddock.index} open` : ''
+      const seen = readIsComplete(state) ? 'whole herd' : 'partial herd'
       console.log(
-        `${new Date().toLocaleTimeString()} ${state.rides.length} rides${open} · ` +
+        `${new Date().toLocaleTimeString()} ${state.rides.length} rides (${seen})${open} · ` +
           `${res.applied?.patches ?? 0} patches, ${res.applied?.created ?? 0} new` +
           (res.unmatched?.length ? ` · ${res.unmatched.length} unmatched` : '') +
           (res.unmapped?.length ? ` · ${res.unmapped.length} unmapped` : '')

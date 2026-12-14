@@ -68,6 +68,8 @@ export interface Mount {
   readonly enclosId: number | null // null = in the stable (étable); otherwise the enclos it's in
   /** Game UUID once the live agent has linked this row (identity anchor — never match on the name). */
   readonly gameUuid?: string | null
+  /** The live agent saw the whole herd several times without it: sold, released or certified. */
+  readonly gone?: boolean
   readonly parentA: number | null // mount id of a parent (for genealogy / grandparents)
   readonly parentB: number | null
   // Grandparent colours (= this mount's parents' colours) stored denormalised, so they survive

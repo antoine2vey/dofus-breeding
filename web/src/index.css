@@ -1923,3 +1923,17 @@ button.mini.danger {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* A mount the companion no longer finds in the game. */
+.gone {
+  opacity: 0.55;
+}
+.gone-badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: #fff;
+  background: #a14a3b;
+}

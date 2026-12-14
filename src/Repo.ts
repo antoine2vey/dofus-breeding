@@ -107,6 +107,7 @@ const mountFromRow = (r: DragoRow): Mount => ({
   keeper: (r.keeper ?? 0) === 1,
   enclosId: r.enclos_id ?? null,
   gameUuid: r.game_uuid ?? null,
+  ...((r.gone ?? 0) === 1 ? { gone: true } : {}),
   parentA: r.parent_a_id ?? null,
   parentB: r.parent_b_id ?? null,
   grandparents: [r.grand_a, r.grand_b].filter((c): c is string => !!c)

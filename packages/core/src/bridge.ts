@@ -48,6 +48,8 @@ export interface BridgeState {
   readonly openPaddock: BridgeOpenPaddock | null
   /** Paddock tabs and whether each is unlocked. */
   readonly paddocks: ReadonlyArray<{ index: number; enabled: boolean }>
+  /** Mounts per paddock, every paddock (open or not), all species — the client's own count. */
+  readonly paddockCounts?: ReadonlyArray<{ index: number; count: number }>
   readonly readAt: number
 }
 
@@ -55,6 +57,22 @@ export interface BridgeState {
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 export const rideOfSpecies = (ride: Pick<BridgeRide, 'family'>, speciesLabel: string): boolean =>
   fold(ride.family).startsWith(fold(speciesLabel))
+
+/**
+ * Does this read see the whole herd? The client lists only the stable and the open paddock, so
+ * the read is complete exactly when every other paddock is empty and the open paddock's count
+ * matches what was listed there. Without counts it is never complete.
+ */
+export const readIsComplete = (state: BridgeState): boolean => {
+  if (!state.paddockCounts) return false
+  const openIndex = state.openPaddock?.index
+  const listedOpen = state.rides.filter(
+    (r) => r.location.kind === 'paddock' && r.location.index === openIndex
+  ).length
+  return state.paddockCounts.every((p) =>
+    p.index === openIndex ? p.count === listedOpen : p.count === 0
+  )
+}
 
 /**
  * Turn one bridge read into reconcile events, in the order they must be applied:
@@ -95,9 +113,9 @@ export function bridgeEvents(state: BridgeState, speciesLabel: string): LiveEven
         counts.set(r.location.index, (counts.get(r.location.index) ?? 0) + 1)
     events.push({
       kind: 'snapshot',
-      // The client only lists the stable and the open paddock: mounts in the other paddocks are
-      // simply not visible, so this snapshot must never count anyone missing.
-      partial: true,
+      // The client only lists the stable and the open paddock: while another paddock holds
+      // mounts, those are simply not visible, so the snapshot must not count anyone missing.
+      partial: !readIsComplete(state),
       mounts,
       enclos: [...counts].map(([index, count]) => ({ index, count }))
     })

@@ -18,7 +18,12 @@ function StableChip({ m }: { m: Dragodinde }) {
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      className={'stable-chip' + (isDragging ? ' dragging' : '') + (m.keeper ? ' keeper' : '')}
+      className={
+        'stable-chip' +
+        (isDragging ? ' dragging' : '') +
+        (m.keeper ? ' keeper' : '') +
+        (m.gone ? ' gone' : '')
+      }
       style={{ opacity: isDragging ? 0.35 : 1 }}
       title="Glisse vers un enclos"
     >
@@ -32,6 +37,14 @@ function StableChip({ m }: { m: Dragodinde }) {
         {m.color || '?'} · {m.sex === 'F' ? '♀' : '♂'} · {STATUS_LABEL[m.status]}
         {m.keeper ? ' · ★' : ''}
       </span>
+      {m.gone && (
+        <span
+          className="gone-badge"
+          title="Le compagnon a vu tout le troupeau en jeu sans cette monture (vendue, libérée ou en certificat)."
+        >
+          plus en jeu
+        </span>
+      )}
     </div>
   )
 }

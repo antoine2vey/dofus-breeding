@@ -372,6 +372,14 @@ export function HerdTab({
                       value={m.name}
                       onChange={(e) => patch(m.id, { name: e.target.value })}
                     />
+                    {m.gone && (
+                      <span
+                        className="gone-badge"
+                        title="Le compagnon a vu tout le troupeau en jeu sans cette monture (vendue, libérée ou en certificat)."
+                      >
+                        plus en jeu
+                      </span>
+                    )}
                   </td>
                   <td>
                     <select

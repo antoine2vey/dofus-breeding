@@ -4,6 +4,7 @@ import {
   type BridgeRide,
   type BridgeState,
   bridgeEvents,
+  readIsComplete,
   type LiveEvent,
   reconcile
 } from '@dd/core'
@@ -81,6 +82,27 @@ describe('bridgeEvents', () => {
     }
     const res = reconcile(live, 'dragodinde', snap!, 1, (id) => colourIdToName('dragodinde', id))
     expect(res.patches.some((p) => p.kind === 'miss')).toBe(false)
+  })
+
+  it('is complete only when the client counts no mount outside what it listed', () => {
+    const inOpen = ride({ uuid: 'o', location: { kind: 'paddock', index: 3 } })
+    const counts = (c: Record<number, number>) =>
+      [1, 2, 3, 4].map((index) => ({ index, count: c[index] ?? 0 }))
+    expect(readIsComplete(state({ rides: [ride(), inOpen] }))).toBe(false) // no counts read
+    expect(
+      readIsComplete(state({ rides: [ride(), inOpen], paddockCounts: counts({ 3: 1 }) }))
+    ).toBe(true)
+    // A closed paddock holds a mount nobody listed.
+    expect(
+      readIsComplete(state({ rides: [ride(), inOpen], paddockCounts: counts({ 3: 1, 2: 1 }) }))
+    ).toBe(false)
+    // The open paddock's line is still loading.
+    expect(readIsComplete(state({ rides: [ride()], paddockCounts: counts({ 3: 1 }) }))).toBe(false)
+    const snap = bridgeEvents(
+      state({ rides: [ride(), inOpen], paddockCounts: counts({ 3: 1 }) }),
+      'Dragodinde'
+    ).find((e) => e.kind === 'snapshot')
+    expect(snap?.kind === 'snapshot' && snap.partial).toBe(false)
   })
 
   it('orders enclos tabs, then the herd, then the open paddock — unlocked tabs only', () => {
@@ -192,4 +214,45 @@ it.effect('bridge ingest: enclos tabs, herd, location, fuel and focus land in th
       expect((yield* repo.allMounts).filter((m) => m.gameUuid === 'pen-uuid')).toHaveLength(1)
     })
   )
+)
+
+it.effect(
+  'bridge ingest: a mount gone from a whole-herd read is flagged, and revived if it returns',
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = (s: BridgeState) =>
+          Effect.gen(function* () {
+            for (const event of bridgeEvents(s, 'Dragodinde')) {
+              const live = { ...(yield* repo.liveStateFor('dragodinde')), calibration: CALIBRATION }
+              const res = reconcile(live, 'dragodinde', event, Date.now(), (id) =>
+                colourIdToName('dragodinde', id)
+              )
+              yield* repo.applyLivePatches('dragodinde', res.patches)
+            }
+          })
+        const empty = [1, 2, 3, 4].map((index) => ({ index, count: 0 }))
+        const keep = ride({ uuid: 'keep-uuid' })
+        const sold = ride({ uuid: 'sold-uuid', name: 'sold' })
+        yield* ingest(state({ rides: [keep, sold], paddockCounts: empty }))
+
+        const goneOf = Effect.map(
+          repo.allMounts,
+          (ms) => ms.find((m) => m.gameUuid === 'sold-uuid')?.gone
+        )
+        // A partial read (a closed paddock holds one) never counts it missing…
+        const busy = empty.map((p) => (p.index === 2 ? { ...p, count: 1 } : p))
+        for (let i = 0; i < 3; i++) yield* ingest(state({ rides: [keep], paddockCounts: busy }))
+        expect(yield* goneOf).toBeFalsy()
+        // …two whole-herd reads without it do.
+        yield* ingest(state({ rides: [keep], paddockCounts: empty }))
+        expect(yield* goneOf).toBeFalsy()
+        yield* ingest(state({ rides: [keep], paddockCounts: empty }))
+        expect(yield* goneOf).toBe(true)
+        // Seen again (taken out of a certificate): alive.
+        yield* ingest(state({ rides: [keep, sold], paddockCounts: empty }))
+        expect(yield* goneOf).toBeFalsy()
+      })
+    )
 )

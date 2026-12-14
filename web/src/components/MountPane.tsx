@@ -108,7 +108,7 @@ function DragoRow({
       onPatch(drago.id, { stats: { endurance: 0, maturite: 0, amour: 0, serenity: 0 } })
   }
   return (
-    <div className={'drago-row' + (done ? ' done' : '')}>
+    <div className={'drago-row' + (done ? ' done' : '') + (drago.gone ? ' gone' : '')}>
       <div className="dr-head">
         <span className="dr-species" title={SPECIES[drago.species].label}>
           {SPECIES[drago.species].icon}
@@ -123,6 +123,14 @@ function DragoRow({
           }}
         />
         {done && <span className="done-badge">✓</span>}
+        {drago.gone && (
+          <span
+            className="gone-badge"
+            title="Le compagnon a vu tout le troupeau en jeu sans cette monture (vendue, libérée ou en certificat)."
+          >
+            plus en jeu
+          </span>
+        )}
         <button className="ghost mini" title="Reset stats" onClick={reset}>
           ↺
         </button>
