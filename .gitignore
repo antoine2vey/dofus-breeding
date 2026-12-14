@@ -23,3 +23,8 @@ web/dist/
 # Vendored Claude Code / agent skills — reproducible from skills-lock.json
 .claude/skills/
 .agents/skills/
+
+# Rust build output (packages/bridge)
+packages/bridge/target/
+__pycache__/
+

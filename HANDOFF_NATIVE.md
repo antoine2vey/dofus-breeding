@@ -38,8 +38,7 @@ methods* — not as "a bot". Terms like relay/bridge/module/companion keep the r
 Relay code is in `scripts/live-re/proxy.py` + `run-proxy.ps1`. The client's login server changes on
 every connection (plain IPs, no hostname), which is why a hosts entry never worked.
 
-The native module lives **outside this repo**, at `C:\Users\antoi\Downloads\native` (Rust, `host/` +
-`plugin/`). Treat it as a dependency, not as part of the tree.
+The native module lives in this repo as `@dd/bridge`, at `packages/bridge` (Rust, `host/` + `plugin/`).
 
 ---
 
@@ -54,7 +53,7 @@ No Rust toolchain was installed; it is now:
 
 ```powershell
 $env:PATH = "C:\tools\winlibs\mingw64\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
-cd C:\Users\antoi\Downloads\native
+cd packages\bridge
 cargo build --release
 ```
 
@@ -64,7 +63,7 @@ Lifecycle: the module is injected **after the client is running** and is lost wh
 One injection per launch:
 
 ```powershell
-cd C:\Users\antoi\Downloads\native
+cd packages\bridge
 .\target\release\dofus-host.exe inject     # prints "plugin ready" with heartbeat state
 .\target\release\dofus-host.exe ping       # liveness check; refused = not injected (relaunch + inject)
 ```

@@ -1,0 +1,25 @@
+[package]
+name = "dofus-host"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "dofus-host"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Memory",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+] }
+# dependency-only: guarantees cargo builds the plugin cdylib BEFORE the host,
+# so the include_bytes! of the built DLL always sees a fresh artifact
+dofus-plugin = { path = "../plugin" }
