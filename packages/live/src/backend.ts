@@ -1,10 +1,13 @@
 // Backend client. Every call is token-scoped; nothing here knows about the game protocol.
 
+import type { BridgeState } from '@dd/core'
+
 export interface Backend {
   upload(frames: ReadonlyArray<{ frame: string; enclosIndex?: number }>): Promise<IngestResult>
   lease(limit: number): Promise<LeasedCommand[]>
   ack(id: number, ok: boolean, error?: string): Promise<void>
   status(): Promise<unknown>
+  bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[] }>
 }
 
 export interface IngestResult {
@@ -54,6 +57,13 @@ export const createBackend = (base: string, token: string): Backend => {
     },
     async status() {
       return (await call('/api/live/status')).json()
+    },
+    async bridge(species, state) {
+      const res = await call('/api/live/bridge', {
+        method: 'POST',
+        body: JSON.stringify({ species, state })
+      })
+      return (await res.json()) as IngestResult & { events?: string[] }
     }
   }
 }

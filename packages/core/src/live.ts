@@ -42,8 +42,11 @@ export const DEFAULT_CALIBRATION: LiveCalibration = {
   // Bar kind → fuel. 0/5 serenity (verified), 3 = endurance (verified 2026-12-14: checking kind 3
   // raised the endurance gauge). 1/2/4 = the remaining bars, still unverified.
   bars: { 0: 'serenityMinus', 5: 'serenityPlus', 3: 'endurance' },
-  // Gauge kind → stat. 2 = endurance (verified: it is the gauge the endurance bar raised).
-  gauges: { 2: 'endurance' }
+  // Gauge kind → stat. 2 = endurance (verified: it is the gauge the endurance bar raised). 0 and 1
+  // from the client's own RideGaugesData (2026-12-14): kind k is ride gauge id k+1, whose serenity
+  // window is id1 0..5001 (amour grows on positive serenity), id2 -2000..2000 (maturité, the middle
+  // band), id3 -5000..-1 (endurance, negative) — and id3 = kind 2 matches the verified endurance.
+  gauges: { 0: 'amour', 1: 'maturite', 2: 'endurance' }
 }
 
 export interface ObservedMount {
@@ -57,6 +60,9 @@ export interface ObservedMount {
   readonly serenity?: number
   readonly gauges: ReadonlyArray<{ kind: number; value: number }>
   readonly statusFlag: boolean
+  /** Where the game lists it, when the source knows: null = étable, a number = game paddock
+   *  index. Absent = no location claim (the packet snapshot never carries one). */
+  readonly enclosIndex?: number | null
 }
 
 export interface ObservedBar {
@@ -358,7 +364,16 @@ export function reconcile(
   switch (event.kind) {
     case 'snapshot': {
       const seen = new Set(event.mounts.map((m) => m.uuid))
-      for (const m of event.mounts) observe(m)
+      for (const m of event.mounts) {
+        // A paddock we have no enclos row for yet makes no claim (never fall back to the étable).
+        const where =
+          m.enclosIndex === undefined
+            ? undefined
+            : m.enclosIndex === null
+              ? null
+              : byEnclosGameId.get(String(m.enclosIndex))?.id
+        observe(m, where)
+      }
       for (const known of state.mounts) {
         if (!known.gameUuid || seen.has(known.gameUuid)) continue
         // Never seen in any snapshot since linking = still fresh; count only real disappearances.

@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // dd-live — the local agent.
 //
-// Two transports:
+// Transports:
 //   --proxy http://127.0.0.1:5599   talk to the WinDivert proxy (real game session, can inject)
 //   --dir <reassembled streams dir> replay a capture (read-only, no injection)
+//   --bridge [--every 10000]        poll the in-process bridge (read-only: objdump only) and post
+//                                   the herd + open enclosure to /api/live/bridge
+//   --bridge --print                read once and print the state (no backend, no token)
 //
 // In proxy mode the loop taps both directions: server frames are decoded and uploaded, leased
 // commands are encoded, injected and acknowledged once the server's own events prove them done.
@@ -15,6 +18,7 @@ import { createBackend, type IngestResult, type LeasedCommand } from './backend.
 import { encode, TYPES } from './execute.js'
 import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
 import { replaySource } from './replay.js'
+import { createBridgeClient, readBridgeState } from './bridge.js'
 
 interface Pending {
   cmd: LeasedCommand
@@ -36,13 +40,17 @@ const pollMs = Number(opt('poll', '2500'))
 const verifyMs = Number(opt('verify', '20000'))
 const minGapMs = Number(opt('gap', '900'))
 const dryRun = flag('dry-run')
+const bridgeMode = flag('bridge')
+const printOnly = flag('print')
+const species = opt('species', 'dragodinde')
+const everyMs = Number(opt('every', '10000'))
 
-if (!token) {
+if (!token && !(bridgeMode && printOnly)) {
   console.error('DD_LIVE_TOKEN is required')
   process.exit(1)
 }
-if (!proxyUrl && !dir) {
-  console.error('either --proxy <control url> or --dir <streams dir> is required')
+if (!proxyUrl && !dir && !bridgeMode) {
+  console.error('one of --proxy <control url>, --dir <streams dir> or --bridge is required')
   process.exit(1)
 }
 
@@ -218,7 +226,51 @@ const runReplay = async () => {
   console.log('replay finished')
 }
 
-if (proxyUrl) {
+// ── bridge mode ────────────────────────────────────────────────────────────
+const runBridge = async () => {
+  const client = createBridgeClient()
+  await client.ping().catch(() => {
+    throw new Error('bridge not answering on 127.0.0.1:47777 — inject it (dofus-host.exe inject)')
+  })
+  if (printOnly) {
+    console.log(JSON.stringify(await readBridgeState(client), null, 2))
+    return
+  }
+  console.log(`bridge → ${backendUrl} every ${everyMs} ms (${species})`)
+  let busy = false
+  const tick = async () => {
+    if (busy) return
+    busy = true
+    try {
+      const state = await readBridgeState(client)
+      const res = await backend.bridge(species, state)
+      const open = state.openPaddock ? ` · enclos ${state.openPaddock.index} open` : ''
+      console.log(
+        `${new Date().toLocaleTimeString()} ${state.rides.length} rides${open} · ` +
+          `${res.applied?.patches ?? 0} patches, ${res.applied?.created ?? 0} new` +
+          (res.unmatched?.length ? ` · ${res.unmatched.length} unmatched` : '') +
+          (res.unmapped?.length ? ` · ${res.unmapped.length} unmapped` : '')
+      )
+    } catch (err) {
+      console.error(`bridge read/post failed: ${(err as Error).message}`)
+    } finally {
+      busy = false
+    }
+  }
+  await tick()
+  const timer = setInterval(() => void tick(), everyMs)
+  const stop = () => {
+    clearInterval(timer)
+    process.exit(0)
+  }
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
+}
+
+if (bridgeMode) {
+  await runBridge()
+  if (printOnly) process.exit(0)
+} else if (proxyUrl) {
   await runProxy()
 } else {
   await runReplay()

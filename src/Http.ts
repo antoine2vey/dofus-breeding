@@ -4,6 +4,9 @@ import {
   type AssistMount,
   arbitrate,
   assistantPlan,
+  type BridgeState,
+  type Deviation,
+  bridgeEvents,
   buildName,
   cheptelAccounting,
   expectationsFor,
@@ -782,6 +785,35 @@ const router2 = router1.pipe(
   )
 )
 
+/** Fold reconcile events into the store one at a time, refreshing the live state after every
+ *  event that changed something (later events must see rows earlier ones created). Shared by the
+ *  packet ingest and the bridge ingest so there is exactly one reconcile path. */
+const reconcileEvents = (species: Species, events: ReadonlyArray<LiveEvent>) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    let state = yield* repo.liveStateFor(species)
+    const unmatched: unknown[] = []
+    const deviations: Deviation[] = []
+    const unmapped: unknown[] = []
+    const applied = { patches: 0, created: 0, sterilised: 0 }
+    for (const event of events) {
+      const res = reconcile(state, species, event, Date.now(), (id) => colourIdToName(species, id))
+      unmatched.push(...res.unmatched)
+      deviations.push(...res.deviations)
+      unmapped.push(...res.unmapped)
+      if (res.patches.length) {
+        const done = yield* repo.applyLivePatches(species, res.patches)
+        applied.patches += done.applied
+        applied.created += done.created.length
+        applied.sterilised += done.sterilised
+        state = yield* repo.liveStateFor(species)
+      }
+    }
+    // One line per distinct unmapped kind, not one per mount that carried it.
+    const distinct = [...new Map(unmapped.map((u) => [JSON.stringify(u), u])).values()]
+    return { applied, unmatched, deviations, unmapped: distinct }
+  })
+
 // Live-agent routes: bearer-token auth (see authGate), so they live outside the session-only chain.
 const router3 = router2.pipe(
   HttpRouter.post(
@@ -825,14 +857,8 @@ const router3 = router2.pipe(
       }
       const species = normalizeSpecies(body.species)
       const frames = Array.isArray(body.frames) ? body.frames : []
-      let state = yield* repo.liveStateFor(species)
       const audit: Array<{ kind: string | null; body: string }> = []
-      const unmatched: unknown[] = []
-      const deviations: unknown[] = []
-      const unmapped: unknown[] = []
-      const applied = { patches: 0, created: 0, sterilised: 0 }
-      const renames: Array<{ kind: 'rename'; payload: { uuid: string; name: string } }> = []
-
+      const events: LiveEvent[] = []
       for (const f of frames) {
         if (typeof f.frame !== 'string') continue
         const env = unwrap(Buffer.from(f.frame, 'base64'))
@@ -842,33 +868,47 @@ const router3 = router2.pipe(
         const event = decode(env.body)
         if (!event) continue
         const mapped = toLiveEvent(event, f.enclosIndex)
-        if (!mapped) continue
-        const res = reconcile(state, species, mapped, Date.now(), (id) =>
-          colourIdToName(species, id)
-        )
-        unmatched.push(...res.unmatched)
-        deviations.push(...res.deviations)
-        unmapped.push(...res.unmapped)
-        if (res.patches.length) {
-          const done = yield* repo.applyLivePatches(species, res.patches)
-          applied.patches += done.applied
-          applied.created += done.created.length
-          applied.sterilised += done.sterilised
-          // reconcile works on a state snapshot: refresh it so later frames in the same batch see
-          // the rows this one created.
-          state = yield* repo.liveStateFor(species)
-        }
-        // A name deviation is auto-corrected by queuing a rename back to the convention.
-        for (const d of res.deviations) {
-          if (d.field !== 'name') continue
-          renames.push({ kind: 'rename', payload: { uuid: d.uuid, name: d.expected } })
-        }
+        if (mapped) events.push(mapped)
       }
+      const { applied, unmatched, deviations, unmapped } = yield* reconcileEvents(species, events)
+      // A name deviation is auto-corrected by queuing a rename back to the convention.
+      const renames = deviations
+        .filter((d) => d.field === 'name')
+        .map((d) => ({ kind: 'rename' as const, payload: { uuid: d.uuid, name: d.expected } }))
 
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, audit)
       if (renames.length) yield* repo.enqueueCommands(species, renames)
       return HttpServerResponse.unsafeJson({ applied, unmatched, deviations, unmapped })
     }).pipe(Effect.tapErrorCause((cause) => Effect.logError('live ingest failed', cause)))
+  ),
+
+  // Bridge ingest: the companion reads the client's own objects through the in-process bridge and
+  // posts the flattened state. Same reconcile path as the packet ingest. Read-only on purpose: name
+  // deviations are reported, never turned into queued renames from here.
+  HttpRouter.post(
+    '/api/live/bridge',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { build?: string; species?: string; state?: BridgeState }
+      const species = normalizeSpecies(body.species)
+      const state = body.state
+      if (!state || !Array.isArray(state.rides) || !Array.isArray(state.paddocks)) {
+        return HttpServerResponse.unsafeJson({ error: 'state required' }, { status: 400 })
+      }
+      const events = bridgeEvents(state, SPECIES[species].label)
+      const result = yield* reconcileEvents(species, events)
+      yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
+        {
+          kind: 'bridge',
+          body: JSON.stringify({
+            rides: state.rides.length,
+            open: state.openPaddock?.index ?? null,
+            events: events.map((e) => e.kind)
+          })
+        }
+      ])
+      return HttpServerResponse.unsafeJson({ ...result, events: events.map((e) => e.kind) })
+    }).pipe(Effect.tapErrorCause((cause) => Effect.logError('bridge ingest failed', cause)))
   ),
 
   // Manual identity link / unlink (unmatched panel, onboarding binding).

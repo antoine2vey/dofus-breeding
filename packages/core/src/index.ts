@@ -3,6 +3,7 @@
 
 export * from './arbiter.js'
 export * from './assistant.js'
+export * from './bridge.js'
 export * from './cheptel.js'
 export * from './colors.js'
 export * from './expectations.js'
