@@ -20,6 +20,9 @@ export const LAYOUT = {
   },
   line: { list: '<initialList>k__BackingField' },
   info: { rides: 'rides', gauges: 'gaugesValues', active: 'activeGauges' },
+  // What opens the rename window: handler service gjw, method blik(cfi), cfi = request
+  // (rideId, name, BreedingLineType). See openRenameWindow.
+  renameOpen: { service: 'gjw', handler: 'blik', event: 'cfi' },
   service: {
     openPaddock: '<dvbo>k__BackingField', // index of the open paddock (verified: 3 → 1)
     counts: '<dvbn>k__BackingField' // Dictionary<int,int> paddock → mounts (verified: 1 → 2 on a move)
@@ -581,6 +584,59 @@ export async function setFocus(
 
 // ── rename ───────────────────────────────────────────────────────────────────
 
+/**
+ * Open the client's rename window on a ride, as the game does: build its "rename this ride"
+ * request (LAYOUT.renameOpen.event, ctor (rideId, name, BreedingLineType)) and hand it to the
+ * handler service (LAYOUT.renameOpen.service / .handler), which creates the window and points it
+ * at the ride. Found 2026-12-14 by scanning the game code for calls to RideRenameUi.Init(3).
+ * The request object is allocated with `newobj` and stays pinned (a few bytes per rename).
+ * Returns the live window once it points at the ride; undefined when the window was already
+ * showing (measured: the handler then leaves it aimed where it was) or did not open.
+ */
+async function openRenameWindow(
+  client: BridgeClient,
+  uuid: string,
+  currentName: string,
+  source: number,
+  calls: Array<{ what: string; result: unknown }>
+): Promise<string | undefined> {
+  const L = LAYOUT.renameOpen
+  const n = await client.rpc({ cmd: 'newobj', klass: L.event })
+  calls.push({ what: `newobj ${L.event}`, result: n })
+  const req = typeof n.addr === 'string' ? n.addr : undefined
+  if (n.ok !== true || !req) return undefined
+  const c = await client.rpc({
+    cmd: 'call',
+    klass: L.event,
+    method: '.ctor',
+    this: req,
+    argc: 3,
+    sig: ['System.String', 'System.String', 'Core.UILogic.Mount.BreedingLineType'],
+    args: [uuid, currentName, source]
+  })
+  calls.push({ what: `${L.event}.ctor(${uuid.slice(0, 8)}, ${currentName}, ${source})`, result: c })
+  if (c.ok !== true) return undefined
+  const service = addrOf(await client.dump({ klass: L.service }, 0))
+  if (!service) return undefined
+  const h = await client.rpc({
+    cmd: 'call',
+    klass: L.service,
+    method: L.handler,
+    this: service,
+    argc: 1,
+    sig: [L.event],
+    args: [{ obj: req }]
+  })
+  calls.push({ what: `${L.service}.${L.handler}(request)`, result: h })
+  if (h.ok !== true) return undefined
+  for (let t = 0; t < 10; t++) {
+    await sleep(300)
+    const dlg = await client.liveInstance(ACTIONS.renameTarget.klass).catch(() => undefined)
+    if (dlg && (await client.dump({ addr: dlg }, 1)).m_rideId === uuid) return dlg
+  }
+  return undefined
+}
+
 /** Does a bridge read show the ride under this name? Undefined when the ride is not listed. */
 export function nameIsAt(state: BridgeState, uuid: string, name: string): boolean | undefined {
   const r = state.rides.find((x) => x.uuid === uuid)
@@ -607,17 +663,24 @@ export async function renameRide(
   const source = ride.location.kind === 'stable' ? 0 : 1
   if (opts.dryRun)
     return { ok: true, calls: [{ what: `dry: rename ${ride.name} → ${name} (source ${source})`, result: null }] }
-  const dlgAddr = await client.liveInstance(ACTIONS.renameTarget.klass).catch(() => undefined)
-  if (!dlgAddr) return { ok: false, error: 'no rename window instance (open one rename in game once)', calls }
+  // The game's own path: the opener shows the window (creating it if the breeding window was
+  // reopened) aimed at the ride. It ignores a window that is already showing, so then fall back
+  // to aiming that one with Init(3).
+  let dlgAddr = await openRenameWindow(client, uuid, ride.name, source, calls)
+  const aimed = dlgAddr !== undefined
+  dlgAddr ??= await client.liveInstance(ACTIONS.renameTarget.klass).catch(() => undefined)
+  if (!dlgAddr) return { ok: false, error: 'could not open the rename window', calls }
   const call = async (a: { klass: string; method: string; sig: readonly string[] }, args: unknown[]) => {
     const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: dlgAddr, argc: args.length, sig: a.sig, args })
     calls.push({ what: `${a.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
     return r.ok === true
   }
-  if (!(await call(ACTIONS.renameTarget, [source, uuid, ride.name])))
-    return { ok: false, error: 'rename target failed', calls }
-  const check = await client.dump({ addr: dlgAddr }, 1)
-  if (check.m_rideId !== uuid) return { ok: false, error: 'rename window did not take the ride', calls }
+  if (!aimed) {
+    if (!(await call(ACTIONS.renameTarget, [source, uuid, ride.name])))
+      return { ok: false, error: 'rename target failed', calls }
+    const check = await client.dump({ addr: dlgAddr }, 1)
+    if (check.m_rideId !== uuid) return { ok: false, error: 'rename window did not take the ride', calls }
+  }
   if (!(await call(ACTIONS.renameText, [name]))) return { ok: false, error: 'rename text failed', calls }
   if (!(await call(ACTIONS.renameSend, []))) return { ok: false, error: 'rename send failed', calls }
   return { ok: true, calls }

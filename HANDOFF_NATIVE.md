@@ -255,7 +255,7 @@ client and is confirmed by a later read before the command is acked.
 |---|---|---|
 | Move a linked mount (drag, bulk move) | `move {uuid, destination, from}` (0 = étable) | step by step: `OnPaddockSelected(tab)`, `BreedingLine.OnDoubleClick(mj)` on `paddock` (out) / `m_stable` (in) |
 | Change a bound enclos's bars | `focus {paddock, bars}` | `OnGaugeClicked(PaddockGauge)` for each bar that differs |
-| Rename a linked mount (or a convention rename) | `rename {uuid, name}` | `RideRenameUi.Init(BreedingLineType, uuid, current)`, `Init(text)`, `Validate()` |
+| Rename a linked mount (or a convention rename) | `rename {uuid, name}` | `gjw.blik(new cfi(uuid, current, BreedingLineType))` opens the window on the ride (else `RideRenameUi.Init(source, uuid, current)` aims the one showing), `Init(text)`, `Validate()` |
 
 Facts established on the way:
 
@@ -274,8 +274,16 @@ Facts established on the way:
 - **`OnGaugeClicked(g)`** looks `g` up in `PaddockInfo.activeGauges` (+0x2b0 → +0x20) and sends
   enable or disable to the server; the server's reply updates the list (up to ~10 s).
 - **Rename window:** the 3-arg `RideRenameUi.Init(source, rideId, name)` sets `m_source` (+0x130)
-  and `m_rideId` (+0x138); `Validate` sends `(source, rideId, input text)`. One instance stays alive
-  after the first rename of the session; the companion refuses if there is none.
+  and `m_rideId` (+0x138); `Validate` sends `(source, rideId, input text)` and hides the window.
+- **Opening the rename window from code:** the game's own opener is `gjw.blik(cfi)` (gjw: a
+  service, one instance; cfi: the request, `.ctor(string rideId, string name, BreedingLineType
+  source)`, base `hbs\`3`). Allocate cfi with `newobj`, run the ctor, call blik: the window is
+  created (or the hidden one reused) and aimed at the ride within 0.5 s. **It ignores a window that
+  is already showing** (measured: stays aimed at the previous ride), so the companion then aims
+  that one with the 3-arg Init. Found by scanning the il2cpp code section for `call` rel32 to
+  `RideRenameUi.Init`(3) (3 callers) and mapping each call site to its function through `.pdata`;
+  the opener's other callees are the lambdas `gjv.blif` / `gjv.dih`. Verified 2026-12-14: renames
+  #34 (window showing → fallback) and #35 (window hidden → opener alone).
 - **A paddock switch can leave the lists inconsistent for a moment** (a ride taken out right after
   a select was dropped from the paddock list before it appeared in the stable list, and once sat in
   both). The read places a ride by list membership, and by its line flag `dfjw` only when it is in
@@ -295,8 +303,7 @@ Facts established on the way:
   `activeGauges` turned every "disable" into "enable"). The live one has a non-zero native pointer
   (`m_CachedPtr`, +0x10). `client.liveInstance(klass)` picks it, and every read and call names it.
   The `instances` command's "first" pointer was garbage. The rename window is destroyed the same
-  way: renames need a live `RideRenameUi` (opening a rename once in the game); what opens it from
-  code (the paddock context menu closures `InitContextMenuPaddock b__51_*`) is not found yet.
+  way: the opener above creates a new one.
 - **Paddock ride uuids are re-issued** when the breeding window is reopened (same name, colour,
   level, XP; new `dfjm`); stable rides kept theirs. Reconcile relinks an unknown uuid to the one
   linked mount with identical name/colour/sex/level/XP not listed under its old uuid (`relink`
