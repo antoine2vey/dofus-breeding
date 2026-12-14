@@ -1,6 +1,6 @@
 # Handoff — native game bridge (Dofus ↔ breeding engine)
 
-_2026-12-14 · branch `antoine2vey/live-game-backend-sync` · last commit `dd9b44e`_
+_2026-12-14 · branch `antoine2vey/live-game-backend-native` (forked from `-sync` at `b8e46cb`) · see `git log`_
 
 Read this top to bottom before touching anything. It is deliberately blunt about what is proven,
 what is guessed, and what is broken.
@@ -144,6 +144,60 @@ covers enclosure selection. Packets stay byte-exact for all of it (§6) as the f
 
 ---
 
+## 4b. Read path — wired into the app (2026-12-14)
+
+The companion now reads the client's own objects (objdump only, **no `call`**) and the app ingests
+them: `dd-live --bridge` → `POST /api/live/bridge` → `bridgeEvents` → `reconcile` →
+`applyLivePatches`. One read of 68 rides takes < 1 s. `dd-live --bridge --print` dumps one read
+without a backend (useful when the layout moves after a client update).
+
+Where the state lives (all under `Core.UILogic.Breeding.PaddockUi`, 1 instance once the breeding
+window has been opened this session):
+
+| path | meaning | status |
+|---|---|---|
+| `m_stable.<initialList>` (`List<mj>`) | every ride, 68 = whole herd | verified (count = snapshot) |
+| `m_paddockInfo` (`PaddockInfo`) | `rides`, `gaugesValues` (`PaddockGauge`→fuel), `activeGauges`, for **the open paddock only** | verified shape |
+| `paddockTabs` (`Dictionary<int,bool>`) | paddock 1..6 → unlocked (1–4 true here) | verified |
+| `m_breedingService.<dvbo>` | open paddock index (3 here) | **provisional** — confirm by switching tab |
+
+Ride object `mj` (names are obfuscated; all in `LAYOUT`, `packages/live/src/bridge.ts`):
+
+| field | meaning | evidence |
+|---|---|---|
+| `dfjm` | uuid | |
+| `dfjn` | **colour id** (= `RidesData.id`, same id space as protocol field 11) | `ad-m-a-a` → 33 = Amande et Dorée |
+| `dfjr` / `dfjs` | name / family label ("Dragodinde Ébène et Indigo") | |
+| `dfjt` / `dfjv` | level / xp | |
+| `dfju` | sex (enum `n`: 0 male, 1 female) | matches `-m-`/`-f-` names |
+| `dfjw` | `BreedingLineType` 0 Stable / 1 Paddock | all 68 = 0 today (nobody in a paddock) |
+| `dfjx` / `dfjy` | parent colour ids (0/0 = captured) | `ei-f-e-i` → 3/17 = e/i |
+| `dfjz` | fertile; **false = stérile** | false on exactly the 11 full-gauge stériles, true on the 17 full-gauge fécondes |
+| `dfkb` | serenity | range −5000..5000 |
+| `dfkc` | gauges `Dictionary<l,int>`, keys 0/1/2 = protocol gauge kinds | dict order 2,1,0 = wire order |
+
+Calibration settled from the client's `RideGaugesData` (ride gauge id = kind + 1): id1 serenity
+window 0..5001 = **amour**, id2 −2000..2000 = **maturité**, id3 −5000..−1 = **endurance** (= the
+verified kind 2). `DEFAULT_CALIBRATION.gauges` is now `{0: amour, 1: maturite, 2: endurance}`.
+
+Bars: `PaddockGauge` enum (Slapper 1, Patter 2, Blaster 3, DrinkingTrough 4, DragoButt 5, Feeder 6)
+is read as **protocol bar kind + 1**. Inferred only (the drain pattern matches a capture, and it puts
+Slapper on serenity−), not proven; bars 1/2/4 stay unmapped.
+
+**Correction to §4:** `dfjn` shows that the integers in `<dvbp>` (64, 65, 3, 46…) are colour ids,
+not per-mount ride ids — several mounts share one. Re-check what `bdva(x, paddock)` actually moved
+before trusting it with a specific mount.
+
+To verify with a person at the keyboard (5 minutes, read-only on our side):
+1. Switch the paddock tab → `<dvbo>` follows it?
+2. Put one mount in the open paddock → it shows in `PaddockInfo.rides`; does its `dfjw` become 1;
+   does it stay in `m_stable`'s list? (The reader handles both; location claims depend on it.)
+3. Tick one bar with that mount inside → which `PaddockGauge` enters `activeGauges`, which ride
+   gauge climbs. That settles the bar mapping.
+
+Not readable without a `call`: the fuel/rides of paddocks that are not open (selecting one is
+`OnPaddockSelected(int)`). The app keeps their last observed fuel and projects it forward.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /
@@ -181,17 +235,18 @@ covers enclosure selection. Packets stay byte-exact for all of it (§6) as the f
 
 ## 7. Do this next, in order
 
+0. **Read path done** (§4b). Run the three checks in §4b, then keep `LAYOUT` current.
 1. **Finish the module write path**: find what *opens* the rename dialog for a uuid (§5 gap), then
    the bar/gauge toggle (around `PaddockUi.OnGaugeClicked`, `PaddockGauge`, service methods
    `fsm`/`jcu`/`jdk`/`dvc`/`dkg`/`bdvb` — all take a `PaddockGauge`). Prefer primitive-only
    signatures. Wording for anything user-facing: `HANDOFF_CLAUDE.md` §1–2.
-2. **Map ride id → name**: needed to target a mount the planner names. Candidates: the ride data
-   classes reached from `<dvbq>`, or a `RideX` object with an `id` + `name` pair. Write it down here.
+2. **Map ride → name**: done for reading (§4b: `mj` carries uuid + name). For writing, find which
+   handle `bdva` really takes (see the correction in §4b).
 3. **Teach the companion the module**: a `module` transport next to `replay`/`proxy` in
    `packages/live` (JSON-RPC client, same lease → encode → call → verify → ack loop that already
    exists). Keep the existing per-kind brakes, the inter-call gap and the "human is acting" pause.
-4. **Status semantics**: `reconcile` trusts the stérile flag; make sure the UI shows it (the app
-   currently derives fécond from gauges too).
+4. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`); the
+   bridge's `dfjz` feeds the same flag.
 5. **Fuel**: find how a feed item is used; it is the last missing step. Then wire `extract`.
 6. Keep the relay in working order as the fallback — but expect to spend more time on it than on the
    module (it dies with the client and swallows packets while dead).

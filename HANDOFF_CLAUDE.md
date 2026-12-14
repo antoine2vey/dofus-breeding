@@ -1,6 +1,6 @@
 # Handoff for a Claude session — game ⇄ engine bridge
 
-_2026-12-14 · branch `antoine2vey/live-game-backend-sync` · main `a557b44`_
+_2026-12-14 · branch `antoine2vey/live-game-backend-native` (forked from `-sync` at `b8e46cb`) · main `a557b44`_
 
 Read §1–§2 before writing anything, then §3 onward for state.
 
@@ -50,14 +50,21 @@ Proven by hand against the client (not yet wired into the app):
 - moving a mount: `ffy.bdva [rideId, paddockId]` in, `ffy.bdva [rideId, 0]` back out;
 - renaming a mount: `RideRenameUi Init <name>` then `Validate`, on the open dialog.
 
-Not done: nothing in the app calls the bridge; the rename dialog has to be opened by a person;
+Wired (read-only, 2026-12-14): the companion reads the herd and the open enclosure from the bridge
+(`dd-live --bridge`) and the app ingests it (`POST /api/live/bridge`): mounts, stérile flag, gauges,
+location, enclos tabs, fuel and checked bars. Details in `HANDOFF_NATIVE.md` §4b.
+
+Not done: nothing in the app *calls* the client; the rename dialog has to be opened by a person;
 gauges/feeding have no call yet; the planner's checklist is functional but terse.
 
 ---
 
 ## 3. Ground truth: where everything is
 
-- Repo: `C:\Users\antoi\orca\workspaces\dofus-breeding\nereid` (branch above).
+- Repo: worktrees under `C:\Users\antoi\orca\workspaces\dofus-breeding\` (`nereid` = `-sync`,
+  `cuttlefish` = `-native`). Built bridge artifacts live in `nereid\packages\bridge\target\release`.
+- Bridge → app: `DD_LIVE_TOKEN=… DD_LIVE_BACKEND=… node packages/live/dist/cli.js --bridge`
+  (build with `npm run live:build`); `--bridge --print` needs no backend.
 - Bridge source: `packages/bridge` (Rust workspace, `host/` + `plugin/`); artifacts in
   `packages/bridge/target/release/` (`dofus-host.exe`, `dofus_plugin.dll`).
 - Toolchain: `rustup` + `stable-x86_64-pc-windows-gnu`, MinGW at `C:\tools\winlibs\mingw64\bin`.
@@ -114,14 +121,21 @@ Verified twice on a live mount. Opening the dialog for a given uuid is still mis
 
 This is the part that matters even if the calls layer is never used, and it is all ordinary code.
 
-1. **Stérile comes from the record flag, end to end.** The flag is the stérile marker (screenshot
+1. **[done 2026-12-14]** **Stérile comes from the record flag, end to end.** The hole was in
+   `live.ts` `statusFrom`: remembered full gauges promoted a stérile mount when a record came without
+   gauges. Fixed (a gauge-less record keeps the previous status), plus the legacy `fertile` column
+   drift on move-only patches. `test/sterile.test.ts` covers tick, projection, sweep and a partial
+   record end to end. Original brief: The flag is the stérile marker (screenshot
    verified: every flagged mount reads "Stérile"; full gauges without it is fécond). Today
    `packages/core/live.ts` honours it, but the app can still re-derive "féconde" from maxed gauges
    (`reproStatus` in `src/domain.ts`, the tick/projection path, and anywhere the UI recomputes
    status). A sterile mount holds 20 000 gauges forever, so any gauge-derived promotion is a bug:
    find every such place and make the flag authoritative. Cover it with a test that a flagged mount
    with full gauges stays sterile through a tick and a projection.
-2. **Sharpen the "to do in game" list** (`web/src/components/AssistantTab.tsx`, fed by
+2. **[started]** `expectations.ts` has `ChecklistStep`/`ChecklistGroup` and `feedPlan` (a pen's
+   neediest stats, two checked at a time, fuel needed = largest deficit); `expectationsFor` does not
+   build the groups yet and the UI is untouched. Also fixed: `KIND_OF` had endurance on bar 2 —
+   checkers now read bar kinds from the calibration. **Sharpen the "to do in game" list** (`web/src/components/AssistantTab.tsx`, fed by
    `expectations`): exact mount names rather than ids, the target enclosure named, which gauge to
    feed and to what level, ordered so it reads as a click sequence, and grouped per enclosure.
    Same information, no scrolling back to work out what a row meant.
@@ -146,9 +160,13 @@ preferring primitive-only signatures.
   `12` parents (absent = captured).
 - Bar kind **3 = endurance** (verified: its gauge climbs 20/tick, serenity untouched). Kinds 0 and 5
   are the serenity bars. Focus bodies are `{1: position1Based}`.
+- Gauge kinds: 0 = amour, 1 = maturité, 2 = endurance (client `RideGaugesData` serenity windows,
+  anchored on the verified endurance). Ride colour ids = protocol colour ids.
 - Wire envelope: `{channel: {1: -1, 2: Any{1: "type.ankama.com/<x>", 2: body}}}`; channel is per
   message class (1 lists, 2 client→server, 3 ticks), never per direction.
-- `npm test` is the gate (131 passing, 1 skipped). Fixtures are pinned binary in `.gitattributes`.
+- `npm test` is the gate (141 passing, 1 skipped). Fixtures are pinned binary in `.gitattributes`.
+  `@dd/core` resolves to its `dist`: run `npm run core:build` (or `live:build`) after editing core,
+  or tests silently run the old code.
 
 ## 8. Traps already paid for
 
@@ -157,6 +175,8 @@ preferring primitive-only signatures.
 - The client takes a **new server IP every login**; anything pinned to an address breaks on relog.
 - A move lands in the enclosure that is *open* and the panel does not repaint afterwards; injected
   `OnPaddockSelected` is the way round opening a tab.
+- A demo backend started with `npx tsx` survives stopping its shell on Windows; check the port's
+  owner (`netstat -ano`) before restarting.
 - The relay fallback needs `SO_REUSEADDR`, `SO_LINGER 0` and Unicode-safe logging, and it swallows
   packets while its process is dead.
 
