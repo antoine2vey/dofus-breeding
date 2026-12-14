@@ -133,16 +133,36 @@ npm run typecheck      # tsc (backend)
 src/                 Effect backend
   domain.ts          pure logic (bands, tick, completion, auto-uncheck) — tested
   Database.ts        SqliteClient layer
-  Repo.ts            Effect service: enclosure/dragodinde CRUD + tick + settings (SQLite)
+  Repo.ts            Effect service: enclosure/dragodinde CRUD + tick + settings + live sync (SQLite)
   Discord.ts         Effect service: Discord webhook
   Ticker.ts          background fiber (tick every TICK_MS)
-  Http.ts            HTTP routes + static file serving (web/dist)
+  Http.ts            HTTP routes (incl. /api/live/*) + static file serving (web/dist)
   main.ts            layer composition + launch
+packages/core/       pure engine (@dd/core): plan, odds, naming, reconcile, expectations
+packages/protocol/   @dd/protocol: game framing + obfuscation-proof decoders (fixture-tested)
+packages/live/       @dd/live: local agent (replay now, WinDivert proxy next)
 web/                 React + TS frontend (Vite)
   src/App.tsx        state, polling, split panes
   src/components/    enclosure pane (fuel bars + ETAs), dragodinde pane, webhook dialog
-test/                vitest
+test/                vitest (+ test/fixtures/live: decoded capture fixtures)
 ```
+
+## Live sync (game → app → game)
+
+The app can be fed from the real game instead of manual entry, and drives in-game actions back.
+Read `LIVE_SYNC_PLAN_V2.md` (design, trust matrix, per-step automation) and `LIVE_CAPTURE_TODO.md`
+(the recordings needed for the write path).
+
+```bash
+npm run protocol:build           # decoders + fixtures
+node scripts/live-smoke.mjs      # end-to-end ingest check against a running server
+
+DD_LIVE_BACKEND=http://localhost:3000 DD_LIVE_TOKEN=<token> \
+  node packages/live/dist/cli.js --dir %TEMP%\dd-cap --dry-run
+```
+
+Observation-only (`--dry-run`) already imports the herd, tracks enclos fuel/focus, records births,
+moves and succès, and auto-queues renames/moves — nothing is written to the game yet.
 
 ## Usage
 

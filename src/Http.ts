@@ -6,15 +6,26 @@ import {
   assistantPlan,
   buildName,
   cheptelAccounting,
+  expectationsFor,
   extractionCandidates,
+  type LiveEvent,
   normalizeSpecies,
   recommend,
+  reconcile,
   resolveColor,
   SPECIES,
   SPECIES_LIST,
   type Species,
   type SpeciesConfig
 } from '@dd/core'
+import {
+  classify,
+  colourIdToName,
+  decode,
+  type GameEvent,
+  type ObservedMount,
+  unwrap
+} from '@dd/protocol'
 import {
   FileSystem,
   HttpMiddleware,
@@ -65,6 +76,47 @@ const toAssistMount = (d: Mount): AssistMount => ({
   enclosId: d.enclosId,
   grandparents: [...d.grandparents]
 })
+
+/** Protocol event → reconciliation event. Only facts the game actually stated are carried over. */
+const toLiveEvent = (e: GameEvent, enclosIndex?: number): LiveEvent | null => {
+  const mount = (m: ObservedMount) => ({
+    uuid: m.uuid,
+    name: m.name,
+    sex: m.sex,
+    ...(m.colourId !== undefined ? { colourId: m.colourId } : {}),
+    ...(m.parentColourIds !== undefined ? { parentColourIds: m.parentColourIds } : {}),
+    ...(m.level !== undefined ? { level: m.level } : {}),
+    ...(m.xp !== undefined ? { xp: m.xp } : {}),
+    ...(m.serenity !== undefined ? { serenity: m.serenity } : {}),
+    gauges: m.gauges,
+    statusFlag: m.statusFlag
+  })
+  switch (e.kind) {
+    case 'herd-snapshot':
+      return { kind: 'snapshot', mounts: e.mounts.map(mount), enclos: e.enclos }
+    case 'mount-tick':
+      return {
+        kind: 'tick',
+        mount: mount(e.mount),
+        bars: e.bars,
+        checked: e.checked,
+        ...(enclosIndex !== undefined ? { enclosIndex } : {})
+      }
+    case 'enclos-fuel':
+      return {
+        kind: 'fuel',
+        bars: e.bars,
+        checked: e.checked,
+        ...(enclosIndex !== undefined ? { enclosIndex } : {})
+      }
+    case 'mount-moved':
+      return { kind: 'moved', uuid: e.uuid, destination: e.destination }
+    case 'enclos-set':
+      return { kind: 'enclos-set', enclos: e.enclos }
+    case 'mount-record':
+      return null
+  }
+}
 
 // Built React app (see web/). Run `cd web && npm run build`.
 const WEB_DIR = fileURLToPath(new URL('../web/dist', import.meta.url))
@@ -136,12 +188,22 @@ const sessionUser = Effect.gen(function* () {
   return Option.fromNullable(session?.user ?? null)
 })
 
-/** Gate every /api/* route (except the /api/auth/* handshake) behind a valid session. */
+/** Gate every /api/* route (except the /api/auth/* handshake) behind a valid session. Live-agent
+ *  routes additionally accept a bearer token, which resolves to the same per-user scope. */
 export const authGate = HttpMiddleware.make((app) =>
   Effect.gen(function* () {
     const req = yield* HttpServerRequest.HttpServerRequest
     const path = req.url.split('?')[0]
     if (path.startsWith('/api/') && !path.startsWith('/api/auth/')) {
+      const header = req.headers['authorization'] ?? ''
+      const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null
+      if (token) {
+        const repo = yield* Repo
+        const uid = yield* repo.liveTokenResolve(token)
+        if (!uid) return HttpServerResponse.unsafeJson({ error: 'bad token' }, { status: 401 })
+        yield* repo.claimOrphansIfSeedOwner(uid)
+        return yield* withUser(uid, app)
+      }
       const user = yield* sessionUser
       if (Option.isNone(user)) {
         return HttpServerResponse.unsafeJson({ error: 'unauthenticated' }, { status: 401 })
@@ -350,7 +412,15 @@ const router1 = HttpRouter.empty.pipe(
         optimakina: body.optimakina === true,
         achievements: yield* repo.getAchievements(species)
       })
-      return HttpServerResponse.unsafeJson(result)
+      // Live expectations: what to do in game, and what proves each step done. Empty when nothing is
+      // linked yet — the UI then only shows the classic manual actions.
+      const liveState = yield* repo.liveStateFor(species)
+      const { expectations, unlinkable } = expectationsFor(result.nextStep, liveState, species, {
+        now: Date.now(),
+        stableDestination: 0,
+        gameIdOf: (enclosId) => liveState.enclos.find((e) => e.id === enclosId)?.gameId ?? undefined
+      })
+      return HttpServerResponse.unsafeJson({ ...result, expectations, unlinkable })
     })
   ),
 
@@ -702,8 +772,217 @@ const router2 = router1.pipe(
       const speciesConfig = yield* repo.getSpeciesConfig
       return HttpServerResponse.unsafeJson({ webhookConfigured, aiConfigured, speciesConfig })
     })
+  )
+)
+
+// Live-agent routes: bearer-token auth (see authGate), so they live outside the session-only chain.
+const router3 = router2.pipe(
+  HttpRouter.post(
+    '/api/live/token',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { build?: string }
+      const token = yield* repo.liveTokenCreate(body.build?.slice(0, 64))
+      // Returned once; only its hash is stored.
+      return HttpServerResponse.unsafeJson({ token })
+    })
   ),
 
+  HttpRouter.del(
+    '/api/live/token',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      yield* repo.liveTokenRevoke()
+      return HttpServerResponse.unsafeJson({ ok: true })
+    })
+  ),
+
+  HttpRouter.get(
+    '/api/live/status',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      return HttpServerResponse.unsafeJson(yield* repo.liveStatus())
+    })
+  ),
+
+  // Observation ingest. The agent posts RAW frames (base64); decoding, classification and
+  // reconciliation all happen server-side so the agent stays dumb and patch-proof.
+  HttpRouter.post(
+    '/api/live/events',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as {
+        build?: string
+        species?: string
+        frames?: Array<{ frame?: string; enclosIndex?: number }>
+      }
+      const species = normalizeSpecies(body.species)
+      const frames = Array.isArray(body.frames) ? body.frames : []
+      let state = yield* repo.liveStateFor(species)
+      const audit: Array<{ kind: string | null; body: string }> = []
+      const unmatched: unknown[] = []
+      const deviations: unknown[] = []
+      const unmapped: unknown[] = []
+      const applied = { patches: 0, created: 0, sterilised: 0 }
+      const renames: Array<{ kind: 'rename'; payload: { uuid: string; name: string } }> = []
+
+      for (const f of frames) {
+        if (typeof f.frame !== 'string') continue
+        const env = unwrap(Buffer.from(f.frame, 'base64'))
+        if (!env) continue
+        const kind = classify(env.body)
+        audit.push({ kind: kind ?? env.type, body: env.body.toString('base64') })
+        const event = decode(env.body)
+        if (!event) continue
+        const mapped = toLiveEvent(event, f.enclosIndex)
+        if (!mapped) continue
+        const res = reconcile(state, species, mapped, Date.now(), (id) =>
+          colourIdToName(species, id)
+        )
+        unmatched.push(...res.unmatched)
+        deviations.push(...res.deviations)
+        unmapped.push(...res.unmapped)
+        if (res.patches.length) {
+          const done = yield* repo.applyLivePatches(species, res.patches)
+          applied.patches += done.applied
+          applied.created += done.created.length
+          applied.sterilised += done.sterilised
+          // reconcile works on a state snapshot: refresh it so later frames in the same batch see
+          // the rows this one created.
+          state = yield* repo.liveStateFor(species)
+        }
+        // A name deviation is auto-corrected by queuing a rename back to the convention.
+        for (const d of res.deviations) {
+          if (d.field !== 'name') continue
+          renames.push({ kind: 'rename', payload: { uuid: d.uuid, name: d.expected } })
+        }
+      }
+
+      yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, audit)
+      if (renames.length) yield* repo.enqueueCommands(species, renames)
+      return HttpServerResponse.unsafeJson({ applied, unmatched, deviations, unmapped })
+    }).pipe(Effect.tapErrorCause((cause) => Effect.logError('live ingest failed', cause)))
+  ),
+
+  // Manual identity link / unlink (unmatched panel, onboarding binding).
+  HttpRouter.post(
+    '/api/live/link',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { mountId?: number; uuid?: string }
+      if (typeof body.mountId !== 'number' || typeof body.uuid !== 'string') {
+        return HttpServerResponse.unsafeJson({ error: 'mountId + uuid required' }, { status: 400 })
+      }
+      yield* repo.linkMountUuid(body.mountId, body.uuid)
+      return HttpServerResponse.unsafeJson({ ok: true })
+    })
+  ),
+
+  HttpRouter.post(
+    '/api/live/unlink',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { mountId?: number }
+      if (typeof body.mountId !== 'number') {
+        return HttpServerResponse.unsafeJson({ error: 'mountId required' }, { status: 400 })
+      }
+      yield* repo.unlinkMountUuid(body.mountId)
+      return HttpServerResponse.unsafeJson({ ok: true })
+    })
+  ),
+
+  HttpRouter.post(
+    '/api/live/enclos/:id/game',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const id = yield* idParam
+      const body = (yield* readBody) as { gameId?: string | null }
+      yield* repo.setEnclosGameId(id, body.gameId ?? null)
+      return HttpServerResponse.unsafeJson({ ok: true })
+    })
+  ),
+
+  // Recompute the plan and queue the in-game commands it implies. Idempotent: identical pending
+  // commands are not duplicated, and pending commands older than 30 min are expired first.
+  HttpRouter.post(
+    '/api/live/commands/sync',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as {
+        species?: string
+        targetGen?: number
+        level?: number
+        optimakina?: boolean
+      }
+      const species = normalizeSpecies(body.species)
+      const enclos = yield* repo.all
+      const all = yield* repo.allMounts
+      const liveState = yield* repo.liveStateFor(species)
+      const plan = assistantPlan(species, {
+        mounts: all.filter((m) => m.species === species).map(toAssistMount),
+        enclos: enclos.map((e) => ({
+          id: e.id,
+          name: e.name,
+          focus: [...e.focus],
+          count: e.mounts.length
+        })),
+        targetGen: typeof body.targetGen === 'number' ? body.targetGen : 10,
+        level: typeof body.level === 'number' ? body.level : 60,
+        optimakina: body.optimakina === true,
+        achievements: yield* repo.getAchievements(species)
+      })
+      const { expectations, unlinkable } = expectationsFor(plan.nextStep, liveState, species, {
+        now: Date.now(),
+        stableDestination: 0,
+        gameIdOf: (enclosId) => liveState.enclos.find((e) => e.id === enclosId)?.gameId ?? undefined
+      })
+      const ids = yield* repo.enqueueCommands(
+        species,
+        expectations.map((e) => ({ kind: e.command.kind, payload: e.command }))
+      )
+      return HttpServerResponse.unsafeJson({
+        queued: ids.length,
+        unlinkable,
+        summary: plan.nextStep.summary
+      })
+    })
+  ),
+
+  // The agent drains the queue here, then acks each command with the verified outcome.
+  HttpRouter.post(
+    '/api/live/commands/lease',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { limit?: number }
+      const commands = yield* repo.leaseCommands(typeof body.limit === 'number' ? body.limit : 5)
+      return HttpServerResponse.unsafeJson({ commands })
+    })
+  ),
+
+  HttpRouter.post(
+    '/api/live/commands/:id/ack',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const id = yield* idParam
+      const body = (yield* readBody) as { ok?: boolean; error?: string }
+      yield* repo.ackCommand(id, body.ok === false ? 'failed' : 'done', body.error)
+      return HttpServerResponse.unsafeJson({ ok: true })
+    })
+  ),
+
+  HttpRouter.get(
+    '/api/live/commands',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const p = yield* HttpRouter.params
+      const state =
+        (['pending', 'sent', 'done', 'failed'] as const).find((s) => s === p['state']) ?? 'pending'
+      return HttpServerResponse.unsafeJson({ commands: yield* repo.listCommands(state) })
+    })
+  )
+)
+
+const router4 = router3.pipe(
   HttpRouter.post(
     '/api/test-notify',
     Effect.gen(function* () {
@@ -758,7 +1037,7 @@ const router2 = router1.pipe(
   )
 )
 
-export const router = router2.pipe(
+export const router = router4.pipe(
   // Better Auth owns everything under /api/auth/* (sign-in, callback, sign-out, get-session).
   HttpRouter.all('/api/auth/*', betterAuthApp),
   // Who am I? 401 when no session — the frontend uses this to show the login wall.
