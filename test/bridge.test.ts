@@ -54,6 +54,35 @@ const state = (over: Partial<BridgeState> = {}): BridgeState => ({
 })
 
 describe('bridgeEvents', () => {
+  it('sends a partial snapshot: mounts in closed paddocks are invisible, never missing', () => {
+    const snap = bridgeEvents(state(), 'Dragodinde').find((e) => e.kind === 'snapshot')
+    expect(snap?.kind === 'snapshot' && snap.partial).toBe(true)
+    const live = {
+      mounts: [
+        {
+          id: 9,
+          gameUuid: 'in-closed-pen',
+          species: 'dragodinde' as const,
+          name: 'x',
+          colour: 'Amande',
+          sex: 'F' as const,
+          status: 'fertile' as const,
+          stats: { endurance: 0, maturite: 0, amour: 0, serenity: 0 },
+          keeper: false,
+          enclosId: 4,
+          grandparents: [],
+          missed: 1,
+          gone: false
+        }
+      ],
+      enclos: [],
+      achievements: [],
+      expectedNames: {}
+    }
+    const res = reconcile(live, 'dragodinde', snap!, 1, (id) => colourIdToName('dragodinde', id))
+    expect(res.patches.some((p) => p.kind === 'miss')).toBe(false)
+  })
+
   it('orders enclos tabs, then the herd, then the open paddock — unlocked tabs only', () => {
     const events = bridgeEvents(state(), 'Dragodinde')
     expect(events.map((e) => e.kind)).toEqual(['enclos-set', 'snapshot', 'fuel'])

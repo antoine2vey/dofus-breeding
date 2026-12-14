@@ -12,14 +12,15 @@ import type { BridgeRide, BridgeState } from '@dd/core'
 export const LAYOUT = {
   paddockUi: 'Core.UILogic.Breeding.PaddockUi',
   ui: {
-    stable: 'm_stable', // BreedingLine — its initial list holds every ride (mj)
+    stable: 'm_stable', // BreedingLine — rides in the stable (mj)
+    paddock: 'paddock', // BreedingLine — rides in the OPEN paddock (verified 2026-12-14)
     info: 'm_paddockInfo', // PaddockInfo of the paddock the client holds details for
     tabs: 'paddockTabs', // Dictionary<int, bool>: paddock index → unlocked
     service: 'm_breedingService' // ffy
   },
   line: { list: '<initialList>k__BackingField' },
   info: { rides: 'rides', gauges: 'gaugesValues', active: 'activeGauges' },
-  service: { openPaddock: '<dvbo>k__BackingField' }, // PROVISIONAL: index of the open paddock
+  service: { openPaddock: '<dvbo>k__BackingField' }, // index of the open paddock (verified: 3 → 1)
   ride: {
     uuid: 'dfjm',
     colourId: 'dfjn',
@@ -185,8 +186,16 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
   const infoAddr = addrOf(ui[U.info])
   const info = infoAddr ? await client.dump({ addr: infoAddr }, 4) : undefined
   const openUuids = new Map<string, string>() // uuid → object address
-  if (info) {
-    for (const r of listItems(info[LAYOUT.info.rides])) {
+  // The open paddock's rides: its BreedingLine (where the client actually lists them), plus
+  // PaddockInfo.rides in case a build fills that one instead.
+  const paddockLineAddr = addrOf(ui[U.paddock])
+  const paddockLine = paddockLineAddr ? await client.dump({ addr: paddockLineAddr }, 3) : undefined
+  const openRideRefs = [
+    ...listItems(paddockLine?.[LAYOUT.line.list]),
+    ...(info ? listItems(info[LAYOUT.info.rides]) : [])
+  ]
+  {
+    for (const r of openRideRefs) {
       const a = addrOf(r)
       if (!a) continue
       const ride = await client.dump({ addr: a }, 1)

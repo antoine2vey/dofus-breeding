@@ -65,6 +65,9 @@ gauges/feeding have no call yet; the planner's checklist is functional but terse
   `cuttlefish` = `-native`). Built bridge artifacts live in `nereid\packages\bridge\target\release`.
 - Bridge → app: `DD_LIVE_TOKEN=… DD_LIVE_BACKEND=… node packages/live/dist/cli.js --bridge`
   (build with `npm run live:build`); `--bridge --print` needs no backend.
+- Local UI without Discord: insert a `live_token` row (sha256 of the token) for a user id in the
+  dev DB, run the backend, then `DEV_BEARER=<token> BACKEND_URL=http://localhost:3000 vite` in
+  `web/` — the dev proxy signs `/api` with the token and `/api/me` answers for it.
 - Bridge source: `packages/bridge` (Rust workspace, `host/` + `plugin/`); artifacts in
   `packages/bridge/target/release/` (`dofus-host.exe`, `dofus_plugin.dll`).
 - Toolchain: `rustup` + `stable-x86_64-pc-windows-gnu`, MinGW at `C:\tools\winlibs\mingw64\bin`.
@@ -164,7 +167,7 @@ preferring primitive-only signatures.
   anchored on the verified endurance). Ride colour ids = protocol colour ids.
 - Wire envelope: `{channel: {1: -1, 2: Any{1: "type.ankama.com/<x>", 2: body}}}`; channel is per
   message class (1 lists, 2 client→server, 3 ticks), never per direction.
-- `npm test` is the gate (141 passing, 1 skipped). Fixtures are pinned binary in `.gitattributes`.
+- `npm test` is the gate (142 passing, 1 skipped). Fixtures are pinned binary in `.gitattributes`.
   `@dd/core` resolves to its `dist`: run `npm run core:build` (or `live:build`) after editing core,
   or tests silently run the old code.
 

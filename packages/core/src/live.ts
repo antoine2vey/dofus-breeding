@@ -76,6 +76,9 @@ export type LiveEvent =
       readonly kind: 'snapshot'
       readonly mounts: ReadonlyArray<ObservedMount>
       readonly enclos: ReadonlyArray<{ index: number; count: number }>
+      /** The source cannot see the whole herd (the bridge only sees the stable and the open
+       *  paddock): update what is listed, never count an unlisted mount as missing. */
+      readonly partial?: boolean
     }
   | {
       readonly kind: 'tick'
@@ -374,7 +377,7 @@ export function reconcile(
               : byEnclosGameId.get(String(m.enclosIndex))?.id
         observe(m, where)
       }
-      for (const known of state.mounts) {
+      for (const known of event.partial ? [] : state.mounts) {
         if (!known.gameUuid || seen.has(known.gameUuid)) continue
         // Never seen in any snapshot since linking = still fresh; count only real disappearances.
         const missed = known.missed + 1

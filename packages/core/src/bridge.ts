@@ -95,6 +95,9 @@ export function bridgeEvents(state: BridgeState, speciesLabel: string): LiveEven
         counts.set(r.location.index, (counts.get(r.location.index) ?? 0) + 1)
     events.push({
       kind: 'snapshot',
+      // The client only lists the stable and the open paddock: mounts in the other paddocks are
+      // simply not visible, so this snapshot must never count anyone missing.
+      partial: true,
       mounts,
       enclos: [...counts].map(([index, count]) => ({ index, count }))
     })

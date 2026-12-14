@@ -1092,6 +1092,13 @@ export const router = router4.pipe(
     '/api/me',
     Effect.gen(function* () {
       const user = yield* sessionUser
+      // A bearer (live-agent) caller was already scoped to its user by authGate: answer for it, so a
+      // local UI behind the DEV_BEARER dev proxy works without a Discord app.
+      const req = yield* HttpServerRequest.HttpServerRequest
+      if (Option.isNone(user) && (req.headers['authorization'] ?? '').startsWith('Bearer ')) {
+        const uid = yield* requireUserId
+        return HttpServerResponse.unsafeJson({ id: uid, name: 'local (token)', image: null })
+      }
       return Option.match(user, {
         onNone: () => HttpServerResponse.unsafeJson({ error: 'unauthenticated' }, { status: 401 }),
         onSome: (u) =>

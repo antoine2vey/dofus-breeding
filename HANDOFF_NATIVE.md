@@ -156,10 +156,11 @@ window has been opened this session):
 
 | path | meaning | status |
 |---|---|---|
-| `m_stable.<initialList>` (`List<mj>`) | every ride, 68 = whole herd | verified (count = snapshot) |
-| `m_paddockInfo` (`PaddockInfo`) | `rides`, `gaugesValues` (`PaddockGauge`→fuel), `activeGauges`, for **the open paddock only** | verified shape |
+| `m_stable.<initialList>` (`List<mj>`) | rides **in the stable** (a mount put in a paddock leaves it) | verified 68 → 67 |
+| `paddock.<initialList>` (`List<mj>`) | rides in **the open paddock** | verified (mount added to paddock 1 shows here) |
+| `m_paddockInfo` (`PaddockInfo`) | `gaugesValues` (`PaddockGauge`→fuel), `activeGauges`, for the open paddock; its `rides` list stays empty | verified |
 | `paddockTabs` (`Dictionary<int,bool>`) | paddock 1..6 → unlocked (1–4 true here) | verified |
-| `m_breedingService.<dvbo>` | open paddock index (3 here) | **provisional** — confirm by switching tab |
+| `m_breedingService.<dvbo>` | open paddock index | verified (followed a tab switch 3 → 1) |
 
 Ride object `mj` (names are obfuscated; all in `LAYOUT`, `packages/live/src/bridge.ts`):
 
@@ -170,7 +171,7 @@ Ride object `mj` (names are obfuscated; all in `LAYOUT`, `packages/live/src/brid
 | `dfjr` / `dfjs` | name / family label ("Dragodinde Ébène et Indigo") | |
 | `dfjt` / `dfjv` | level / xp | |
 | `dfju` | sex (enum `n`: 0 male, 1 female) | matches `-m-`/`-f-` names |
-| `dfjw` | `BreedingLineType` 0 Stable / 1 Paddock | all 68 = 0 today (nobody in a paddock) |
+| `dfjw` | `BreedingLineType` 0 Stable / 1 Paddock | verified (1 for the mount in paddock 1) |
 | `dfjx` / `dfjy` | parent colour ids (0/0 = captured) | `ei-f-e-i` → 3/17 = e/i |
 | `dfjz` | fertile; **false = stérile** | false on exactly the 11 full-gauge stériles, true on the 17 full-gauge fécondes |
 | `dfkb` | serenity | range −5000..5000 |
@@ -188,10 +189,12 @@ Slapper on serenity−), not proven; bars 1/2/4 stay unmapped.
 not per-mount ride ids — several mounts share one. Re-check what `bdva(x, paddock)` actually moved
 before trusting it with a specific mount.
 
-To verify with a person at the keyboard (5 minutes, read-only on our side):
-1. Switch the paddock tab → `<dvbo>` follows it?
-2. Put one mount in the open paddock → it shows in `PaddockInfo.rides`; does its `dfjw` become 1;
-   does it stay in `m_stable`'s list? (The reader handles both; location claims depend on it.)
+Mounts in paddocks that are **not** open appear in no list. Bridge snapshots are therefore sent
+as `partial`: they update what they list and never count a mount missing (an unseen mount keeps
+its last known paddock). Gone-detection stays with the packet snapshot.
+
+Verified with the player: `<dvbo>` follows the tab; a mount moved into the open paddock leaves the
+stable list, appears in the paddock line, `dfjw` = 1. Still to verify:
 3. Tick one bar with that mount inside → which `PaddockGauge` enters `activeGauges`, which ride
    gauge climbs. That settles the bar mapping.
 
