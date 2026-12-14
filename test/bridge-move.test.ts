@@ -145,3 +145,21 @@ it.effect('changing the bars of a bound enclos queues the game bars; unbound or 
     })
   )
 )
+
+it.effect('renaming a linked mount in the app queues the game rename; unlinked or unchanged queue nothing', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const linked = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'F', name: 'old' }))
+      const local = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'M', name: 'x' }))
+      yield* repo.linkMountUuid(linked.id, 'rename-uuid')
+      yield* repo.patchDrago(linked.id, { name: 'new-name' })
+      yield* repo.patchDrago(linked.id, { name: 'new-name' }) // unchanged: nothing
+      yield* repo.patchDrago(local.id, { name: 'y' }) // not linked: nothing
+      const queued = (yield* repo.listCommands('pending'))
+        .filter((c) => c.kind === 'rename')
+        .map((c) => JSON.parse(c.payload))
+      expect(queued).toEqual([{ uuid: 'rename-uuid', name: 'new-name' }])
+    })
+  )
+)

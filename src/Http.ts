@@ -909,15 +909,22 @@ const router3 = router2.pipe(
       const open = [...(yield* repo.listCommands('pending')), ...(yield* repo.listCommands('sent'))]
       const moving = new Set<string>()
       const barsOf = new Set<number>()
+      const renaming = new Map<string, string>()
       // Only recent ones: with no companion executing, a pending command must not freeze a mount.
       const since = Date.now() - 120_000
       for (const c of open) {
         if (c.created_at < since) continue
-        const p = JSON.parse(c.payload) as { uuid?: unknown; paddock?: unknown }
+        const p = JSON.parse(c.payload) as { uuid?: unknown; paddock?: unknown; name?: unknown }
         if (c.kind === 'move' && typeof p.uuid === 'string') moving.add(p.uuid)
         if (c.kind === 'focus' && typeof p.paddock === 'number') barsOf.add(p.paddock)
+        if (c.kind === 'rename' && typeof p.uuid === 'string' && typeof p.name === 'string')
+          renaming.set(p.uuid, p.name)
       }
-      const events = holdIntents(bridgeEvents(state, SPECIES[species].label), { moving, barsOf })
+      const events = holdIntents(bridgeEvents(state, SPECIES[species].label), {
+        moving,
+        barsOf,
+        renaming
+      })
       const result = yield* reconcileEvents(species, events, BRIDGE_CALIBRATION)
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
         {

@@ -26,6 +26,8 @@ import {
   focusIsAt,
   GAUGE_OF,
   moveRide,
+  nameIsAt,
+  renameRide,
   readBridgeState,
   rideIsAt,
   setFocus
@@ -250,7 +252,7 @@ const runBridge = async () => {
   }
   console.log(
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
-      (execute ? ` · executing moves and bars${dryRun ? ' (dry run)' : ''}` : ' · read-only')
+      (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only')
   )
   let busy = false
   type ReadState = Awaited<ReturnType<typeof readBridgeState>>
@@ -291,6 +293,14 @@ const runBridge = async () => {
         label: `move #${cmd.id} ${uuid.slice(0, 8)} → ${destination || 'stable'}`,
         run: () => moveRide(client, uuid, destination, { dryRun, ...(from !== undefined ? { from } : {}) }),
         observed: (state: ReadState) => rideIsAt(state, uuid, destination)
+      }
+    }
+    if (cmd.kind === 'rename' && typeof p.uuid === 'string' && typeof p.name === 'string') {
+      const { uuid, name } = p as { uuid: string; name: string }
+      return {
+        label: `rename #${cmd.id} ${uuid.slice(0, 8)} → ${name}`,
+        run: () => renameRide(client, uuid, name, { dryRun }),
+        observed: (state: ReadState) => nameIsAt(state, uuid, name)
       }
     }
     const bars = Array.isArray(p.bars) ? p.bars.filter((b): b is FuelKey => b in GAUGE_OF) : null

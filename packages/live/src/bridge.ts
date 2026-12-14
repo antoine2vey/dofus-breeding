@@ -268,6 +268,16 @@ export const ACTIONS = {
   // Toggle one bar of the open paddock: the client looks the gauge up in PaddockInfo.activeGauges
   // and sends "enable" or "disable" to the server, whose reply updates that list (seen to take up
   // to ~10 s). Its only dereference is PaddockInfo, checked before calling. Verified 2026-12-14.
+  // Rename, through the game's own rename window (one instance is kept alive): the 3-argument
+  // Init points it at a ride (source line, uuid, current name), the 1-argument Init sets the new
+  // text, Validate sends (source, uuid, text) to the server. Verified 2026-12-14 on a paddock ride.
+  renameTarget: {
+    klass: 'Core.UILogic.Breeding.RideRenameUi',
+    method: 'Init',
+    sig: ['Core.UILogic.Mount.BreedingLineType', 'System.String', 'System.String']
+  },
+  renameText: { klass: 'Core.UILogic.Breeding.RideRenameUi', method: 'Init', sig: ['System.String'] },
+  renameSend: { klass: 'Core.UILogic.Breeding.RideRenameUi', method: 'Validate', sig: [] as string[] },
   gaugeClick: {
     klass: LAYOUT.paddockUi,
     method: 'OnGaugeClicked',
@@ -532,5 +542,50 @@ export async function setFocus(
     if (r.ok !== true) return { ok: false, error: `gauge ${gauge} click failed`, calls }
     await sleep(opts.gapMs ?? 600)
   }
+  return { ok: true, calls }
+}
+
+// ── rename ───────────────────────────────────────────────────────────────────
+
+/** Does a bridge read show the ride under this name? Undefined when the ride is not listed. */
+export function nameIsAt(state: BridgeState, uuid: string, name: string): boolean | undefined {
+  const r = state.rides.find((x) => x.uuid === uuid)
+  return r ? r.name === name : undefined
+}
+
+/**
+ * Rename one ride through the client's rename window: point it at the ride, set the text, send.
+ * The ride must be listed (stable or open paddock), so the source line and current name are the
+ * client's own; never sends for a ride it cannot see.
+ */
+export async function renameRide(
+  client: BridgeClient,
+  uuid: string,
+  name: string,
+  opts: { dryRun?: boolean } = {}
+): Promise<MoveOutcome> {
+  const calls: Array<{ what: string; result: unknown }> = []
+  if (!name.trim()) return { ok: false, error: 'empty name', calls }
+  const state = await readBridgeState(client)
+  const ride = state.rides.find((r) => r.uuid === uuid)
+  if (!ride) return { ok: false, error: 'not in the stable nor the open paddock', calls }
+  if (ride.name === name) return { ok: true, already: true, calls }
+  const source = ride.location.kind === 'stable' ? 0 : 1
+  if (opts.dryRun)
+    return { ok: true, calls: [{ what: `dry: rename ${ride.name} → ${name} (source ${source})`, result: null }] }
+  const dlg = await client.dump({ klass: ACTIONS.renameTarget.klass }, 1).catch(() => undefined)
+  const dlgAddr = dlg ? addrOf(dlg) : undefined
+  if (!dlgAddr) return { ok: false, error: 'no rename window instance (open one rename in game once)', calls }
+  const call = async (a: { klass: string; method: string; sig: readonly string[] }, args: unknown[]) => {
+    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: dlgAddr, argc: args.length, sig: a.sig, args })
+    calls.push({ what: `${a.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
+    return r.ok === true
+  }
+  if (!(await call(ACTIONS.renameTarget, [source, uuid, ride.name])))
+    return { ok: false, error: 'rename target failed', calls }
+  const check = await client.dump({ addr: dlgAddr }, 1)
+  if (check.m_rideId !== uuid) return { ok: false, error: 'rename window did not take the ride', calls }
+  if (!(await call(ACTIONS.renameText, [name]))) return { ok: false, error: 'rename text failed', calls }
+  if (!(await call(ACTIONS.renameSend, []))) return { ok: false, error: 'rename send failed', calls }
   return { ok: true, calls }
 }

@@ -111,11 +111,13 @@ describe('bridgeEvents', () => {
     const moving = ride({ uuid: 'mv', location: { kind: 'paddock', index: 3 } })
     const events = holdIntents(bridgeEvents(state({ rides: [ride(), moving] }), 'Dragodinde'), {
       moving: new Set(['mv']),
-      barsOf: new Set([3])
+      barsOf: new Set([3]),
+      renaming: new Map([['mv', 'asked-for']])
     })
     const snap = events.find((e) => e.kind === 'snapshot')
     const mounts = snap?.kind === 'snapshot' ? snap.mounts : []
     expect(mounts.find((m) => m.uuid === 'mv')).not.toHaveProperty('enclosIndex')
+    expect(mounts.find((m) => m.uuid === 'mv')?.name).toBe('asked-for')
     expect(mounts.find((m) => m.uuid !== 'mv')?.enclosIndex).toBeNull() // others untouched
     expect(events.some((e) => e.kind === 'fuel')).toBe(false)
   })

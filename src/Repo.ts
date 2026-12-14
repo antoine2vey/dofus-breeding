@@ -1020,6 +1020,13 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
           focus
         )
         yield* writeDrago(next)
+        // A linked mount renamed in the app (by hand, or by the naming convention after a colour,
+        // sex or keeper change): rename it in the game too. Reconcile writes names with its own
+        // SQL, so a name read from the game never echoes back as a command.
+        if (next.name !== current.name && current.gameUuid)
+          yield* enqueueCommands(current.species, [
+            { kind: 'rename', payload: { uuid: current.gameUuid, name: next.name } }
+          ])
         return Option.some(next)
       })
 

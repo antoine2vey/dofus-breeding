@@ -137,6 +137,8 @@ export interface PendingIntents {
   readonly moving: ReadonlySet<string>
   /** Game paddocks with a bar change queued or in flight. */
   readonly barsOf: ReadonlySet<number>
+  /** Mounts with a rename queued or in flight → the name asked for. */
+  readonly renaming?: ReadonlyMap<string, string>
 }
 
 /**
@@ -150,13 +152,15 @@ export function holdIntents(
   pending: PendingIntents
 ): LiveEvent[] {
   return events.flatMap((e): LiveEvent[] => {
-    if (e.kind === 'snapshot' && pending.moving.size)
+    const renaming = pending.renaming ?? new Map<string, string>()
+    if (e.kind === 'snapshot' && (pending.moving.size || renaming.size))
       return [
         {
           ...e,
           mounts: e.mounts.map((m) => {
-            if (!pending.moving.has(m.uuid)) return m
-            const { enclosIndex: _held, ...rest } = m
+            const named = renaming.has(m.uuid) ? { ...m, name: renaming.get(m.uuid) as string } : m
+            if (!pending.moving.has(m.uuid)) return named
+            const { enclosIndex: _held, ...rest } = named
             return rest
           })
         }
