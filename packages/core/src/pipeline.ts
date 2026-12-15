@@ -1,8 +1,8 @@
 // Raising pipeline: a wave of mounts taken from fertile to féconde in four phases, all mounts of
 // the wave finishing a phase before the next one starts.
 //
-//   calm   serenity into [−2000, −100]: the Slapper (serenity−) for mounts above −100, the Patter
-//          (serenity+) for mounts below −2000. Endurance only rises while serenity is in
+//   calm   serenity into [−1500, −100]: the Slapper (serenity−) for mounts above −100, the Patter
+//          (serenity+) for mounts below −1500. Endurance only rises while serenity is in
 //          [−5000, −1] and maturité only in [−2000, +2000], so this band feeds both.
 //   build  endurance + maturité to 20000.
 //   warm   serenity to +100 or more with the Patter: amour only rises while serenity is above 0.
@@ -20,7 +20,11 @@ import type { FuelKey } from './live.js'
 
 export const WAVE_STAT_MAX = 20000
 export const CALM_HIGH = -100 // calm: at or below this…
-export const CALM_LOW = -2000 // …and at or above this
+/** …and at or above this. Maturité's window starts at −2000; a mount released right on that edge
+ *  was seen not to gain maturité, so mounts coming up stop 500 inside it. */
+export const CALM_LOW = -1500
+/** Maturité's window ends at +2000: the same margin on the high side. */
+export const MATURITE_HIGH = 1500
 export const WARM_AT = 100 // warm: at or above this
 export const ENCLOS_SLOTS = 10
 /** A decision about a mount needs a read this recent. */
@@ -91,8 +95,6 @@ export interface WaveStepResult {
   readonly log: ReadonlyArray<string>
 }
 
-type Direction = 'down' | 'up'
-
 const needsBuild = (s: WaveStats) => s.endurance < WAVE_STAT_MAX || s.maturite < WAVE_STAT_MAX
 const needsLove = (s: WaveStats) => s.amour < WAVE_STAT_MAX
 
@@ -112,14 +114,32 @@ export function needsPhase(phase: WavePhase, s: WaveStats): boolean {
   }
 }
 
-const calmDirection = (s: WaveStats): Direction => (s.serenity < CALM_LOW ? 'up' : 'down')
+const DOWN: ReadonlyArray<FuelKey> = ['serenityMinus']
+const UP: ReadonlyArray<FuelKey> = ['serenityPlus']
 
-const BARS: Readonly<Record<Exclude<WavePhase, 'calm' | 'done'>, ReadonlyArray<FuelKey>>> = {
-  build: ['endurance', 'maturite'],
-  warm: ['serenityPlus'],
-  love: ['amour', 'xp']
+/**
+ * The bars a member needs right now in this phase. A serenity outside the window of the stats it
+ * is raising gets the serenity bar that brings it back first, in any phase, so nobody sits in an
+ * enclos gaining nothing (a mount released at −2000 did exactly that).
+ */
+export function barsFor(phase: WavePhase, s: WaveStats): ReadonlyArray<FuelKey> {
+  const v = s.serenity
+  switch (phase) {
+    case 'calm':
+      return v < CALM_LOW ? UP : DOWN
+    case 'build': {
+      const lo = s.maturite < WAVE_STAT_MAX ? CALM_LOW : -5000
+      const hi = s.endurance < WAVE_STAT_MAX ? -1 : MATURITE_HIGH
+      return v < lo ? UP : v > hi ? DOWN : ['endurance', 'maturite']
+    }
+    case 'warm':
+      return UP
+    case 'love':
+      return v <= 0 ? UP : ['amour', 'xp']
+    case 'done':
+      return []
+  }
 }
-const calmBars = (d: Direction): ReadonlyArray<FuelKey> => [d === 'down' ? 'serenityMinus' : 'serenityPlus']
 
 const sameBars = (a: ReadonlyArray<FuelKey>, b: ReadonlyArray<FuelKey>) =>
   a.length === b.length && [...a].sort().join() === [...b].sort().join()
@@ -218,52 +238,57 @@ export function waveStep(
   }
 
   if (phase !== 'done') {
-    // 2. Bars per enclos. In calm, an enclos keeps the direction of the members inside it
-    //    (majority); empty ones go to whichever direction still has members waiting.
-    const dirOf = new Map<number, Direction>()
+    // 2. Bars per enclos: the bars most of its needing members want; an empty enclos takes the
+    //    bars of whichever group still has members waiting in the étable without room.
     const desired = new Map<number, ReadonlyArray<FuelKey>>()
     const needingMembers = members.filter((m) => m.linked && needsPhase(phase, m.stats))
-    if (phase === 'calm') {
-      for (const e of driven) {
-        const inside = (occupants.get(e.id) ?? [])
-          .map((id) => byId.get(id)!)
-          .filter((m) => memberIds.has(m.id) && needsPhase('calm', m.stats))
-        if (!inside.length) continue
-        const up = inside.filter((m) => calmDirection(m.stats) === 'up').length
-        dirOf.set(e.id, up > inside.length - up ? 'up' : 'down')
+    const want = (m: WaveMount) => barsFor(phase, m.stats)
+    const keyOf = (bars: ReadonlyArray<FuelKey>) => [...bars].sort().join('+')
+    for (const e of driven) {
+      const inside = (occupants.get(e.id) ?? [])
+        .map((id) => byId.get(id)!)
+        .filter((m) => memberIds.has(m.id) && needsPhase(phase, m.stats))
+      if (!inside.length) continue
+      const votes = new Map<string, { bars: ReadonlyArray<FuelKey>; n: number }>()
+      for (const m of inside) {
+        const b = want(m)
+        const v = votes.get(keyOf(b)) ?? { bars: b, n: 0 }
+        v.n++
+        votes.set(keyOf(b), v)
       }
-      const waitingDir = (d: Direction) =>
-        needingMembers.filter((m) => m.enclosId === null && calmDirection(m.stats) === d).length
-      const room = (d: Direction) =>
-        driven
-          .filter((e) => dirOf.get(e.id) === d)
-          .reduce((n, e) => n + ENCLOS_SLOTS - (occupants.get(e.id)?.length ?? 0), 0)
-      for (const e of driven) {
-        if (dirOf.has(e.id) || (occupants.get(e.id)?.length ?? 0) >= ENCLOS_SLOTS) continue
-        const short = (['up', 'down'] as const).find((d) => waitingDir(d) > room(d))
-        if (short) dirOf.set(e.id, short)
-      }
-      for (const [id, d] of dirOf) desired.set(id, calmBars(d))
-    } else {
-      for (const e of driven) desired.set(e.id, BARS[phase])
+      desired.set(e.id, [...votes.values()].sort((a, b) => b.n - a.n)[0]!.bars)
+    }
+    const waitingFor = (bars: ReadonlyArray<FuelKey>) =>
+      needingMembers.filter(
+        (m) => (m.enclosId === null || !drivenIds.has(m.enclosId)) && sameBars(want(m), bars)
+      ).length
+    const roomFor = (bars: ReadonlyArray<FuelKey>) =>
+      driven
+        .filter((e) => sameBars(desired.get(e.id) ?? [], bars))
+        .reduce((n, e) => n + ENCLOS_SLOTS - (occupants.get(e.id)?.length ?? 0), 0)
+    const groups = [...new Map(needingMembers.map((m) => [keyOf(want(m)), want(m)])).values()]
+    for (const e of driven) {
+      if (desired.has(e.id) || (occupants.get(e.id)?.length ?? 0) >= ENCLOS_SLOTS) continue
+      const short = groups
+        .map((bars) => ({ bars, gap: waitingFor(bars) - roomFor(bars) }))
+        .filter((g) => g.gap > 0)
+        .sort((a, b) => b.gap - a.gap)[0]
+      if (short) desired.set(e.id, short.bars)
     }
 
-    // 3. Place members waiting in the étable, in wave order, into an enclos with room and the
-    //    right bars. A member that is in an enclos with the wrong bars comes out first.
+    // 3. A member in an enclos with the wrong bars for it comes out; members waiting in the
+    //    étable go, in wave order, to an enclos with room and their bars.
     for (const m of needingMembers) {
       if (m.enclosId === null || !drivenIds.has(m.enclosId)) continue
-      const want = phase === 'calm' ? calmBars(calmDirection(m.stats)) : BARS[phase]
       const has = desired.get(m.enclosId)
-      if (has && !sameBars(has, want)) withdraw(m, 'wrong bars for it')
+      if (has && !sameBars(has, want(m))) withdraw(m, 'wrong bars for it')
     }
     for (const m of needingMembers) {
       if (m.enclosId !== null && drivenIds.has(m.enclosId)) continue
       if (moves.some((x) => x.id === m.id)) continue // just withdrawn: placed on a later step
-      const want = phase === 'calm' ? calmBars(calmDirection(m.stats)) : BARS[phase]
       const target = driven.find(
         (e) =>
-          (occupants.get(e.id)?.length ?? 0) < ENCLOS_SLOTS &&
-          sameBars(desired.get(e.id) ?? [], want)
+          (occupants.get(e.id)?.length ?? 0) < ENCLOS_SLOTS && sameBars(desired.get(e.id) ?? [], want(m))
       )
       if (!target) continue
       moves.push({ id: m.id, to: target.id, why: `${phase}` })

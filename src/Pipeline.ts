@@ -167,7 +167,11 @@ export const waveStatus = (species: Species) =>
     return {
       wave,
       progress: step?.progress ?? [],
-      waiting: step?.waiting ?? null,
+      waiting:
+        step?.waiting ??
+        (wave && wave.phase !== 'done' && !step
+          ? 'waiting for a read from the game (is the breeding window open?)'
+          : null),
       lastMoves: step?.moves ?? [],
       lastFocus: step?.focus ?? []
     }

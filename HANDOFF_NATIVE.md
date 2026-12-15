@@ -365,8 +365,8 @@ Facts established on the way:
   `POST /api/pipeline {action:'start'}` takes the planner's raise picks, planned as if the bound
   enclos were empty, up to 40. The wave runs four phases, and every member finishes a phase
   before the next one starts:
-  1. **calm:** serenity into [−2000, −100]. Mounts above −100 get the Slapper; mounts below −2000
-     get the Patter (an enclos takes the majority direction of its members).
+  1. **calm:** serenity into [−1500, −100]. Mounts above −100 get the Slapper; mounts below −1500
+     get the Patter.
   2. **build:** endurance + maturité to 20000.
   3. **warm:** Patter to serenity ≥ +100.
   4. **love:** amour + XP until amour is 20000.
@@ -377,6 +377,13 @@ Facts established on the way:
   commands.
 - **Serenity windows** (client `RideGaugesData`): endurance grows in [−5000, −1], maturité in
   [−2000, +2000], amour in [0, +5000]. The thresholds are one-sided, so overshooting is harmless.
+  A mount released at exactly −2000 gained endurance but **no maturité**, live, so the low edge
+  keeps a 500 margin. `barsFor(phase, stats)` gives each member the bars it needs now, so a
+  serenity outside the window of the stats being raised gets serenity− or serenity+ first, in
+  any phase. Each enclos takes the bars most of its members want; a member with other needs
+  comes out and takes a free enclos.
+- With no read, for example when the breeding window is closed in the game, the engine holds
+  and the page says so.
 - **Decisions use observed stats only**, kept in memory from bridge reads. The 30 s sweep projects
   stats into the DB without the serenity windows. A withdrawal needs a read from the last 3
   minutes. A phase advances only when every member has a fresh read and nobody is still inside.
