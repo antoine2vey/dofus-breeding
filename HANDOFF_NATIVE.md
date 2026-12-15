@@ -492,6 +492,34 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
 - Verified live: #458 110 × 120 → child #143 `ei-m-dr-o` (Ebène et Indigo), parents linked,
   renamed in game, both parents read stérile afterwards.
 
+### 4h-bis. Animakina: choosing the child's sex (2026-12-15)
+
+- **Items**: inventory type 323 = makinas, named "<Animakina|Optimakina> Dragodinde de Génération
+  N" (`ItemData.get_name`). The Animakina carries effect 4069 (choose the sex) and 3837 = N. The
+  player had 30 × Animakina Gen 8 (id 33450) and 1 × Optimakina Gen 7 (id 33438).
+- **How the client takes one** (read-only disassembly of `MatingUi`): `OnEquipObject(lw)` is the
+  makina setter — it type-checks the `mc` entry, clones it with quantity 1 into the makina `Slot`
+  (cached at MatingUi+0x38, item at Slot+0x308) and calls `UpdateMatingState`, which asks the
+  server for a preview. `UpdatePreviewData(cdx)` stores the server's "makina useful" flag
+  (`m_isPreviewObjectUsefull`) and sets `m_canSelectGenderValue` (+0x370) only when it is useful
+  **and** the item has effect 4069; the sex switch `switch_gender` (Figma `Switch`, cached at
+  MatingUi+0x1a8; icons left `femaleGender`, right `maleGender`) is then enabled.
+  `ValidateBreeding` sends (uuidA, uuidB, makina item id or −1, sex?) where sex? = the switch's
+  `m_isChecked` (+0x338) when sex choice is on. **The server decides** whether a Gen-N makina
+  applies to a cross; the code never guesses the generation rule.
+- **Mapping to verify on the first cross**: `SWITCH_CHECKED_IS = 'F'` (byte 1 = ride sex enum
+  female). The breed ack carries `asked` and the child's `sexes`; the breeding run **stops** on a
+  mismatch — flip the constant in `packages/live/src/bridge.ts` then.
+- **Engine** (`childSexFor`, `packages/core/src/sex.ts`): per outcome × odds, sex S scores
+  (1 + usable future partners of the other sex) / (1 + usable mounts of the child's colour and sex
+  S), partners = recipes toward still-useful colours; a terminal colour balances the herd; ties go
+  to the scarcer sex. Parents and stériles are left out. `assistantPlan({animakina: true})` gives
+  each cross `sex`/`sexWhy`; the breeding run always asks.
+- **Live path** (`breedRides(…, {sex})`): after the two rides show in Preview → `OnEquipObject`
+  with the first Animakina stack → wait ≤ 8 s for `m_canSelectGenderValue` → read the switch from
+  MatingUi+0x1a8, check type + `m_Name` → `set_isChecked` if needed, re-read → Validate. No stack,
+  or the game says not useful: reset, put the rides back, cross without it (ack `makina` says why).
+
 ### 4i. Cloning through the cloning tab, and the autopilot (2026-12-15)
 
 - **How the client clones**: tab `Core.UILogic.Breeding.CloningUi` of the same window
