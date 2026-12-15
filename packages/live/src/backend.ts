@@ -5,7 +5,8 @@ import type { BridgeState } from '@dd/core'
 export interface Backend {
   upload(frames: ReadonlyArray<{ frame: string; enclosIndex?: number }>): Promise<IngestResult>
   lease(limit: number): Promise<LeasedCommand[]>
-  ack(id: number, ok: boolean, error?: string): Promise<void>
+  /** `result`: what the game gave back (a breeding's children), stored with the command. */
+  ack(id: number, ok: boolean, error?: string, result?: unknown): Promise<void>
   /** Expire every command not yet confirmed (the game was lost or the companion restarted). */
   expire(reason: string): Promise<number>
   status(): Promise<unknown>
@@ -51,10 +52,10 @@ export const createBackend = (base: string, token: string): Backend => {
       })
       return ((await res.json()) as { commands: LeasedCommand[] }).commands
     },
-    async ack(id, ok, error) {
+    async ack(id, ok, error, result) {
       await call(`/api/live/commands/${id}/ack`, {
         method: 'POST',
-        body: JSON.stringify(error ? { ok, error } : { ok })
+        body: JSON.stringify({ ok, ...(error ? { error } : {}), ...(result !== undefined ? { result } : {}) })
       })
     },
     async expire(reason) {

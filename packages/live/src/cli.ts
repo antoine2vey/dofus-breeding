@@ -28,8 +28,10 @@ import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
 import { replaySource } from './replay.js'
 import { createInjector } from './inject.js'
 import {
+  breedRides,
   createBridgeClient,
   focusIsAt,
+  newRides,
   GAUGE_OF,
   moveRide,
   nameIsAt,
@@ -312,6 +314,8 @@ const runBridge = async () => {
     cmd: LeasedCommand
     label: string
     observed: (state: ReadState) => boolean | undefined
+    /** Sent with the ack once observed (a breeding's children). */
+    report?: (state: ReadState) => unknown
     deadline: number
   } | null = null
   let lastCall = 0
@@ -319,8 +323,9 @@ const runBridge = async () => {
   const settle = async (state: ReadState) => {
     if (!inFlight) return
     if (inFlight.observed(state) === true) {
-      console.log(`✓ ${inFlight.label} observed`)
-      await backend.ack(inFlight.cmd.id, true).catch(() => {})
+      const report = inFlight.report?.(state)
+      console.log(`✓ ${inFlight.label} observed${report !== undefined ? ` ${JSON.stringify(report)}` : ''}`)
+      await backend.ack(inFlight.cmd.id, true, undefined, report).catch(() => {})
       inFlight = null
     } else if (Date.now() > inFlight.deadline) {
       const uuid = (inFlight.cmd.payload as { uuid?: string }).uuid
@@ -352,6 +357,26 @@ const runBridge = async () => {
         label: `rename #${cmd.id} ${uuid.slice(0, 8)} → ${name}`,
         run: () => renameRide(client, uuid, name, { dryRun }),
         observed: (state: ReadState) => nameIsAt(state, uuid, name)
+      }
+    }
+    if (cmd.kind === 'breed' && typeof p.a === 'string' && typeof p.b === 'string') {
+      const { a, b } = p as { a: string; b: string }
+      // The children are the rides the game lists after the breeding that it did not list before.
+      let before: ReadonlySet<string> = new Set()
+      return {
+        label: `breed #${cmd.id} ${a.slice(0, 8)} × ${b.slice(0, 8)}`,
+        run: async () => {
+          try {
+            before = new Set((await readBridgeState(client)).rides.map((r) => r.uuid))
+            const out = await breedRides(client, a, b, { dryRun })
+            if (out.result) console.log(`  mating result: ${JSON.stringify(out.result)}`)
+            return out
+          } catch (err) {
+            return { ok: false, error: (err as Error).message, calls: [] }
+          }
+        },
+        observed: (state: ReadState) => newRides(state, before).length > 0,
+        report: (state: ReadState) => ({ children: newRides(state, before) })
       }
     }
     const bars = Array.isArray(p.bars) ? p.bars.filter((b): b is FuelKey => b in GAUGE_OF) : null
@@ -387,7 +412,13 @@ const runBridge = async () => {
       await backend.ack(cmd.id, true).catch(() => {})
     } else {
       console.log(`→ ${job.label}`)
-      inFlight = { cmd, label: job.label, observed: job.observed, deadline: Date.now() + verifyMs }
+      inFlight = {
+        cmd,
+        label: job.label,
+        observed: job.observed,
+        ...('report' in job ? { report: job.report } : {}),
+        deadline: Date.now() + verifyMs
+      }
     }
   }
 

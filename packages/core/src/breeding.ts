@@ -1,0 +1,79 @@
+// Breeding run: which of the planner's crosses the game should do next. Pure.
+//
+// The planner (recommend → assistantPlan.nextStep.breed) ranks féconde pairs. In the game a cross
+// is made in the breeding window's mating tab with both parents in the étable, and the game itself
+// checks gauges, sex, family and senility. This picks the first ranked pair the game can take now:
+//   - both parents identified in the game (game uuid) and seen in a read within `freshMs`, so the
+//     status judged is the game's, not a stale row;
+//   - both féconde and not keepers (keepers are trophies, never bred);
+//   - not a pair that already failed in this run (`skip`).
+// A parent sitting in an enclos is first taken back to the étable (`withdraw`); nothing is crossed
+// until both are there.
+
+import type { BreedAction, ReproStatus } from './recommend.js'
+
+export interface BreedMount {
+  readonly id: number
+  readonly gameUuid: string | null
+  readonly status: ReproStatus
+  readonly keeper: boolean
+  readonly enclosId: number | null
+  /** When a game read last showed this mount; null = never this session. */
+  readonly seenAt: number | null
+}
+
+export interface BreedPick {
+  readonly aId: number
+  readonly bId: number
+  readonly a: string
+  readonly b: string
+  readonly intended: string
+}
+
+export interface BreedChoice {
+  /** The cross to make now, when both parents are ready in the étable. */
+  readonly pick?: BreedPick
+  /** Parents of the first usable pair still in an enclos: take them back first. */
+  readonly withdraw?: ReadonlyArray<number>
+  /** Why the pairs ahead of the pick were passed over (for the app). */
+  readonly passed: ReadonlyArray<{ readonly aId: number; readonly bId: number; readonly why: string }>
+}
+
+export const breedPairKey = (aId: number, bId: number) => (aId < bId ? `${aId}-${bId}` : `${bId}-${aId}`)
+
+export function pickBreed(
+  breeds: ReadonlyArray<BreedAction>,
+  mounts: ReadonlyArray<BreedMount>,
+  opts: { readonly now: number; readonly freshMs?: number; readonly skip?: ReadonlySet<string> }
+): BreedChoice {
+  const freshMs = opts.freshMs ?? 180_000
+  const byId = new Map(mounts.map((m) => [m.id, m]))
+  const passed: Array<{ aId: number; bId: number; why: string }> = []
+  for (const br of breeds) {
+    const why = (() => {
+      if (opts.skip?.has(breedPairKey(br.aId, br.bId))) return 'failed earlier in this run'
+      for (const id of [br.aId, br.bId]) {
+        const m = byId.get(id)
+        if (!m) return `mount ${id} unknown`
+        if (!m.gameUuid) return `mount ${id} not identified in the game`
+        if (m.keeper) return `mount ${id} is a keeper`
+        if (m.status !== 'feconde') return `mount ${id} is not féconde`
+        if (m.seenAt === null || opts.now - m.seenAt > freshMs) return `mount ${id} not seen in a recent read`
+      }
+      return undefined
+    })()
+    if (why) {
+      passed.push({ aId: br.aId, bId: br.bId, why })
+      continue
+    }
+    const a = byId.get(br.aId)!
+    const b = byId.get(br.bId)!
+    const away = [a, b].filter((m) => m.enclosId !== null).map((m) => m.id)
+    if (away.length) return { withdraw: away, passed }
+    return {
+      pick: { aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, intended: br.intended },
+      passed
+    }
+  }
+  return { passed }
+}

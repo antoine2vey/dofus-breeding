@@ -67,6 +67,7 @@ import {
   Repo,
   type SeedInput
 } from './Repo.js'
+import { breedingStatus, runBreeding, startBreeding, stopBreeding } from './Breeding.js'
 import { observeRides, runWave, startWave, stopWave, waveStatus } from './Pipeline.js'
 import { requireUserId, withUser } from './tenant.js'
 
@@ -856,6 +857,27 @@ const router3 = router2.pipe(
       return HttpServerResponse.unsafeJson(yield* waveStatus(species))
     })
   ),
+  HttpRouter.get(
+    '/api/breeding',
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest
+      const species = normalizeSpecies(new URL(req.url, 'http://x').searchParams.get('species') ?? undefined)
+      return HttpServerResponse.unsafeJson({ run: yield* breedingStatus(species) })
+    })
+  ),
+  HttpRouter.post(
+    '/api/breeding',
+    Effect.gen(function* () {
+      const body = (yield* readBody) as { species?: string; action?: string }
+      const species = normalizeSpecies(body.species)
+      if (body.action === 'start') return HttpServerResponse.unsafeJson({ run: yield* startBreeding(species) })
+      if (body.action === 'stop') {
+        yield* stopBreeding(species)
+        return HttpServerResponse.unsafeJson({ run: yield* breedingStatus(species) })
+      }
+      return HttpServerResponse.unsafeJson({ error: 'action must be start or stop' }, { status: 400 })
+    })
+  ),
   HttpRouter.post(
     '/api/pipeline',
     Effect.gen(function* () {
@@ -993,7 +1015,17 @@ const router3 = router2.pipe(
         Effect.catchAllCause((cause) => Effect.logError('pipeline step failed', cause))
       )
       const wave = yield* repo.getWave(species)
-      const pipeline = !!wave && wave.phase !== 'done'
+      const waveRunning = !!wave && wave.phase !== 'done'
+      // Breeding run: give the last children their parents, then maybe queue the next cross.
+      yield* repo.linkBreedChildren(Date.now() - 24 * 3600_000)
+      const breeding = yield* breedingStatus(species)
+      if (breeding?.on) {
+        const recentBreeds = yield* repo.breedCommandsSince(breeding.startedAt)
+        yield* runBreeding(species, { open, recent: recentBreeds, waveRunning }).pipe(
+          Effect.catchAllCause((cause) => Effect.logError('breeding step failed', cause))
+        )
+      }
+      const pipeline = waveRunning || !!(yield* breedingStatus(species))?.on
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
         {
           kind: 'bridge',
@@ -1122,8 +1154,8 @@ const router3 = router2.pipe(
     Effect.gen(function* () {
       const repo = yield* Repo
       const id = yield* idParam
-      const body = (yield* readBody) as { ok?: boolean; error?: string }
-      yield* repo.ackCommand(id, body.ok === false ? 'failed' : 'done', body.error)
+      const body = (yield* readBody) as { ok?: boolean; error?: string; result?: unknown }
+      yield* repo.ackCommand(id, body.ok === false ? 'failed' : 'done', body.error, body.result)
       return HttpServerResponse.unsafeJson({ ok: true })
     })
   ),

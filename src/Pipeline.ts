@@ -51,6 +51,10 @@ export const observeRides = (rides: ReadonlyArray<BridgeRide>, now = Date.now())
     for (const r of rides) seen.set(r.uuid, { stats: statsOf(r), at: now })
   })
 
+/** When a game read last showed this ride (this backend run), or null. */
+export const seenAt = (uid: string, uuid: string | null): number | null =>
+  (uuid ? seenByUser.get(uid)?.get(uuid)?.at : undefined) ?? null
+
 const toWaveMounts = (uid: string, mounts: ReadonlyArray<Mount>): WaveMount[] => {
   const seen = seenByUser.get(uid)
   return mounts.map((m) => {

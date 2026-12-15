@@ -830,6 +830,143 @@ export async function renameRide(
   return { ok: true, calls }
 }
 
+// ── breeding ─────────────────────────────────────────────────────────────────
+
+/**
+ * The mating tab of the breeding window (Dofus 3: `BreedingUi` → tab `Mating` = `MatingUi`).
+ * Found read-only 2026-12-15: `OnBreedingAction()` (the Validate button) runs `ValidateBreeding`
+ * only in state Preview and while no result is awaited; it builds the breed request from the two
+ * slots (ride uuids, optional Makina item, optional sex) and publishes it. In state Done the same
+ * button resets the slots (`ResetDisplay(null)`, the game's own call). States: MatingStateEnum
+ * Reset 0, Preview 1, Done 2, Error 3. All names here are unobfuscated UI names.
+ */
+export const MATING = {
+  breedingUi: 'Core.UILogic.Breeding.BreedingUi',
+  matingUi: 'Core.UILogic.Breeding.MatingUi',
+  openMating: { klass: 'Core.UILogic.Breeding.BreedingUi', method: 'OpenMatingTab', sig: [] as string[] },
+  openPaddock: { klass: 'Core.UILogic.Breeding.BreedingUi', method: 'OpenPaddockTab', sig: ['System.Int32'] },
+  setRide: { klass: 'Core.UILogic.Breeding.MatingUi', method: 'TrySetRide', sig: ['mh'] },
+  action: { klass: 'Core.UILogic.Breeding.MatingUi', method: 'OnBreedingAction', sig: [] as string[] },
+  reset: {
+    klass: 'Core.UILogic.Breeding.MatingUi',
+    method: 'ResetDisplay',
+    sig: ['UnityEngine.UIElements.VisualElement']
+  },
+  state: 'm_currentState',
+  awaiting: 'm_awaitingResult',
+  results: ['m_rideResultId', 'm_rideResultId2']
+} as const
+
+const PREVIEW = 1
+const DONE = 2
+const ERROR = 3
+
+export interface BreedOutcome extends MoveOutcome {
+  /** What the mating window reported as the result (raw field values), when it got one. */
+  readonly result?: ReadonlyArray<unknown>
+}
+
+const stateOf = (o: Json): number | undefined => {
+  const v = o[MATING.state]
+  const n = typeof v === 'object' && v ? Number((v as Json).v) : Number(v)
+  return Number.isFinite(n) ? n : undefined
+}
+
+/**
+ * Breed two rides through the game's own mating tab, as a player would: switch the open breeding
+ * window to Mating, put each ride in a slot, press Validate, wait for the result, then switch back
+ * to the paddock that was open. Both rides must be in the stable (the client's own objects are
+ * used, never an address it did not list). Refuses rather than presses Validate unless the window
+ * shows exactly these two rides in state Preview, so the game's own checks (gauges, sex, family,
+ * senility) decide.
+ */
+export async function breedRides(
+  client: BridgeClient,
+  a: string,
+  b: string,
+  opts: { dryRun?: boolean; waitMs?: number } = {}
+): Promise<BreedOutcome> {
+  const calls: Array<{ what: string; result: unknown }> = []
+  if (a === b) return { ok: false, error: 'same ride twice', calls }
+  const la = await locate(client, a)
+  const lb = await locate(client, b)
+  if (la.ride?.line !== 'stable') return { ok: false, error: `${a.slice(0, 8)} is not in the stable`, calls }
+  if (lb.ride?.line !== 'stable') return { ok: false, error: `${b.slice(0, 8)} is not in the stable`, calls }
+  const back = la.where.openIndex ?? 1
+  if (opts.dryRun) return { ok: true, calls: [{ what: `dry: breed ${a.slice(0, 8)} × ${b.slice(0, 8)}`, result: null }] }
+
+  const ui = await client.liveInstance(MATING.breedingUi)
+  const call = async (
+    act: { klass: string; method: string; sig: readonly string[] },
+    self: string,
+    args: unknown[]
+  ) => {
+    const r = await client.rpc({ cmd: 'call', klass: act.klass, method: act.method, this: self, argc: args.length, sig: act.sig, args })
+    calls.push({ what: `${act.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
+    return r.ok === true
+  }
+  const read = async (addr: string) => client.dump({ addr }, 1)
+
+  try {
+    if (!(await call(MATING.openMating, ui, []))) return { ok: false, error: 'mating tab did not open', calls }
+    let mating: string | undefined
+    for (let t = 0; t < 20 && !mating; t++) {
+      await sleep(500)
+      mating = await client.liveInstance(MATING.matingUi).catch(() => undefined)
+    }
+    if (!mating) return { ok: false, error: 'mating tab did not show', calls }
+
+    // Start from empty slots: a Done window resets through its own button; any other leftover
+    // (a ride a player put there) through the reset the button itself calls.
+    let o = await read(mating)
+    if (o[MATING.awaiting] === true) return { ok: false, error: 'the mating window is still waiting for a result', calls }
+    if (stateOf(o) !== 0) {
+      if (!(await call(MATING.reset, mating, [null]))) return { ok: false, error: 'mating reset failed', calls }
+      await sleep(500)
+      o = await read(mating)
+      if (stateOf(o) !== 0) return { ok: false, error: `mating window not empty (state ${stateOf(o)})`, calls }
+    }
+
+    if (!(await call(MATING.setRide, mating, [{ obj: la.ride.addr }]))) return { ok: false, error: 'first ride refused', calls }
+    await sleep(400)
+    if (!(await call(MATING.setRide, mating, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls }
+    await sleep(600)
+    const deep = JSON.stringify(await client.dump({ addr: mating }, 3))
+    o = await read(mating)
+    if (stateOf(o) !== PREVIEW || !deep.includes(a) || !deep.includes(b)) {
+      await call(MATING.reset, mating, [null])
+      return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls }
+    }
+
+    if (!(await call(MATING.action, mating, []))) return { ok: false, error: 'validate failed', calls }
+    const deadline = Date.now() + (opts.waitMs ?? 30_000)
+    let state: number | undefined
+    do {
+      await sleep(1000)
+      o = await read(mating)
+      state = stateOf(o)
+    } while (state !== DONE && state !== ERROR && Date.now() < deadline)
+    const result = MATING.results.map((k) => o[k])
+    if (state !== DONE) return { ok: false, error: state === ERROR ? 'the game answered with an error' : 'no result in time', calls, result }
+    await call(MATING.action, mating, []) // Done → the button resets the slots for the next pair
+    return { ok: true, calls, result }
+  } finally {
+    // Always hand the window back on the paddock it showed, so reads and moves carry on.
+    await call(MATING.openPaddock, ui, [back]).catch(() => false)
+    for (let t = 0; t < 20; t++) {
+      if (await client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false)) break
+      await sleep(500)
+    }
+  }
+}
+
+/**
+ * Rides the stable lists that were not in `before`: the children of a breeding. Stable only: a
+ * survey also lists the closed paddocks' rides, which a stable-and-open-paddock read never had.
+ */
+export const newRides = (state: BridgeState, before: ReadonlySet<string>) =>
+  state.rides.filter((r) => r.location.kind === 'stable' && !before.has(r.uuid)).map((r) => r.uuid)
+
 // ── survey ───────────────────────────────────────────────────────────────────
 
 export interface SurveyOutcome {

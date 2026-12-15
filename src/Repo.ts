@@ -492,6 +492,11 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       )
     `
     yield* sql`CREATE INDEX IF NOT EXISTS idx_live_command_pending ON live_command(user_id, state, id)`
+    {
+      // What the game gave back for a command (a breeding's children), as JSON.
+      const cols = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('live_command')`
+      if (!cols.some((c) => c.name === 'result')) yield* sql`ALTER TABLE live_command ADD COLUMN result TEXT`
+    }
     yield* sql`
       CREATE TABLE IF NOT EXISTS live_drift (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1636,10 +1641,47 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         }))
       })
 
-    const ackCommand = (id: number, state: 'done' | 'failed', error?: string) =>
+    const ackCommand = (id: number, state: 'done' | 'failed', error?: string, result?: unknown) =>
       Effect.gen(function* () {
         const uid = yield* requireUserId
-        yield* sql`UPDATE live_command SET state = ${state}, acked_at = ${Date.now()}, last_error = ${error ?? null} WHERE id = ${id} AND user_id = ${uid}`
+        const res = result === undefined ? null : JSON.stringify(result)
+        yield* sql`UPDATE live_command SET state = ${state}, acked_at = ${Date.now()}, last_error = ${error ?? null}, result = ${res} WHERE id = ${id} AND user_id = ${uid}`
+      })
+
+    /**
+     * Give each child of a confirmed game breeding its parents (the breed command's pair), once its
+     * row exists: the companion confirms a breeding when the child shows in a read, which may be
+     * before that read was stored. Only fills parents that are still unknown.
+     */
+    const linkBreedChildren = (since: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ payload: string; result: string }>`
+          SELECT payload, result FROM live_command
+          WHERE user_id = ${uid} AND kind = 'breed' AND state = 'done' AND result IS NOT NULL AND acked_at >= ${since}
+        `
+        let linked = 0
+        for (const r of rows) {
+          const p = JSON.parse(r.payload) as { aId?: number; bId?: number }
+          const children = (JSON.parse(r.result) as { children?: unknown }).children
+          if (typeof p.aId !== 'number' || typeof p.bId !== 'number' || !Array.isArray(children)) continue
+          const parents = yield* sql<{ id: number; color: string }>`
+            SELECT id, color FROM mount WHERE user_id = ${uid} AND id IN (${p.aId}, ${p.bId})
+          `
+          const ga = parents.find((x) => x.id === p.aId)?.color ?? null
+          const gb = parents.find((x) => x.id === p.bId)?.color ?? null
+          for (const c of children) {
+            if (typeof c !== 'string') continue
+            const done = yield* sql<{ id: number }>`
+              UPDATE mount SET parent_a_id = ${p.aId}, parent_b_id = ${p.bId},
+                grand_a = COALESCE(grand_a, ${ga}), grand_b = COALESCE(grand_b, ${gb})
+              WHERE user_id = ${uid} AND game_uuid = ${c} AND parent_a_id IS NULL
+              RETURNING id
+            `
+            linked += done.length
+          }
+        }
+        return linked
       })
 
     /**
@@ -1655,6 +1697,23 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
           RETURNING id
         `
         return rows.length
+      })
+
+    /** Breed commands created since `since`, newest first, with what the game gave back. */
+    const breedCommandsSince = (since: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        return yield* sql<{
+          kind: string
+          payload: string
+          state: string
+          acked_at: number | null
+          last_error: string | null
+          result: string | null
+        }>`
+          SELECT kind, payload, state, acked_at, last_error, result FROM live_command
+          WHERE user_id = ${uid} AND kind = 'breed' AND created_at >= ${since} ORDER BY id DESC
+        `
       })
 
     const listCommands = (state: 'pending' | 'sent' | 'done' | 'failed') =>
@@ -1720,6 +1779,8 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       enqueueCommands,
       leaseCommands,
       ackCommand,
+      linkBreedChildren,
+      breedCommandsSince,
       expireOpenCommands,
       listCommands
     } as const
