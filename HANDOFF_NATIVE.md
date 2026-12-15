@@ -552,6 +552,24 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   `pipeline_cycle`): raise wave → (wave done, members out) breeding run → cloning run → new raise
   wave (calm/serenity− first) → … A step that achieved nothing is not restarted straight away.
 
+### 4j. Inactivity ("Vous êtes en état inactif") — keep-alive (2026-12-15)
+
+- Bridge calls are not player input, and simulated input is dropped while Dofus is in the
+  background, so long waits on the enclos sent the character inactive.
+- `packages/live/src/keepalive.ts`: the detector is the only listener of
+  `UnityEngine.InputSystem.InputManager.m_EventListeners` (CallbackArray: count +8, first delegate
+  +16 → `m_target`). Class name obfuscated per build (`esl`, then **`eqq`**): always rediscovered.
+  Three `CancellationTokenSource` timers (eqq: +0x50, +0x58, +0x60). Setup = the method storing all
+  three with `Task.Delay` 1 200 000 / 1 800 000 ms (eqq.`jzr`); reset = the only parameterless
+  method storing exactly two with the same constants (eqq.**`sum`**). Look-alikes (`boi`, `kla`,
+  `oka`) store the same two with tiny delays. Found from bytes only (`REX.W 89 /r` [reg+disp] stores,
+  imm32 constants); unique or refuse.
+- **Never call the detector's other methods**: `Reset()` unsubscribes it (game restart needed);
+  another enters the inactive state (popup to click away).
+- Companion: reset in a random 0.2–1 s pause before every game action (moves, bars, renames,
+  breeding, surveys, refuel) and every 5 min while idle; each call checks that both timers were
+  recreated. Any failure → no game action until restart (fail closed), reads go on.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /

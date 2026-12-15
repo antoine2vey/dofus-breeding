@@ -205,6 +205,9 @@ preferring primitive-only signatures.
   name. The kept row is decided by the engine from the companion's ack and applied before the
   next read is reconciled; the consumed row loses its uuid so the re-issued-uuid relink can't
   bring it back (HANDOFF_NATIVE §4i).
+- The idle detector (`InputManager.m_EventListeners` target, obfuscated class) is reset only through
+  the method keepalive.ts identifies from bytes; calling its other methods to see what they do
+  breaks the session (`Reset()` unsubscribes it) or shows the inactive popup (HANDOFF_NATIVE §4j).
 - The raising wave keeps mounts in place after calm and holds while its game commands are in
   flight (HANDOFF_NATIVE §4f).
 
