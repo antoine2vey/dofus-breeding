@@ -1458,6 +1458,8 @@ export interface RefuelOutcome {
   readonly error?: string
   readonly filled: ReadonlyArray<{ readonly kind: number; readonly from: number; readonly to: number }>
   readonly short: Readonly<Record<number, number>>
+  /** The inventory panel listed no extract at all: a panel we could not read, not an empty stock. */
+  readonly unreadable?: boolean
   readonly calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>
 }
 
@@ -1486,6 +1488,10 @@ export async function refuelPaddock(
     let state = await readBridgeState(client)
     const start = state.openPaddock?.bars ?? []
     let stock = await readExtracts(client)
+    // 2026-12-16: just before a client freeze the panel listed a single mount item and no extract,
+    // and both refuels then rested an hour on a false "short". No stack at all means unreadable.
+    if (stock.length === 0)
+      return done({ ok: false, error: 'the inventory panel lists no extract at all (unreadable)', filled: [], short: {}, unreadable: true })
     const plan = planRefuel(start, stock, opts)
     if (opts.dryRun || plan.passes.length === 0)
       return done({ ok: true, filled: [], short: plan.short })

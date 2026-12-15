@@ -233,3 +233,8 @@ Resume, calls layer in scope:
 
 When something breaks: `%TEMP%\dofus_plugin.log`, `ping`, then the last call. A client that
 disappeared almost always means a bad `null`, not a bad name.
+- **A refuel "short of extracts" can be a panel we could not read** (2026-12-16): just before a
+  client freeze the breeding inventory panel listed one mount item and no extract, and enclos 2/3
+  rested 60 min on a false shortage. Zero extract stacks now means unreadable (retry in 3 min), and
+  a game restart clears the rest timers. Read-only probes of that panel ran just before the freeze:
+  do not probe the inventory panel (StorageUI and its dictionaries) by hand.
