@@ -271,3 +271,49 @@ it.effect('trackClones: the row the game kept takes the new uuid, the other reti
     })
   )
 )
+
+it.effect('purgeGone: deletes what a cloning consumed, keeps the children\'s grandparents', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const add = (uuid: string, grandparents: [string, string]) =>
+        Effect.gen(function* () {
+          const m = Option.getOrThrow(yield* repo.addDrago({ color: 'Dorée', sex: 'M', status: 'sterile' }))
+          yield* repo.linkMountUuid(m.id, uuid)
+          yield* repo.applyLivePatches('dragodinde', [
+            { kind: 'update-facts', id: m.id, fields: { name: 'd-m-d-r', level: 10, xp: 1000, grandparents } }
+          ])
+          return m.id
+        })
+      const a = yield* add('ua', ['Dorée', 'Amande'])
+      const b = yield* add('ub', ['Dorée', 'Rousse'])
+      const keeper = Option.getOrThrow(yield* repo.addDrago({ color: 'Rousse', sex: 'F', status: 'sterile' }))
+      yield* repo.patchDrago(keeper.id, { keeper: true })
+      const child = Option.getOrThrow(yield* repo.addDrago({ color: 'Dorée et Rousse', sex: 'F' }))
+      yield* repo.linkMountUuid(child.id, 'uchild')
+      const [br] = yield* repo.enqueueCommands('dragodinde', [{ kind: 'breed', payload: { a: 'ua', b: 'uk', aId: a, bId: keeper.id } }])
+      yield* repo.leaseCommands(1)
+      yield* repo.ackCommand(br!, 'done', undefined, { children: ['uchild'] })
+      yield* repo.linkBreedChildren(0)
+      expect((yield* repo.allMounts).find((m) => m.id === child.id)?.parentA).toBe(a)
+      const [id] = yield* repo.enqueueCommands('dragodinde', [{ kind: 'clone', payload: { a: 'ua', b: 'ub', aId: a, bId: b } }])
+      yield* repo.leaseCommands(1)
+      yield* repo.ackCommand(id!, 'done', undefined, { listed: ['ub'] })
+      yield* repo.trackClones(0)
+
+      const dry = yield* repo.purgeGone('dragodinde')
+      expect(dry.deleted).toBe(0)
+      expect(dry.purge.map((p) => p.id)).toEqual([a])
+      expect((yield* repo.allMounts).some((m) => m.id === a)).toBe(true)
+
+      const done = yield* repo.purgeGone('dragodinde', { dryRun: false })
+      expect(done.deleted).toBe(1)
+      const all = yield* repo.allMounts
+      expect(all.some((m) => m.id === a)).toBe(false)
+      expect(all.some((m) => m.id === b)).toBe(true)
+      const kid = all.find((m) => m.id === child.id)!
+      expect(kid.parentA).toBeNull()
+      expect(kid.grandparents).toContain('Dorée') // the deleted parent's colour stays
+    })
+  )
+)

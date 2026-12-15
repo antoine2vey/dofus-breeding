@@ -5,6 +5,7 @@ import {
   type CloneOutcomeRows,
   type CloneReport,
   cloneSurvivor,
+  purgeable,
   type LiveEnclos,
   type LiveMount,
   type LiveState,
@@ -88,6 +89,7 @@ interface DragoRow {
   readonly xp: number | null
   readonly missed: number
   readonly gone: number
+  readonly synced_at?: number | null
 }
 
 /** Normalise a stored status, falling back to the legacy `fertile` boolean for old rows. */
@@ -1745,6 +1747,66 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         return out
       })
 
+    /**
+     * Delete the "gone" rows the game has proven are no longer in it (core `purgeable`: consumed by
+     * a confirmed cloning, or unseen through several whole-herd reads). Children keep their
+     * grandparent colours; the deleted parent's id is cleared from them. `dryRun` (the default)
+     * only says what it would do.
+     */
+    const purgeGone = (species: Species, opts: { dryRun?: boolean; now?: number } = {}) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const now = opts.now ?? Date.now()
+        const rows = yield* sql<DragoRow>`
+          SELECT * FROM mount WHERE user_id = ${uid} AND species = ${species} AND gone = 1
+        `
+        const consumed = new Set<number>()
+        for (const c of yield* sql<{ result: string }>`
+          SELECT result FROM live_command
+          WHERE user_id = ${uid} AND kind = 'clone' AND state = 'done' AND result IS NOT NULL
+        `) {
+          const applied = (JSON.parse(c.result) as { applied?: { consumedId?: unknown; error?: unknown } }).applied
+          if (applied && !applied.error && typeof applied.consumedId === 'number') consumed.add(applied.consumedId)
+        }
+        const oldest = Math.min(now, ...rows.map((r) => r.synced_at ?? 0))
+        const completeReads = (yield* sql<{ observed_at: number; body: string }>`
+          SELECT observed_at, body FROM live_event
+          WHERE user_id = ${uid} AND kind = 'bridge' AND observed_at > ${oldest}
+        `)
+          .filter((e) => (JSON.parse(e.body) as { complete?: boolean }).complete === true)
+          .map((e) => e.observed_at)
+        const decision = purgeable({
+          rows: rows.map((r) => ({
+            id: r.id,
+            gone: r.gone === 1,
+            keeper: r.keeper === 1,
+            gameUuid: r.game_uuid ?? null,
+            syncedAt: r.synced_at ?? null
+          })),
+          consumed,
+          completeReads,
+          listed: new Set(),
+          now
+        })
+        const named = (id: number) => rows.find((r) => r.id === id)?.name ?? '?'
+        const purge = decision.purge.map((p) => ({ ...p, name: named(p.id) }))
+        const kept = decision.kept.map((k) => ({ ...k, name: named(k.id) }))
+        if (opts.dryRun !== false || !purge.length) return { deleted: 0, purge, kept, dryRun: opts.dryRun !== false }
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            for (const p of purge) {
+              const colour = rows.find((r) => r.id === p.id)?.color || null
+              yield* sql`UPDATE mount SET grand_a = COALESCE(grand_a, ${colour}), parent_a_id = NULL
+                         WHERE user_id = ${uid} AND parent_a_id = ${p.id}`
+              yield* sql`UPDATE mount SET grand_b = COALESCE(grand_b, ${colour}), parent_b_id = NULL
+                         WHERE user_id = ${uid} AND parent_b_id = ${p.id}`
+              yield* sql`DELETE FROM mount WHERE user_id = ${uid} AND id = ${p.id} AND gone = 1`
+            }
+          })
+        )
+        return { deleted: purge.length, purge, kept, dryRun: false }
+      })
+
     /** Clone commands created since `since`, newest first, with what the game gave back. */
     const cloneCommandsSince = (since: number) =>
       Effect.gen(function* () {
@@ -1899,6 +1961,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       breedCommandsSince,
       trackClones,
       cloneCommandsSince,
+      purgeGone,
       expireOpenCommands,
       listCommands
     } as const

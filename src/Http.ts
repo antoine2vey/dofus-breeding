@@ -9,6 +9,7 @@ import {
   type Deviation,
   bridgeEvents,
   holdIntents,
+  readIsComplete,
   buildName,
   cheptelAccounting,
   expectationsFor,
@@ -1077,6 +1078,8 @@ const router3 = router2.pipe(
           kind: 'bridge',
           body: JSON.stringify({
             rides: state.rides.length,
+            // A whole-herd read: the evidence purgeGone counts before deleting a stale row.
+            complete: readIsComplete(state),
             open: state.openPaddock?.index ?? null,
             events: events.map((e) => e.kind)
           })
@@ -1255,6 +1258,17 @@ const router3 = router2.pipe(
 )
 
 const router4 = router3.pipe(
+  // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false).
+  HttpRouter.post(
+    '/api/live/purge',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { species?: string; dryRun?: boolean }
+      const out = yield* repo.purgeGone(normalizeSpecies(body.species), { dryRun: body.dryRun !== false })
+      if (out.deleted) yield* Effect.logInfo(`purge: deleted ${out.deleted} gone row(s): ${out.purge.map((p) => `#${p.id} ${p.name} (${p.why})`).join(', ')}`)
+      return HttpServerResponse.unsafeJson(out)
+    })
+  ),
   HttpRouter.get(
     '/api/cloning',
     Effect.gen(function* () {
