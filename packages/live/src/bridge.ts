@@ -854,6 +854,8 @@ export const MATING = {
   },
   state: 'm_currentState',
   awaiting: 'm_awaitingResult',
+  slots: 'm_rideSlots',
+  owner: 'm_breedingUi',
   results: ['m_rideResultId', 'm_rideResultId2']
 } as const
 
@@ -864,6 +866,29 @@ const ERROR = 3
 export interface BreedOutcome extends MoveOutcome {
   /** What the mating window reported as the result (raw field values), when it got one. */
   readonly result?: ReadonlyArray<unknown>
+}
+
+/**
+ * The mating tab that belongs to this breeding window (`m_breedingUi`). Another MatingUi lives in
+ * the heap with a native object too but no owner (seen 2026-12-15): rides set there show nowhere.
+ */
+const matingOf = async (client: BridgeClient, breedingUi: string): Promise<string | undefined> => {
+  const r = await client.rpc({ cmd: 'objdump', klass: MATING.matingUi, depth: 1, maxInstances: 8, maxItems: 1 })
+  const objs = (Array.isArray(r.objects) ? r.objects : []) as Json[]
+  return objs.find((o) => addrOf(o[MATING.owner]) === breedingUi)?.$addr as string | undefined
+}
+
+/** The ride objects the mating slots hold (`m_rideSlots` → RideSlot.m_data). */
+const slotRides = async (client: BridgeClient, mating: Json): Promise<string[]> => {
+  const list = addrOf(mating[MATING.slots])
+  if (!list) return []
+  const slots = listItems(await client.dump({ addr: list }, 2))
+  const out: string[] = []
+  for (const sl of slots.map(addrOf).filter((x): x is string => !!x)) {
+    const ride = addrOf((await client.dump({ addr: sl }, 1)).m_data)
+    if (ride) out.push(ride)
+  }
+  return out
 }
 
 const stateOf = (o: Json): number | undefined => {
@@ -912,7 +937,7 @@ export async function breedRides(
     let mating: string | undefined
     for (let t = 0; t < 20 && !mating; t++) {
       await sleep(500)
-      mating = await client.liveInstance(MATING.matingUi).catch(() => undefined)
+      mating = await matingOf(client, ui)
     }
     if (!mating) return { ok: false, error: 'mating tab did not show', calls }
 
@@ -931,9 +956,9 @@ export async function breedRides(
     await sleep(400)
     if (!(await call(MATING.setRide, mating, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls }
     await sleep(600)
-    const deep = JSON.stringify(await client.dump({ addr: mating }, 3))
     o = await read(mating)
-    if (stateOf(o) !== PREVIEW || !deep.includes(a) || !deep.includes(b)) {
+    const inSlots = await slotRides(client, o)
+    if (stateOf(o) !== PREVIEW || !inSlots.includes(la.ride.addr) || !inSlots.includes(lb.ride.addr)) {
       await call(MATING.reset, mating, [null])
       return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls }
     }
