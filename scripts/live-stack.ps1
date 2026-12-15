@@ -30,6 +30,13 @@ if ($Stop) { return }
 if (-not $Database) { throw 'pass -Database <sqlite file> (or set DATABASE_FILE)' }
 
 New-Item -ItemType Directory -Force $LogDir | Out-Null
+# The companion runs from packages/live/dist: build it (and its project references) every start,
+# so a restart never runs code older than the checkout.
+Push-Location $root
+try {
+  & (Get-Command npx).Source tsc -b packages/live
+  if ($LASTEXITCODE -ne 0) { throw 'companion build failed (tsc -b packages/live)' }
+} finally { Pop-Location }
 if (-not $BridgeHost) {
   $local = Join-Path $root 'packages\bridge\target\release\dofus-host.exe'
   $BridgeHost = if (Test-Path $local) { $local } else {
