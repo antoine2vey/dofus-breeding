@@ -446,6 +446,10 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   **`bfgc(cep)` = open the rename window** (was `blik`). Found read-only: `E8` call sites to
   `PaddockGaugeFillUi.Init` cluster at ~0x…69b6cd00–dc00, and the globals those functions read
   resolve to the four `ghd` methods. Mapped in `LAYOUT.fill` / `LAYOUT.renameOpen`.
+- Verified live 2026-12-15: a test refuel (`-RefuelAt 162000 -RefuelTo 165000`) refilled bars
+  2–5 of all 4 enclos through `ghd.bfgb`, e.g. 159990 → 169990 / 165990 (whole items, so it can
+  overshoot the target up to the item's cap). Auto-inject also verified: the game was relaunched
+  and the companion injected it at 93 s of uptime.
 - **Trap paid for:** a sweep of `classinfo` + `methodinfo` over ~8k live classes, run while the
   companion drove the game, **crashed the client**. Probe narrowly (objects reachable from
   `PaddockUi` / `RideRenameUi` / `PaddockGaugeFillUi` / `StorageUI`, `methodinfo` on named
