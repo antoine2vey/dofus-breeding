@@ -1,0 +1,101 @@
+// Backend side of the autopilot (packages/core/src/cycle.ts): on every bridge read, after the wave
+// and the breeding run have taken their step, decide whether the next step starts — a breeding run
+// once a wave is done and its mounts are out (amour and XP full), a new raising wave once no cross
+// is left — and start it. Stored in the database, so a backend restart resumes it.
+
+import { type CycleStep, cycleNext, type Species } from '@dd/core'
+import { Effect } from 'effect'
+import { breedingStatus, planNow, startBreeding } from './Breeding.js'
+import { startWave } from './Pipeline.js'
+import { Repo } from './Repo.js'
+
+export interface CycleState {
+  readonly on: boolean
+  readonly startedAt: number
+  readonly message: string
+  readonly last?: { readonly step: CycleStep; readonly productive?: boolean; readonly at: number }
+  /** Steps started so far, for the app. */
+  readonly rounds: number
+}
+
+export const startCycle = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const state: CycleState = { on: true, startedAt: Date.now(), message: 'started', rounds: 0 }
+    yield* repo.setCycle(species, state)
+    return state
+  })
+
+export const stopCycle = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const prev = (yield* repo.getCycle(species)) as CycleState | null
+    if (prev) yield* repo.setCycle(species, { ...prev, on: false, message: 'stopped' })
+  })
+
+export const cycleStatus = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    return (yield* repo.getCycle(species)) as CycleState | null
+  })
+
+/** One autopilot decision; `openCommands`: game commands not yet confirmed. */
+export const runCycle = (species: Species, openCommands: number) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const state = (yield* repo.getCycle(species)) as CycleState | null
+    if (!state?.on) return null
+    const wave = yield* repo.getWave(species)
+    const herd = (yield* repo.herd).filter((m) => m.species === species)
+    const where = new Map(herd.map((m) => [m.id, m.enclosId]))
+    const waveMembersOut = !wave || wave.mountIds.every((id) => (where.get(id) ?? null) === null)
+    const breeding = yield* breedingStatus(species)
+
+    // How the step started last turned out: a breeding run that bred, a wave that had members.
+    let last = state.last
+    if (last && last.productive === undefined) {
+      if (last.step === 'breed' && breeding && !breeding.on && breeding.startedAt >= last.at)
+        last = { ...last, productive: breeding.bred > 0 }
+      if (last.step === 'raise' && wave && wave.startedAt >= last.at) last = { ...last, productive: wave.mountIds.length > 0 }
+    }
+
+    const { choice, toRaise } = yield* planNow(species, herd)
+    const decision = cycleNext({
+      wave,
+      waveMembersOut,
+      breedingOn: !!breeding?.on,
+      openCommands,
+      canBreed: !!(choice.pick || choice.withdraw),
+      toRaise,
+      ...(last && last.productive !== undefined ? { last: { step: last.step, productive: last.productive } } : {})
+    })
+
+    const save = (s: CycleState) => repo.setCycle(species, s)
+    if (decision.kind === 'wait') {
+      if (state.message !== decision.why || last !== state.last) yield* save({ ...state, ...(last ? { last } : {}), message: decision.why })
+      return null
+    }
+    if (decision.kind === 'complete') {
+      yield* save({ ...state, ...(last ? { last } : {}), on: false, message: `cycle over: ${decision.why}` })
+      yield* Effect.logInfo(`cycle ${species}: over after ${state.rounds} step(s): ${decision.why}`)
+      return decision
+    }
+    const now = Date.now()
+    if (decision.step === 'breed') {
+      yield* startBreeding(species)
+      yield* save({ ...state, on: true, rounds: state.rounds + 1, last: { step: 'breed', at: now }, message: 'breeding run started' })
+      yield* Effect.logInfo(`cycle ${species}: wave done, starting the breeding run`)
+    } else {
+      const started = yield* startWave(species)
+      if (started.picked === 0) yield* repo.setWave(species, null)
+      yield* save({
+        ...state,
+        on: true,
+        rounds: state.rounds + 1,
+        last: { step: 'raise', at: now, ...(started.picked === 0 ? { productive: false } : {}) },
+        message: `raising wave started with ${started.picked} mount(s)`
+      })
+      yield* Effect.logInfo(`cycle ${species}: starting a raising wave with ${started.picked} mount(s)`)
+    }
+    return decision
+  })

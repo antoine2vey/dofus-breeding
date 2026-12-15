@@ -443,6 +443,8 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
     yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_enclos_game_id ON enclos(user_id, game_id) WHERE game_id IS NOT NULL`
     // The raising pipeline's running wave, one per user and species (core/pipeline.ts).
     yield* sql`CREATE TABLE IF NOT EXISTS pipeline_wave (user_id TEXT NOT NULL, species TEXT NOT NULL, wave TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, species))`
+    // The autopilot (src/Cycle.ts): raise → breed → raise …, one row per species.
+    yield* sql`CREATE TABLE IF NOT EXISTS pipeline_cycle (user_id TEXT NOT NULL, species TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, species))`
     // A mount no longer in the game is in no paddock either (it used to keep its enclos and a slot).
     yield* sql`UPDATE mount SET enclos_id = NULL WHERE gone = 1 AND enclos_id IS NOT NULL`
 
@@ -652,6 +654,22 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         const rows = yield* sql<{ wave: string }>`
           SELECT wave FROM pipeline_wave WHERE user_id = ${uid} AND species = ${species}`
         return rows[0] ? (JSON.parse(rows[0].wave) as Wave) : null
+      })
+    /** The autopilot's state for a species (src/Cycle.ts), or null. */
+    const getCycle = (species: Species) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ state: string }>`
+          SELECT state FROM pipeline_cycle WHERE user_id = ${uid} AND species = ${species}`
+        return rows[0] ? (JSON.parse(rows[0].state) as unknown) : null
+      })
+    const setCycle = (species: Species, state: unknown) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        yield* sql`
+          INSERT INTO pipeline_cycle (user_id, species, state, updated_at)
+          VALUES (${uid}, ${species}, ${JSON.stringify(state)}, ${Date.now()})
+          ON CONFLICT (user_id, species) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`
       })
     /** Store (or, with null, clear) the wave for a species. */
     const setWave = (species: Species, wave: Wave | null) =>
@@ -1739,6 +1757,8 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       allMounts,
       herd,
       getWave,
+      getCycle,
+      setCycle,
       setWave,
       createEnclos,
       removeEnclos,

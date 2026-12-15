@@ -9,6 +9,7 @@
 
 import { assistantPlan, breedPairKey, type BreedMount, pickBreed, type Species } from '@dd/core'
 import { Effect } from 'effect'
+import type { Mount } from './domain.js'
 import { seenAt } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
@@ -47,6 +48,52 @@ export const breedingStatus = (species: Species) =>
   Effect.gen(function* () {
     const uid = yield* requireUserId
     return runs.get(keyOf(uid, species)) ?? null
+  })
+
+
+/**
+ * Ask the planner now, on the herd as stored: its crosses filtered by what the game can make
+ * (pickBreed), and how many mounts it wants raised.
+ */
+export const planNow = (
+  species: Species,
+  herdIn?: ReadonlyArray<Mount>,
+  now = Date.now(),
+  skip: ReadonlySet<string> = new Set()
+) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const uid = yield* requireUserId
+    const herd = herdIn ?? (yield* repo.herd).filter((m) => m.species === species)
+    const enclos = yield* repo.all
+    const plan = assistantPlan(species, {
+      mounts: herd.map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        sex: m.sex,
+        status: m.status,
+        keeper: m.keeper,
+        enclosId: m.enclosId,
+        grandparents: [...m.grandparents]
+      })),
+      enclos: enclos.map((e) => ({ id: e.id, name: e.name, focus: [...e.focus], count: e.mounts.length })),
+      targetGen: 10,
+      level: 60,
+      optimakina: false,
+      achievements: yield* repo.getAchievements(species)
+    })
+    const mounts: BreedMount[] = herd.map((m) => ({
+      id: m.id,
+      gameUuid: m.gameUuid ?? null,
+      status: m.status,
+      keeper: m.keeper,
+      enclosId: m.enclosId,
+      seenAt: seenAt(uid, m.gameUuid ?? null)
+    }))
+    const choice = pickBreed(plan.nextStep.breed, mounts, { now, skip })
+    const toRaise = plan.nextStep.raise.reduce((n, r) => n + r.mountIds.length, 0)
+    return { choice, toRaise }
   })
 
 interface Cmd {
@@ -106,33 +153,7 @@ export const runBreeding = (
       }
     }
 
-    const enclos = yield* repo.all
-    const plan = assistantPlan(species, {
-      mounts: herd.map((m) => ({
-        id: m.id,
-        name: m.name,
-        color: m.color,
-        sex: m.sex,
-        status: m.status,
-        keeper: m.keeper,
-        enclosId: m.enclosId,
-        grandparents: [...m.grandparents]
-      })),
-      enclos: enclos.map((e) => ({ id: e.id, name: e.name, focus: [...e.focus], count: e.mounts.length })),
-      targetGen: 10,
-      level: 60,
-      optimakina: false,
-      achievements: yield* repo.getAchievements(species)
-    })
-    const mounts: BreedMount[] = herd.map((m) => ({
-      id: m.id,
-      gameUuid: m.gameUuid ?? null,
-      status: m.status,
-      keeper: m.keeper,
-      enclosId: m.enclosId,
-      seenAt: seenAt(uid, m.gameUuid ?? null)
-    }))
-    const choice = pickBreed(plan.nextStep.breed, mounts, { now, skip })
+    const { choice } = yield* planNow(species, herd, now, skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
       runs.set(key, { ...run, bred, skip: [...skip], message: `taking ${choice.withdraw.length} parent(s) back to the étable` })

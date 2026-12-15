@@ -68,6 +68,7 @@ import {
   type SeedInput
 } from './Repo.js'
 import { breedingStatus, runBreeding, startBreeding, stopBreeding } from './Breeding.js'
+import { cycleStatus, runCycle, startCycle, stopCycle } from './Cycle.js'
 import { observeRides, runWave, startWave, stopWave, waveStatus } from './Pipeline.js'
 import { requireUserId, withUser } from './tenant.js'
 
@@ -858,6 +859,27 @@ const router3 = router2.pipe(
     })
   ),
   HttpRouter.get(
+    '/api/cycle',
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest
+      const species = normalizeSpecies(new URL(req.url, 'http://x').searchParams.get('species') ?? undefined)
+      return HttpServerResponse.unsafeJson({ cycle: yield* cycleStatus(species) })
+    })
+  ),
+  HttpRouter.post(
+    '/api/cycle',
+    Effect.gen(function* () {
+      const body = (yield* readBody) as { species?: string; action?: string }
+      const species = normalizeSpecies(body.species)
+      if (body.action === 'start') return HttpServerResponse.unsafeJson({ cycle: yield* startCycle(species) })
+      if (body.action === 'stop') {
+        yield* stopCycle(species)
+        return HttpServerResponse.unsafeJson({ cycle: yield* cycleStatus(species) })
+      }
+      return HttpServerResponse.unsafeJson({ error: 'action must be start or stop' }, { status: 400 })
+    })
+  ),
+  HttpRouter.get(
     '/api/breeding',
     Effect.gen(function* () {
       const req = yield* HttpServerRequest.HttpServerRequest
@@ -1025,7 +1047,14 @@ const router3 = router2.pipe(
           Effect.catchAllCause((cause) => Effect.logError('breeding step failed', cause))
         )
       }
-      const pipeline = waveRunning || !!(yield* breedingStatus(species))?.on
+      // Autopilot: start the next step when the last one is over (breeding once the wave is done
+      // and its mounts are out, a new wave once no cross is left).
+      const openNow = [...(yield* repo.listCommands('pending')), ...(yield* repo.listCommands('sent'))]
+      yield* runCycle(species, openNow.length).pipe(
+        Effect.catchAllCause((cause) => Effect.logError('cycle step failed', cause))
+      )
+      const pipeline =
+        waveRunning || !!(yield* breedingStatus(species))?.on || !!(yield* cycleStatus(species))?.on
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
         {
           kind: 'bridge',
