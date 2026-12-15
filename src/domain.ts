@@ -29,7 +29,7 @@ export const MAX_DRAGODINDES = MAX_MOUNTS // back-compat alias
 export const MAX_STABLE = 250 // soft cap of the stable (the master collection)
 export const MAX_FOCUS = 2 // at most 2 focused stats per enclos (rolling)
 
-export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour'
+export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour' | 'xp'
 export type StatKey = 'endurance' | 'maturite' | 'amour' | 'serenity'
 // Focus is now keyed by the bar (FuelKey): every bar — serenity included — is checkable.
 export type FocusKey = FuelKey
@@ -37,7 +37,8 @@ export type FocusKey = FuelKey
 export interface Bar {
   readonly key: FuelKey
   readonly label: string
-  readonly target: StatKey
+  /** Mount stat it feeds; null for the Feeder (XP), which levels mounts instead. */
+  readonly target: StatKey | null
   readonly sign: 1 | -1
   readonly color: string
 }
@@ -49,7 +50,10 @@ export const BARS: ReadonlyArray<Bar> = [
   { key: 'serenityPlus', label: 'Serenity +', target: 'serenity', sign: 1, color: '#d36bd1' },
   { key: 'endurance', label: 'Endurance', target: 'endurance', sign: 1, color: '#f5c518' },
   { key: 'maturite', label: 'Maturity', target: 'maturite', sign: 1, color: '#3aa5f0' },
-  { key: 'amour', label: 'Love', target: 'amour', sign: 1, color: '#e8607a' }
+  { key: 'amour', label: 'Love', target: 'amour', sign: 1, color: '#e8607a' },
+  // Feeder: XP for every mount in the paddock (+30 a tick at step 2, measured 2026-12-14). No stat
+  // goal, so a checked XP bar drains for as long as it is checked.
+  { key: 'xp', label: 'XP', target: null, sign: 1, color: '#7bd389' }
 ]
 
 export const FUEL_KEYS: ReadonlyArray<FuelKey> = BARS.map((b) => b.key)
@@ -118,7 +122,8 @@ export const emptyFuel = (): Record<FuelKey, number> => ({
   serenityPlus: 0,
   endurance: 0,
   maturite: 0,
-  amour: 0
+  amour: 0,
+  xp: 0
 })
 
 export const DEFAULT_FOCUS: ReadonlyArray<FocusKey> = ['endurance', 'amour']
@@ -145,6 +150,7 @@ export const makeDragodinde = (id: number, name?: string): Mount =>
 
 /** Has this bar driven its target to its goal? Serenity goal = inside the [-100,100] band. */
 export const barGoalReached = (bar: Bar, stats: Stats): boolean => {
+  if (bar.target === null) return false // XP: no goal, drains while checked
   if (bar.target === 'serenity') return Math.abs(stats.serenity) <= SERENITY_GOAL
   return stats[bar.target] >= STAT_MAX
 }
@@ -170,7 +176,7 @@ const gainStats = (stats: Stats, rates: Record<FuelKey, number>): Stats => {
   const next: Record<StatKey, number> = { ...stats }
   for (const bar of BARS) {
     const r = rates[bar.key]
-    if (r <= 0) continue
+    if (r <= 0 || bar.target === null) continue
     const delta = r * bar.sign
     if (bar.target === 'serenity') {
       next.serenity = clamp(next.serenity + delta, SERENITY_MIN, SERENITY_MAX)

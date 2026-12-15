@@ -118,7 +118,7 @@ it.effect('applyLivePatches: fuel re-anchors the enclos and succès unlock once'
         {
           kind: 'enclos-fuel',
           enclosId,
-          fuel: { serenityMinus: 1, serenityPlus: 2, endurance: 3, maturite: 4, amour: 5 },
+          fuel: { serenityMinus: 1, serenityPlus: 2, endurance: 3, maturite: 4, amour: 5, xp: 0 },
           focus: ['amour'],
           observedAt: 1234
         },

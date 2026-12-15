@@ -271,6 +271,12 @@ Facts established on the way:
   while serenity < 0), 4 DrinkingTrough = maturité, 5 DragoButt = amour, 6 Feeder = XP (+30). The
   bridge reports kind = enum − 1 and reconciles with `BRIDGE_CALIBRATION`; the packet calibration
   is a different numbering and the old "enum = protocol kind + 1" inference was wrong.
+- **XP bar** (2026-12-15): the Feeder is the sixth `FuelKey` `'xp'` end to end. It maps bridge
+  kind 5 → `'xp'` in `BRIDGE_CALIBRATION`, and `GAUGE_OF.xp = 6`, so `planFocus` now switches the
+  feeder like the other bars. It is stored in the `enclos.fuel_xp` column (migration; a patch
+  without xp keeps the stored value) and listed in `BARS` with `target: null`: it drains and is
+  refuelled but raises no breeding stat, so `gainStats` skips it and it never reads as "goal
+  reached". The web shows it through `meta.fuelBars` (green #7bd389).
 - **`OnGaugeClicked(g)`** looks `g` up in `PaddockInfo.activeGauges` (+0x2b0 → +0x20) and sends
   enable or disable to the server; the server's reply updates the list (up to ~10 s).
 - **Rename window:** the 3-arg `RideRenameUi.Init(source, rideId, name)` sets `m_source` (+0x130)
@@ -392,7 +398,7 @@ Facts established on the way:
 
 0. Read path, whole-herd detection, moves (any paddock), bars and renames are done (§4b–§4d).
 1. **Feed**: done (§4e) — `fillPaddock`, `planRefuel`, `--refuel`. Next: show the extract stock
-   and the Feeder (XP) bar in the app, and buy/craft alerts when a tier runs short.
+   in the app (the XP bar is shown now), and buy/craft alerts when a tier runs short.
 2. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`).
 3. **Breeding / births** arrive as new rides in the read (parents included); nothing to call.
 4. Keep the relay in working order as the fallback (it dies with the client).

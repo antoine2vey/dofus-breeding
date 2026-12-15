@@ -2,7 +2,7 @@ import type { Species, SpeciesConfig } from '@dd/core'
 
 export type { Species, SpeciesConfig }
 
-export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour'
+export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour' | 'xp'
 export type StatKey = 'endurance' | 'maturite' | 'amour' | 'serenity'
 // Focus is keyed by the bar now — every bar (serenity included) is checkable.
 export type FocusKey = FuelKey
@@ -10,7 +10,8 @@ export type FocusKey = FuelKey
 export interface Bar {
   key: FuelKey
   label: string
-  target: StatKey
+  /** null for the Feeder (XP): no mount stat, no goal. */
+  target: StatKey | null
   sign: 1 | -1
   color: string
 }

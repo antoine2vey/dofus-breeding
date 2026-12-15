@@ -37,7 +37,7 @@ const state = (over: Partial<LiveState> = {}): LiveState => ({
     {
       id: 7,
       gameId: '2',
-      fuel: { serenityMinus: 1, serenityPlus: 2, endurance: 3, maturite: 4, amour: 5 },
+      fuel: { serenityMinus: 1, serenityPlus: 2, endurance: 3, maturite: 4, amour: 5, xp: 0 },
       focus: []
     }
   ],

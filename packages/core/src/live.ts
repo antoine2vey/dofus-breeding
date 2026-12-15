@@ -18,7 +18,7 @@ export const MISS_LIMIT = 2
  *  (core builds before the backend; `src/domain.ts` imports core, not the other way round). */
 export type LiveSex = 'M' | 'F'
 export type StatKey = 'endurance' | 'maturite' | 'amour' | 'serenity'
-export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour'
+export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour' | 'xp'
 export interface LiveStats {
   readonly endurance: number
   readonly maturite: number
@@ -57,7 +57,7 @@ export const DEFAULT_CALIBRATION: LiveCalibration = {
  * (+30 a tick; no fuel key, so it stays unmapped). This is NOT the packet protocol's numbering.
  */
 export const BRIDGE_CALIBRATION: LiveCalibration = {
-  bars: { 0: 'serenityMinus', 1: 'serenityPlus', 2: 'endurance', 3: 'maturite', 4: 'amour' },
+  bars: { 0: 'serenityMinus', 1: 'serenityPlus', 2: 'endurance', 3: 'maturite', 4: 'amour', 5: 'xp' },
   gauges: DEFAULT_CALIBRATION.gauges
 }
 
@@ -260,7 +260,8 @@ const fuelFrom = (
     serenityPlus: 0,
     endurance: 0,
     maturite: 0,
-    amour: 0
+    amour: 0,
+    xp: 0
   }
   const focus: FuelKey[] = []
   const unmapped: number[] = []

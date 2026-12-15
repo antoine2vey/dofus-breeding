@@ -110,17 +110,20 @@ it.effect(
 )
 
 describe('planFocus', () => {
-  // Bridge kinds are gauge enum − 1: serenity− 0, serenity+ 1, endurance 2, maturité 3, amour 4.
-  it('clicks only the bars that differ, never the feeder', () => {
+  // Bridge kinds are gauge enum − 1: serenity− 0, serenity+ 1, endurance 2, maturité 3, amour 4,
+  // feeder (XP) 5.
+  it('clicks only the bars that differ, the feeder included', () => {
     expect(planFocus([], ['amour', 'maturite'])).toEqual([4, 5])
     expect(planFocus([4, 3], ['amour', 'maturite'])).toEqual([])
-    expect(planFocus([1, 5], ['endurance'])).toEqual([2, 3]) // serenity+ off, endurance on; feeder kept
+    expect(planFocus([1, 5], ['endurance'])).toEqual([2, 3, 6]) // serenity+ off, endurance on, feeder off
+    expect(planFocus([1, 5], ['endurance', 'xp'])).toEqual([2, 3]) // feeder kept on
     expect(planFocus([0], [])).toEqual([1])
   })
   it('reads whether a paddock shows exactly these bars', () => {
     const s = (index: number, checked: number[]) =>
       ({ rides: [], openPaddock: { index, bars: [], checked }, paddocks: [], readAt: 0 }) as const
-    expect(focusIsAt(s(1, [2, 5]), 1, ['endurance'])).toBe(true)
+    expect(focusIsAt(s(1, [2, 5]), 1, ['endurance', 'xp'])).toBe(true)
+    expect(focusIsAt(s(1, [2, 5]), 1, ['endurance'])).toBe(false)
     expect(focusIsAt(s(1, [2]), 1, ['endurance', 'amour'])).toBe(false)
     expect(focusIsAt(s(2, [2]), 1, ['endurance'])).toBeUndefined()
   })

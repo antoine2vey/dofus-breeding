@@ -34,7 +34,7 @@ const enclos = (
 ): Enclos => ({
   id: 1,
   name: 'Enclos 1',
-  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 0, maturite: 0, amour: 0, ...fuel },
+  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 0, maturite: 0, amour: 0, xp: 0, ...fuel },
   focus,
   mounts
 })

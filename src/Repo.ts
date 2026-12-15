@@ -51,6 +51,7 @@ interface EnclosRow {
   readonly fuel_endurance: number
   readonly fuel_maturite: number
   readonly fuel_amour: number
+  readonly fuel_xp?: number | null
   readonly focus: string
   readonly ticked_at: number // wall-clock ms of the last persisted tick (elapsed-time model)
   readonly user_id: string | null
@@ -118,7 +119,8 @@ const fuelFromRow = (r: EnclosRow): Record<FuelKey, number> => ({
   serenityPlus: r.fuel_serenityPlus,
   endurance: r.fuel_endurance,
   maturite: r.fuel_maturite,
-  amour: r.fuel_amour
+  amour: r.fuel_amour,
+  xp: r.fuel_xp ?? 0
 })
 
 export interface EnclosPatch {
@@ -431,6 +433,8 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
     yield* ensureCol('synced_at', 'synced_at INTEGER')
     yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_mount_game_uuid ON mount(user_id, game_uuid) WHERE game_uuid IS NOT NULL`
     const enclosLive = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('enclos')`
+    if (!enclosLive.some((c) => c.name === 'fuel_xp'))
+      yield* sql.unsafe(`ALTER TABLE enclos ADD COLUMN fuel_xp INTEGER NOT NULL DEFAULT 0`)
     if (!enclosLive.some((c) => c.name === 'game_id'))
       yield* sql.unsafe(`ALTER TABLE enclos ADD COLUMN game_id TEXT`)
     if (!enclosLive.some((c) => c.name === 'synced_at'))
@@ -503,6 +507,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         fuel_endurance = ${e.fuel.endurance},
         fuel_maturite = ${e.fuel.maturite},
         fuel_amour = ${e.fuel.amour},
+        fuel_xp = ${e.fuel.xp ?? 0},
         focus = ${JSON.stringify(e.focus)}
       WHERE id = ${e.id}
     `
@@ -1498,6 +1503,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
                   fuel_endurance = ${p.fuel.endurance},
                   fuel_maturite = ${p.fuel.maturite},
                   fuel_amour = ${p.fuel.amour},
+                  fuel_xp = COALESCE(${p.fuel.xp ?? null}, fuel_xp),
                   focus = ${JSON.stringify(p.focus)},
                   ticked_at = ${p.observedAt},
                   synced_at = ${now}

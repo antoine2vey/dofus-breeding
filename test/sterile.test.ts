@@ -23,7 +23,7 @@ const TICK_MS = Number(process.env.TICK_MS) || 10000
 const pen = (mounts: Dragodinde[]): Enclos => ({
   id: 1,
   name: 'Enclos 1',
-  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 90000, maturite: 90000, amour: 90000 },
+  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 90000, maturite: 90000, amour: 90000, xp: 0 },
   focus: ['endurance', 'maturite', 'amour'],
   mounts
 })
@@ -128,7 +128,8 @@ it.effect('stérile — live flag → stored → projected → swept, never prom
             serenityPlus: 0,
             endurance: 90000,
             maturite: 90000,
-            amour: 90000
+            amour: 90000,
+            xp: 0
           },
           focus: ['maturite', 'amour'], // at most two checked bars (MAX_FOCUS)
           observedAt: Date.now() - 100 * TICK_MS

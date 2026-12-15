@@ -592,7 +592,8 @@ export const GAUGE_OF: Readonly<Record<FuelKey, number>> = {
   serenityPlus: 2,
   endurance: 3,
   maturite: 4,
-  amour: 5
+  amour: 5,
+  xp: 6 // Feeder
 }
 
 /** Gauge enums to click so that the app bars checked are exactly `want`. Pure. */

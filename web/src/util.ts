@@ -39,9 +39,11 @@ export const barNeeded = (bar: Bar, enclos: Enclos, meta: Meta): boolean =>
   enclos.mounts.some((d) => !barGoalReached(bar, d.stats, meta))
 
 export const barGoalReached = (bar: Bar, stats: Stats, meta: Meta): boolean =>
-  bar.target === 'serenity'
-    ? Math.abs(stats.serenity) <= meta.serenityGoal
-    : stats[bar.target] >= meta.statMax
+  bar.target === null
+    ? false
+    : bar.target === 'serenity'
+      ? Math.abs(stats.serenity) <= meta.serenityGoal
+      : stats[bar.target] >= meta.statMax
 
 /** A dragodinde is done when every checked (focused) bar has reached its goal. */
 export const isDone = (focus: FocusKey[], stats: Stats, meta: Meta): boolean => {
@@ -116,11 +118,13 @@ export const barEtaToMaxSec = (
 ): number | null | 'never' => {
   const fuel = enclos.fuel[bar.key]
   const dir = bar.sign
+  const target = bar.target
+  if (target === null) return null // XP has no goal to reach
   let maxEta: number | null = null
   for (const d of enclos.mounts) {
     if (barGoalReached(bar, d.stats, meta)) continue
     let goal: number
-    if (bar.target === 'serenity') {
+    if (target === 'serenity') {
       // Entering the [-goal, +goal] band: raising enters at -goal, lowering at +goal.
       // If serenity is already past the band on the bar's side, it can never enter.
       if (dir * d.stats.serenity > meta.serenityGoal) return 'never'
@@ -128,7 +132,7 @@ export const barEtaToMaxSec = (
     } else {
       goal = meta.statMax
     }
-    const eta = etaToGoalSec(fuel, d.stats[bar.target], goal, dir, tickMs)
+    const eta = etaToGoalSec(fuel, d.stats[target], goal, dir, tickMs)
     if (eta == null) return 'never'
     maxEta = maxEta == null ? eta : Math.max(maxEta, eta)
   }
