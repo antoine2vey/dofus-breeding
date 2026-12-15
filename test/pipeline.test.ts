@@ -87,17 +87,43 @@ describe('pipeline — a wave', () => {
     expect(r.focus.find((f) => f.enclosId === 1)?.bars).toEqual(['serenityPlus'])
   })
 
-  it('love: amour + XP, withdrawn at 20000 amour, then the wave is done and bars go off', () => {
+  it('love: amour + XP; a full mount waits in place, and everyone comes out when the wave is done', () => {
     const inLove = waveStep(wave('love', [1]), [mount(1, { endurance: M, maturite: M, serenity: 300 })], pens(), NOW)
     expect(inLove.moves).toEqual([{ id: 1, to: 1, why: 'love' }])
     expect(inLove.focus.find((f) => f.enclosId === 1)?.bars).toEqual(['amour', 'xp'])
 
     const full = mount(1, { endurance: M, maturite: M, amour: M, serenity: 300 }, 1)
-    const out = waveStep(wave('love', [1]), [full], pens(4, ['amour', 'xp']), NOW)
-    expect(out.moves).toEqual([{ id: 1, to: null, why: 'love reached' }])
-    const done = waveStep(out.wave, [{ ...full, enclosId: null }], pens(4, ['amour', 'xp']), NOW)
+    const half = mount(2, { endurance: M, maturite: M, amour: 9000, serenity: 300 }, 1)
+    const waiting = waveStep(wave('love', [1, 2]), [full, half], pens(4, ['amour', 'xp']), NOW)
+    expect(waiting.moves).toEqual([])
+    expect(waiting.wave.phase).toBe('love')
+
+    const done = waveStep(wave('love', [1, 2]), [full, { ...half, stats: full.stats }], pens(4, ['amour', 'xp']), NOW)
     expect(done.wave.phase).toBe('done')
+    expect(done.moves).toEqual([
+      { id: 1, to: null, why: 'wave done' },
+      { id: 2, to: null, why: 'wave done' }
+    ])
     expect(done.focus.every((f) => f.bars.length === 0)).toBe(true)
+  })
+
+  it('build → warm → love in place: no withdrawal, only the bars change', () => {
+    const maxed = (id: number, serenity: number, amour = 0) => mount(id, { endurance: M, maturite: M, amour, serenity }, 1)
+    const half = mount(2, { endurance: 9000, maturite: M, serenity: -400 }, 1)
+    // One maxed, one not: both stay, the enclos keeps endurance + maturité.
+    const b = waveStep(wave('build', [1, 2]), [maxed(1, -400), half], pens(1, ['endurance', 'maturite']), NOW)
+    expect(b.moves).toEqual([])
+    expect(b.focus).toEqual([])
+    // Both maxed: warm starts where they stand, with serenity+.
+    const w = waveStep(wave('build', [1, 2]), [maxed(1, -400), maxed(2, -400)], pens(1, ['endurance', 'maturite']), NOW)
+    expect(w.wave.phase).toBe('warm')
+    expect(w.moves).toEqual([])
+    expect(w.focus).toEqual([{ enclosId: 1, bars: ['serenityPlus'] }])
+    // Both warm: love, same enclos, amour + XP.
+    const l = waveStep(w.wave, [maxed(1, 300), maxed(2, 150)], pens(1, ['serenityPlus']), NOW)
+    expect(l.wave.phase).toBe('love')
+    expect(l.moves).toEqual([])
+    expect(l.focus).toEqual([{ enclosId: 1, bars: ['amour', 'xp'] }])
   })
 
   it('a running wave owns the bound enclos: other mounts are withdrawn', () => {

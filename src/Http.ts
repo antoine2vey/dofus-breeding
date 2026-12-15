@@ -978,7 +978,10 @@ const router3 = router2.pipe(
       // Raising pipeline: remember what this read showed, then let the running wave take a step.
       // Its failure never fails the ingest.
       yield* observeRides(state.rides)
-      yield* runWave(species, { unsure: result.unmatched.length > 0 }).pipe(
+      // Moves and bar changes the game has not confirmed yet (any age: a command stuck in the
+      // queue must hold the wave rather than let it decide on what the DB only intends).
+      const inFlight = open.filter((c) => c.kind === 'move' || c.kind === 'focus').length
+      yield* runWave(species, { unsure: result.unmatched.length > 0, inFlight }).pipe(
         Effect.catchAllCause((cause) => Effect.logError('pipeline step failed', cause))
       )
       const wave = yield* repo.getWave(species)

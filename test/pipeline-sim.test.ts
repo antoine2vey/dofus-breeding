@@ -48,26 +48,24 @@ function run(start: Array<Ride['s']>, pens = 4) {
 
   let wave: Wave = waveFrom(view(), pensView(), now)
   const phases: WavePhase[] = [wave.phase]
-  const idleTicks = new Map<number, number>() // ticks in an enclos without any stat or serenity change
-  let maxIdle = 0
+  let moves = 0
   for (let t = 0; t < 20_000 && wave.phase !== 'done'; t++) {
-    const before = rides.map((r) => JSON.stringify(r.s))
     tickGame(rides, enclos)
     now += TICK
-    rides.forEach((r, i) => {
-      if (r.enclosId === null) return idleTicks.delete(r.id)
-      const n = before[i] === JSON.stringify(r.s) ? (idleTicks.get(r.id) ?? 0) + 1 : 0
-      idleTicks.set(r.id, n)
-      maxIdle = Math.max(maxIdle, n)
-    })
     if (t % 6 === 0) for (const r of rides) r.seen = { stats: { ...r.s }, at: now }
     const step = waveStep(wave, view(), pensView(), now)
     for (const m of step.moves) rides.find((r) => r.id === m.id)!.enclosId = m.to
+    moves += step.moves.length
     for (const f of step.focus) enclos.set(f.enclosId, f.bars)
     if (step.wave.phase !== wave.phase) phases.push(step.wave.phase)
     wave = step.wave
   }
-  return { wave, rides, enclos, phases, maxIdle, hours: (now - 1_000_000) / 3_600_000 }
+  // The final step's withdrawals.
+  const last = waveStep(wave, view(), pensView(), now)
+  for (const m of last.moves) rides.find((r) => r.id === m.id)!.enclosId = m.to
+  for (const f of last.focus) enclos.set(f.enclosId, f.bars)
+  moves += last.moves.length
+  return { wave, rides, enclos, phases, moves, hours: (now - 1_000_000) / 3_600_000 }
 }
 
 describe('pipeline — a whole wave against a simulated game', () => {
@@ -95,11 +93,12 @@ describe('pipeline — a whole wave against a simulated game', () => {
       expect(ride.s.maturite).toBe(MAX)
       expect(ride.s.amour).toBe(MAX)
       expect(ride.s.serenity).toBeGreaterThan(0)
-      expect(ride.enclosId).toBeNull() // withdrawn at 20000 amour
+      expect(ride.enclosId).toBeNull() // withdrawn when the wave is done
     }
     expect([...r.enclos.values()].every((bars) => bars.length === 0)).toBe(true)
-    // Nobody sits in an enclos gaining nothing beyond the wait for a read and a move.
-    expect(r.maxIdle).toBeLessThanOrEqual(12)
+    // After calm nobody moves until the end: 2 moves a mount (in for build, out at done), plus the
+    // calm round (in, out) and serenity corrections.
+    expect(r.moves).toBeLessThanOrEqual(start.length * 4 + 10)
     expect(r.hours).toBeLessThan(12)
   })
 

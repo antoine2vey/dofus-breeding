@@ -129,21 +129,37 @@ export const stopWave = (species: Species) =>
 
 /**
  * One step of the running wave, applied: withdrawals first (they free the slots placements use),
- * then placements, then bars. Nothing runs without a wave, after it is done, or while the last
- * read left a mount unidentified (`unsure`).
+ * then placements, then bars. Nothing runs without a wave, once a done wave has let go of its
+ * enclos, while the last read left a mount unidentified (`unsure`), or while the game still has
+ * wave commands to run (`inFlight`).
  */
-export const runWave = (species: Species, opts: { unsure?: boolean; now?: number } = {}) =>
+export const runWave = (
+  species: Species,
+  opts: { unsure?: boolean; now?: number; inFlight?: number } = {}
+) =>
   Effect.gen(function* () {
     const { repo, uid, waveEnclos, mounts } = yield* context(species)
     const wave: Wave | null = yield* repo.getWave(species)
-    if (!wave || wave.phase === 'done') return null
+    if (!wave) return null
     const key = `${uid}:${species}`
     if (opts.unsure) {
       const prev = lastStep.get(key)
       if (prev) lastStep.set(key, { ...prev, waiting: 'a mount is not identified yet: holding' })
       return null
     }
+    // The DB takes a step's moves and bars as soon as they are queued, before the game has done
+    // them. Stepping again before the game confirmed them would decide on that intended state (seen
+    // 2026-12-15: build → warm on withdrawals the game never ran, 40 re-placements queued behind
+    // them). So nothing new is decided while the game still has wave commands to run.
+    if (opts.inFlight) {
+      const prev = lastStep.get(key)
+      const waiting = `${opts.inFlight} game command(s) still running: holding`
+      lastStep.set(key, prev ? { ...prev, moves: [], focus: [], waiting } : { wave, moves: [], focus: [], progress: [], waiting, log: [] })
+      return null
+    }
     const step = waveStep(wave, mounts, waveEnclos, opts.now ?? Date.now())
+    // A finished wave keeps stepping only to take its members out (one withdrawal may fail).
+    if (wave.phase === 'done' && !step.moves.length && !step.focus.length) return null
     const out = [...step.moves].sort((a, b) => (a.to === null ? 0 : 1) - (b.to === null ? 0 : 1))
     for (const m of out) yield* repo.moveDrago(m.id, m.to)
     for (const f of step.focus) yield* repo.patchEnclos(f.enclosId, { focus: [...f.bars] })

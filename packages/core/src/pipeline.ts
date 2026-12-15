@@ -8,10 +8,14 @@
 //   warm   serenity to +100 or more with the Patter: amour only rises while serenity is above 0.
 //   love   amour + XP until amour reaches 20000.
 //
-// A mount done with a phase is withdrawn to the étable and waits there; a mount that does not
-// need a phase skips it. The thresholds are one-sided on purpose: overshooting −100 (down to
-// −2000) or +100 (up to +5000) keeps every stat of the next phase rising, so a late read only
-// costs a few ticks.
+// Calm is the only phase that withdraws as it goes: a mount at −100 comes out to the étable and
+// waits there, since the Slapper would keep pushing it down. From build on, mounts stay in their
+// enclos and only the bars change (endurance + maturité → serenity+ → amour + XP); a mount done
+// early waits in place, and the bars go off in an enclos where nobody needs them any more. Every
+// member is withdrawn once, when the whole wave is done (decided 2026-12-15: the round trip
+// étable → enclos between phases cost 80 moves for nothing). The thresholds are one-sided on
+// purpose: overshooting −100 (down to −2000) or +100 (up to +5000) keeps every stat of the next
+// phase rising, so a late read only costs a few ticks.
 //
 // Pure: one call = one step from the synced state. The caller turns the moves and bar changes
 // into game commands, and calls again on the next read.
@@ -190,8 +194,8 @@ export function waveStep(
       enclosId: m.enclosId
     }))
 
-  // Advance through every phase that is finished: nobody needs it, every member was read
-  // recently, and nobody is still in an enclos (withdrawn first, then the next phase starts).
+  // Advance through every phase that is finished: nobody needs it and every member was read
+  // recently. Calm also waits for everyone to be out (its mounts are placed again for build).
   let waiting: string | undefined
   while (phase !== 'done') {
     const stale = members.filter((m) => !fresh(m))
@@ -205,7 +209,7 @@ export function waveStep(
       waiting = `waiting for a fresh read of ${stale.map((m) => m.name).join(', ')}`
       break
     }
-    if (inside.length) {
+    if (phase === 'calm' && inside.length) {
       waiting = `withdrawing ${inside.length} mount(s) before the next phase`
       break
     }
@@ -227,14 +231,15 @@ export function waveStep(
     if (list) list.splice(list.indexOf(m.id), 1)
   }
 
-  // 1. Withdraw: mounts that are not in the wave, and members done with the phase (only on a
-  //    fresh read: a stale one may simply not have been seen since it got there).
+  // 1. Withdraw: mounts that are not in the wave, every member once the wave is done, and in calm
+  //    the members done with it (only on a fresh read: a stale one may simply not have been seen
+  //    since it got there).
   for (const m of mounts) {
     if (m.enclosId === null || !drivenIds.has(m.enclosId) || !m.linked) continue
     if (!memberIds.has(m.id)) {
       if (phase !== 'done') withdraw(m, 'not in the wave') // a finished wave releases the enclos
     } else if (phase === 'done') withdraw(m, 'wave done')
-    else if (fresh(m) && !needsPhase(phase, m.stats)) withdraw(m, `${phase} reached`)
+    else if (phase === 'calm' && fresh(m) && !needsPhase(phase, m.stats)) withdraw(m, 'calm reached')
   }
 
   if (phase !== 'done') {
