@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type FeedBars, type FeedCommand, type FeedMount, type LiveFeed } from '../api'
+import { api, type FeedBars, type FeedMount, type LiveFeed } from '../api'
 import type { Species } from '../types'
 
 // Live: everything moving between the game and the app, refreshed every 2 s from /api/live/feed.
 // Read-only: nothing here acts in the game or queues anything.
 
 const POLL_MS = 2000
-const STAT_MAX = 20000
 const BAR_MAX = 200000
 const REFUEL_AT = 140000
 
@@ -20,7 +19,6 @@ const BARS: { kind: number; key: string; label: string; color: string }[] = [
   { kind: 5, key: 'xp', label: 'XP', color: '#f0b98a' }
 ]
 
-const PHASES = ['calm', 'build', 'warm', 'love', 'done']
 const PHASE_LABEL: Record<string, string> = {
   calm: 'Calme',
   build: 'Endurance + Maturité',
@@ -36,10 +34,7 @@ const ago = (now: number, ts: number | null | undefined): string => {
   if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ''}`.trim()
   return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`
 }
-const dur = (a: number | null, b: number | null): string =>
-  a && b ? (b - a < 1000 ? `${b - a} ms` : `${((b - a) / 1000).toFixed(1)} s`) : '—'
 const clock = (ts: number | null | undefined): string => (ts ? new Date(ts).toLocaleTimeString() : '—')
-const k = (n: number): string => (Math.abs(n) >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
 
 function Meter({ value, max, color, mark }: { value: number; max: number; color: string; mark?: number }) {
   const pct = Math.max(0, Math.min(100, (value / max) * 100))
@@ -49,46 +44,6 @@ function Meter({ value, max, color, mark }: { value: number; max: number; color:
       {mark !== undefined && <div className="lv-meter-mark" style={{ left: `${(mark / max) * 100}%` }} />}
     </div>
   )
-}
-
-/** What a command is about, in words (mount names from the herd). */
-function describe(c: FeedCommand, byUuid: Map<string, FeedMount>, byId: Map<number, FeedMount>): string {
-  const p = c.payload ?? {}
-  const nameOf = (uuid: unknown, id?: unknown) =>
-    (typeof id === 'number' && byId.get(id)?.name) ||
-    (typeof uuid === 'string' && (byUuid.get(uuid)?.name ?? uuid.slice(0, 8))) ||
-    '?'
-  switch (c.kind) {
-    case 'move':
-      return `${nameOf(p.uuid)} → ${p.destination ? `enclos ${p.destination}` : 'étable'}`
-    case 'focus':
-      return `enclos ${p.paddock}: ${Array.isArray(p.bars) ? (p.bars as string[]).join(' + ') || 'aucune jauge' : JSON.stringify(p)}`
-    case 'rename':
-      return `${nameOf(p.uuid)} → ${String(p.name)}`
-    case 'breed':
-      return `${nameOf(p.a, p.aId)} × ${nameOf(p.b, p.bId)}${p.sex ? ` (${p.sex === 'M' ? '♂' : '♀'} demandé)` : ''}`
-    case 'clone':
-      return `${nameOf(p.a, p.aId)} + ${nameOf(p.b, p.bId)}`
-    default:
-      return JSON.stringify(p)
-  }
-}
-
-function outcome(c: FeedCommand): string {
-  if (c.state === 'failed') return c.error ?? 'échec'
-  const r = c.result
-  if (!r) return ''
-  if (c.kind === 'breed') {
-    const sexes = Array.isArray(r.sexes) ? (r.sexes as string[]) : []
-    const mk = r.makina as { left?: number } | null | undefined
-    const ok = r.asked && sexes[0] ? (sexes[0] === r.asked ? '✓' : '✗') : ''
-    return `${sexes.map((s) => (s === 'M' ? '♂' : '♀')).join(' ')} ${ok}${mk?.left !== undefined ? ` · animakina (reste ${mk.left})` : ''}`
-  }
-  if (c.kind === 'clone') {
-    const a = r.applied as { error?: string; survivorId?: number; consumedId?: number; by?: string } | undefined
-    return a?.error ? `suivi: ${a.error}` : a ? `gardée #${a.survivorId}, consommée #${a.consumedId} (${a.by ?? '?'})` : ''
-  }
-  return ''
 }
 
 const logClass = (l: string): string =>
@@ -191,7 +146,6 @@ export function LiveTab({ species }: { species: Species }) {
     if (el && stick.current) el.scrollTop = el.scrollHeight
   })
 
-  const byUuid = useMemo(() => new Map((feed?.mounts ?? []).filter((m) => m.gameUuid).map((m) => [m.gameUuid!, m])), [feed])
   const byId = useMemo(() => new Map((feed?.mounts ?? []).map((m) => [m.id, m])), [feed])
 
   if (!feed) return <div className="pane">{error ? `Erreur : ${error}` : 'Chargement du flux live…'}</div>
@@ -205,7 +159,6 @@ export function LiveTab({ species }: { species: Species }) {
   const failedHour = finished.filter((c) => c.state === 'failed' && c.createdAt > now - 3600_000).length
   const wave = feed.wave.wave
   const members = wave ? wave.mountIds.map((id) => byId.get(id)).filter((m): m is FeedMount => !!m) : []
-  const progress = new Map(feed.wave.progress.map((p) => [p.id, p]))
   const gameBars = new Map<number, FeedBars>()
   for (const p of st?.surveyed ?? []) gameBars.set(p.index, p)
   if (st?.openPaddock) gameBars.set(st.openPaddock.index, st.openPaddock)
@@ -321,43 +274,6 @@ export function LiveTab({ species }: { species: Species }) {
         ))}
       </div>
 
-      <div className="lv-two">
-        {/* ── Queue ──────────────────────────────────────────────────── */}
-        <section>
-          <h3 className="lv-h">File d'actions</h3>
-          <table className="table lv-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>État</th>
-                <th>Action</th>
-                <th>Créée</th>
-                <th>Attente</th>
-                <th>Durée</th>
-                <th>Résultat</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...open.slice().reverse(), ...finished].slice(0, 60).map((c) => (
-                <tr key={c.id} className={`lv-cmd-${c.state}`}>
-                  <td>{c.id}</td>
-                  <td>
-                    {c.state === 'sent' ? '▶ en cours' : c.state === 'pending' ? '… attente' : c.state === 'done' ? '✓' : '✗'}
-                    {c.attempts > 1 ? ` ×${c.attempts}` : ''}
-                  </td>
-                  <td>
-                    <b>{c.kind}</b> {describe(c, byUuid, byId)}
-                  </td>
-                  <td title={new Date(c.createdAt).toLocaleString()}>{clock(c.createdAt)}</td>
-                  <td>{c.leasedAt ? dur(c.createdAt, c.leasedAt) : `${ago(now, c.createdAt)}…`}</td>
-                  <td>{c.state === 'sent' ? `${ago(now, c.leasedAt)}…` : dur(c.leasedAt, c.ackedAt)}</td>
-                  <td className="lv-out">{outcome(c)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-
         {/* ── Logs ───────────────────────────────────────────────────── */}
         <section>
           <div className="lv-row">
@@ -395,55 +311,6 @@ export function LiveTab({ species }: { species: Species }) {
             </div>
           )}
         </section>
-      </div>
-
-      {/* ── Wave members ─────────────────────────────────────────────── */}
-      {wave && (
-        <>
-          <h3 className="lv-h">
-            Vague · {PHASES.map((p) => (p === wave.phase ? `[${PHASE_LABEL[p]}]` : PHASE_LABEL[p])).join(' → ')}
-          </h3>
-          <table className="table lv-table">
-            <thead>
-              <tr>
-                <th>Monture</th>
-                <th>Où</th>
-                <th>Niv.</th>
-                <th>Sérénité</th>
-                <th>Endurance</th>
-                <th>Maturité</th>
-                <th>Amour</th>
-                <th>État</th>
-              </tr>
-            </thead>
-            <tbody>
-              {members
-                .slice()
-                .sort((a, b) => (a.enclosId ?? 99) - (b.enclosId ?? 99) || a.name.localeCompare(b.name))
-                .map((m) => {
-                  const p = progress.get(m.id)
-                  return (
-                    <tr key={m.id}>
-                      <td>
-                        {m.name} <span className="muted">{m.sex === 'M' ? '♂' : '♀'}</span>
-                      </td>
-                      <td>{m.enclosId === null ? 'étable' : `enclos ${feed.enclos.find((e) => e.id === m.enclosId)?.gameId ?? m.enclosId}`}</td>
-                      <td>{m.level ?? '—'}</td>
-                      <td className="lv-num">{m.stats.serenity}</td>
-                      {(['endurance', 'maturite', 'amour'] as const).map((key) => (
-                        <td key={key} className="lv-statcell">
-                          <Meter value={m.stats[key]} max={STAT_MAX} color={BARS.find((b) => b.key === key)!.color} />
-                          <span className="lv-num">{k(m.stats[key])}</span>
-                        </td>
-                      ))}
-                      <td>{!p ? '—' : p.needs ? 'en cours' : 'prête'}{p && !p.fresh ? ' · ancienne' : ''}</td>
-                    </tr>
-                  )
-                })}
-            </tbody>
-          </table>
-        </>
-      )}
 
       {/* ── Raw bridge read ──────────────────────────────────────────── */}
       <details className="lv-details">

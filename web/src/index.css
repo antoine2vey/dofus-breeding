@@ -2015,17 +2015,6 @@ button.mini.danger {
   color: #f0b04a;
   font-weight: 700;
 }
-.lv-two {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-@media (max-width: 1300px) {
-  .lv-two {
-    grid-template-columns: 1fr;
-  }
-}
 .lv-table {
   width: 100%;
   border-collapse: collapse;
@@ -2045,28 +2034,6 @@ button.mini.danger {
   border-bottom: 1px solid #2a2d38;
   padding: 3px 6px;
   vertical-align: middle;
-}
-.lv-cmd-sent td {
-  background: rgba(87, 242, 135, 0.08);
-}
-.lv-cmd-pending td {
-  color: var(--muted);
-}
-.lv-cmd-failed td {
-  background: rgba(232, 96, 122, 0.1);
-}
-.lv-out {
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.lv-statcell {
-  display: grid;
-  grid-template-columns: 1fr 44px;
-  gap: 6px;
-  align-items: center;
-  min-width: 120px;
 }
 .lv-tabs {
   display: flex;
