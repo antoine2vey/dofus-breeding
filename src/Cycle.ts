@@ -1,11 +1,12 @@
 // Backend side of the autopilot (packages/core/src/cycle.ts): on every bridge read, after the wave
-// and the breeding run have taken their step, decide whether the next step starts — a breeding run
-// once a wave is done and its mounts are out (amour and XP full), a new raising wave once no cross
-// is left — and start it. Stored in the database, so a backend restart resumes it.
+// and the breeding and cloning runs have taken their step, decide whether the next step starts — a
+// breeding run once a wave is done and its mounts are out (amour and XP full), a cloning run once
+// no cross is left, a new raising wave once no cloning is left — and start it. Stored in the database, so a backend restart resumes it.
 
 import { type CycleStep, cycleNext, type Species } from '@dd/core'
 import { Effect } from 'effect'
 import { breedingStatus, planNow, startBreeding } from './Breeding.js'
+import { cloningStatus, startCloning } from './Cloning.js'
 import { startWave } from './Pipeline.js'
 import { Repo } from './Repo.js'
 
@@ -50,22 +51,27 @@ export const runCycle = (species: Species, openCommands: number) =>
     const where = new Map(herd.map((m) => [m.id, m.enclosId]))
     const waveMembersOut = !wave || wave.mountIds.every((id) => (where.get(id) ?? null) === null)
     const breeding = yield* breedingStatus(species)
+    const cloning = yield* cloningStatus(species)
 
     // How the step started last turned out: a breeding run that bred, a wave that had members.
     let last = state.last
     if (last && last.productive === undefined) {
       if (last.step === 'breed' && breeding && !breeding.on && breeding.startedAt >= last.at)
         last = { ...last, productive: breeding.bred > 0 }
+      if (last.step === 'clone' && cloning && !cloning.on && cloning.startedAt >= last.at)
+        last = { ...last, productive: cloning.cloned > 0 }
       if (last.step === 'raise' && wave && wave.startedAt >= last.at) last = { ...last, productive: wave.mountIds.length > 0 }
     }
 
-    const { choice, toRaise } = yield* planNow(species, herd)
+    const { choice, clone, toRaise } = yield* planNow(species, herd)
     const decision = cycleNext({
       wave,
       waveMembersOut,
       breedingOn: !!breeding?.on,
+      cloningOn: !!cloning?.on,
       openCommands,
       canBreed: !!(choice.pick || choice.withdraw),
+      canClone: !!(clone.pick || clone.withdraw),
       toRaise,
       ...(last && last.productive !== undefined ? { last: { step: last.step, productive: last.productive } } : {})
     })
@@ -85,6 +91,10 @@ export const runCycle = (species: Species, openCommands: number) =>
       yield* startBreeding(species)
       yield* save({ ...state, on: true, rounds: state.rounds + 1, last: { step: 'breed', at: now }, message: 'breeding run started' })
       yield* Effect.logInfo(`cycle ${species}: wave done, starting the breeding run`)
+    } else if (decision.step === 'clone') {
+      yield* startCloning(species)
+      yield* save({ ...state, on: true, rounds: state.rounds + 1, last: { step: 'clone', at: now }, message: 'cloning run started' })
+      yield* Effect.logInfo(`cycle ${species}: no cross left, starting the cloning run`)
     } else {
       const started = yield* startWave(species)
       if (started.picked === 0) yield* repo.setWave(species, null)

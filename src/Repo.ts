@@ -2,6 +2,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import {
   buildName,
   byNameOf,
+  type CloneOutcomeRows,
+  type CloneReport,
+  cloneSurvivor,
   type LiveEnclos,
   type LiveMount,
   type LiveState,
@@ -14,6 +17,7 @@ import {
   type Species,
   type SpeciesConfig
 } from '@dd/core'
+import { colourIdToName } from '@dd/protocol'
 import { SqlClient } from '@effect/sql'
 import { Effect, FiberRef, Option } from 'effect'
 import { decryptSecret, encryptSecret } from './crypto.js'
@@ -1667,6 +1671,98 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       })
 
     /**
+     * Keep the row of the ride a confirmed game cloning kept, and mark the other one consumed. The
+     * game keeps one ride under the same name, so the name cannot tell the rows apart: the engine
+     * decides on what the companion saw (cloneSurvivor: the uuid still listed, else the window's
+     * result ride, else facts). The survivor takes the kept ride's uuid (the game may issue a new
+     * one) and is fertile again; the consumed row is marked gone (kept for lineage), never deleted.
+     * Applied once per command (the outcome is written back into its result), before the read
+     * that confirmed it is reconciled — the companion acks before it uploads that read.
+     */
+    const trackClones = (since: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ id: number; payload: string; result: string }>`
+          SELECT id, payload, result FROM live_command
+          WHERE user_id = ${uid} AND kind = 'clone' AND state = 'done' AND result IS NOT NULL AND acked_at >= ${since}
+        `
+        const out: Array<{ id: number; outcome: unknown }> = []
+        for (const r of rows) {
+          const result = JSON.parse(r.result) as CloneReport & { applied?: unknown }
+          if (result.applied !== undefined) continue
+          const p = JSON.parse(r.payload) as { a?: string; b?: string; aId?: number; bId?: number }
+          if (typeof p.a !== 'string' || typeof p.b !== 'string' || typeof p.aId !== 'number' || typeof p.bId !== 'number')
+            continue
+          const inputs = yield* sql<DragoRow>`SELECT * FROM mount WHERE user_id = ${uid} AND id IN (${p.aId}, ${p.bId})`
+          const ra = inputs.find((x) => x.id === p.aId)
+          const rb = inputs.find((x) => x.id === p.bId)
+          const factsOf = (x: DragoRow) => ({
+            name: x.name,
+            sex: x.sex as 'M' | 'F',
+            level: x.level ?? null,
+            xp: x.xp ?? null,
+            grandparents: [x.grand_a, x.grand_b]
+          })
+          // The window's result ride, its parent colour ids as names (the reads' own mapping).
+          const shown = result.result as (CloneReport['result'] & { parentColourIds?: unknown }) | undefined
+          const species = normalizeSpecies(ra?.species)
+          const res = shown && {
+            ...shown,
+            grandparents: (Array.isArray(shown.parentColourIds) ? shown.parentColourIds : [])
+              .map((id) => colourIdToName(species, Number(id)))
+              .filter((c): c is string => !!c)
+          }
+          let outcome: CloneOutcomeRows =
+            ra && rb
+              ? cloneSurvivor(
+                  { aId: p.aId, bId: p.bId, a: p.a, b: p.b },
+                  { listed: result.listed ?? [], ...(res ? { result: res } : {}) },
+                  { a: factsOf(ra), b: factsOf(rb) }
+                )
+              : { error: 'an input row is missing' }
+          if (!('error' in outcome)) {
+            const o = outcome
+            const holder = yield* sql<{ id: number }>`
+              SELECT id FROM mount WHERE user_id = ${uid} AND game_uuid = ${o.uuid} AND id NOT IN (${p.aId}, ${p.bId})
+            `
+            if (holder.length) outcome = { error: `uuid ${o.uuid} already belongs to mount ${holder[0]!.id}` }
+            else
+              yield* sql.withTransaction(
+                Effect.gen(function* () {
+                  // The consumed row lets go of its uuid: reconcile relinks re-issued uuids onto
+                  // unlisted rows of the same name, and this one must never come back.
+                  yield* sql`UPDATE mount SET gone = 1, missed = 99, enclos_id = NULL, game_uuid = NULL, synced_at = ${Date.now()}
+                             WHERE id = ${o.consumedId} AND user_id = ${uid}`
+                  yield* sql`UPDATE mount SET game_uuid = ${o.uuid}, gone = 0, missed = 0, status = 'fertile', fertile = 1,
+                               notified = 0, synced_at = ${Date.now()}
+                             WHERE id = ${o.survivorId} AND user_id = ${uid}`
+                })
+              )
+          }
+          yield* sql`UPDATE live_command SET result = ${JSON.stringify({ ...result, applied: outcome })} WHERE id = ${r.id}`
+          out.push({ id: r.id, outcome })
+        }
+        return out
+      })
+
+    /** Clone commands created since `since`, newest first, with what the game gave back. */
+    const cloneCommandsSince = (since: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        return yield* sql<{
+          kind: string
+          payload: string
+          state: string
+          acked_at: number | null
+          last_error: string | null
+          result: string | null
+        }>`
+          SELECT kind, payload, state, acked_at, last_error, result FROM live_command
+          WHERE user_id = ${uid} AND kind = 'clone' AND created_at >= ${since} ORDER BY id DESC
+        `
+      })
+
+    /**
      * Give each child of a confirmed game breeding its parents (the breed command's pair), once its
      * row exists: the companion confirms a breeding when the child shows in a read, which may be
      * before that read was stored. Only fills parents that are still unknown.
@@ -1801,6 +1897,8 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       ackCommand,
       linkBreedChildren,
       breedCommandsSince,
+      trackClones,
+      cloneCommandsSince,
       expireOpenCommands,
       listCommands
     } as const

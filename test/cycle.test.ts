@@ -6,8 +6,10 @@ const base: CycleInput = {
   wave: null,
   waveMembersOut: true,
   breedingOn: false,
+  cloningOn: false,
   openCommands: 0,
   canBreed: false,
+  canClone: false,
   toRaise: 0
 }
 
@@ -43,6 +45,25 @@ describe('cycleNext', () => {
   })
 
   it('completes when there is nothing to cross or raise', () => {
-    expect(cycleNext(base)).toEqual({ kind: 'complete', why: 'nothing left to cross or raise' })
+    expect(cycleNext(base)).toEqual({ kind: 'complete', why: 'nothing left to cross, clone or raise' })
+  })
+
+  it('clones after the breeding run, before the next wave', () => {
+    const afterBreed = { ...base, wave: wave('done'), canClone: true, toRaise: 9, last: { step: 'breed' as const, productive: true } }
+    expect(cycleNext(afterBreed)).toEqual({ kind: 'start', step: 'clone' })
+    // a cross still possible goes first
+    expect(cycleNext({ ...afterBreed, canBreed: true, last: undefined })).toEqual({ kind: 'start', step: 'breed' })
+    expect(cycleNext({ ...afterBreed, cloningOn: true }).kind).toBe('wait')
+  })
+
+  it('starts the next wave once the cloning run is over', () => {
+    expect(cycleNext({ ...base, wave: wave('done'), toRaise: 9, last: { step: 'clone', productive: true } })).toEqual({
+      kind: 'start',
+      step: 'raise'
+    })
+    expect(cycleNext({ ...base, canClone: true, toRaise: 9, last: { step: 'clone', productive: false } })).toEqual({
+      kind: 'start',
+      step: 'raise'
+    })
   })
 })

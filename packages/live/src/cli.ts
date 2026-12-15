@@ -29,6 +29,8 @@ import { replaySource } from './replay.js'
 import { createInjector } from './inject.js'
 import {
   breedRides,
+  cloneRides,
+  type CloneResult,
   createBridgeClient,
   focusIsAt,
   newRides,
@@ -377,6 +379,34 @@ const runBridge = async () => {
         },
         observed: (state: ReadState) => newRides(state, before).length > 0,
         report: (state: ReadState) => ({ children: newRides(state, before) })
+      }
+    }
+    if (cmd.kind === 'clone' && typeof p.a === 'string' && typeof p.b === 'string') {
+      const { a, b } = p as { a: string; b: string }
+      // The game keeps one ride under the same name and drops the other: landed once a read no
+      // longer lists both. The ack says which uuids are still listed and what the cloning window
+      // showed as the kept ride, so the backend keeps the right row (names do not tell them apart).
+      let result: CloneResult | undefined
+      const listed = (state: ReadState) => [a, b].filter((u) => state.rides.some((r) => r.uuid === u))
+      return {
+        label: `clone #${cmd.id} ${a.slice(0, 8)} × ${b.slice(0, 8)}`,
+        run: async () => {
+          try {
+            const out = await cloneRides(client, a, b, { dryRun })
+            result = out.result
+            if (out.result) console.log(`  cloning result: ${JSON.stringify(out.result)}`)
+            return out
+          } catch (err) {
+            return { ok: false, error: (err as Error).message, calls: [] }
+          }
+        },
+        observed: (state: ReadState) => listed(state).length < 2,
+        report: (state: ReadState) => ({
+          listed: listed(state),
+          ...(result ? { result } : {}),
+          // The kept ride, when the read agrees with the window: the window's uuid is still listed.
+          ...(result && state.rides.some((r) => r.uuid === result?.uuid) ? { kept: result.uuid } : {})
+        })
       }
     }
     const bars = Array.isArray(p.bars) ? p.bars.filter((b): b is FuelKey => b in GAUGE_OF) : null

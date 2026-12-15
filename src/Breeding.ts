@@ -7,7 +7,7 @@
 //
 // The run lives in memory: a backend restart stops it (start it again from the app).
 
-import { assistantPlan, breedPairKey, type BreedMount, pickBreed, type Species } from '@dd/core'
+import { assistantPlan, breedPairKey, type BreedMount, pickBreed, pickClone, type Species } from '@dd/core'
 import { Effect } from 'effect'
 import type { Mount } from './domain.js'
 import { seenAt } from './Pipeline.js'
@@ -52,14 +52,15 @@ export const breedingStatus = (species: Species) =>
 
 
 /**
- * Ask the planner now, on the herd as stored: its crosses filtered by what the game can make
- * (pickBreed), and how many mounts it wants raised.
+ * Ask the planner now, on the herd as stored: its crosses and clonings filtered by what the game
+ * can make (pickBreed, pickClone), and how many mounts it wants raised.
  */
 export const planNow = (
   species: Species,
   herdIn?: ReadonlyArray<Mount>,
   now = Date.now(),
-  skip: ReadonlySet<string> = new Set()
+  skip: ReadonlySet<string> = new Set(),
+  cloneSkip: ReadonlySet<string> = new Set()
 ) =>
   Effect.gen(function* () {
     const repo = yield* Repo
@@ -92,8 +93,9 @@ export const planNow = (
       seenAt: seenAt(uid, m.gameUuid ?? null)
     }))
     const choice = pickBreed(plan.nextStep.breed, mounts, { now, skip })
+    const clone = pickClone(plan.nextStep.clone, mounts, { now, skip: cloneSkip })
     const toRaise = plan.nextStep.raise.reduce((n, r) => n + r.mountIds.length, 0)
-    return { choice, toRaise }
+    return { choice, clone, toRaise }
   })
 
 interface Cmd {

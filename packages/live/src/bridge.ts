@@ -859,28 +859,85 @@ export const MATING = {
   results: ['m_rideResultId', 'm_rideResultId2']
 } as const
 
+/**
+ * The cloning tab of the same window (`BreedingUi` → tab `Cloning` = `CloningUi`). Found read-only
+ * 2026-12-15, same shape as mating: `OnBreedingAction()` validates in state Preview with nothing
+ * awaited (it checks `CloningPossible`, sets `m_awaitingResult` and publishes the request), and in
+ * state Result resets through `ResetDisplay`. States: CloningStateEnum Reset 0, Preview 1, Result 2
+ * (no error state). The result is `m_resultRide` (an `mh`, the ride the game kept). Refusals
+ * (CloningDragAndDropErrorFlags): different generation, different family, senile, same ride; no
+ * gauge requirement.
+ */
+export const CLONING = {
+  cloningUi: 'Core.UILogic.Breeding.CloningUi',
+  openCloning: { klass: 'Core.UILogic.Breeding.BreedingUi', method: 'OpenCloningTab', sig: [] as string[] },
+  setRide: { klass: 'Core.UILogic.Breeding.CloningUi', method: 'TrySetRide', sig: ['mh'] },
+  action: { klass: 'Core.UILogic.Breeding.CloningUi', method: 'OnBreedingAction', sig: [] as string[] },
+  reset: {
+    klass: 'Core.UILogic.Breeding.CloningUi',
+    method: 'ResetDisplay',
+    sig: ['UnityEngine.UIElements.VisualElement']
+  },
+  result: 'm_resultRide'
+} as const
+
 const PREVIEW = 1
 const DONE = 2
 const ERROR = 3
+
+type Act = { readonly klass: string; readonly method: string; readonly sig: readonly string[] }
+
+/** One tab of the breeding window that takes two rides and answers with a result. */
+interface LabTab {
+  readonly name: string
+  readonly klass: string
+  readonly open: Act
+  readonly setRide: Act
+  readonly action: Act
+  readonly reset: Act
+  /** The state the tab shows once the result is in. */
+  readonly done: number
+  /** The state of a failed request, when the tab has one. */
+  readonly error?: number
+  /** Reads what the tab reports as the result, from its object. */
+  readonly result: (client: BridgeClient, tab: Json) => Promise<unknown>
+}
 
 export interface BreedOutcome extends MoveOutcome {
   /** What the mating window reported as the result (raw field values), when it got one. */
   readonly result?: ReadonlyArray<unknown>
 }
 
+/** What the cloning window shows as its result: the ride the game kept. */
+export interface CloneResult {
+  readonly uuid: string
+  readonly name: string
+  readonly sex: 'M' | 'F'
+  readonly level: number
+  readonly xp: number
+  readonly fertile: boolean
+  readonly colourId: number
+  readonly parentColourIds: ReadonlyArray<number>
+}
+
+export interface CloneOutcome extends MoveOutcome {
+  readonly result?: CloneResult
+}
+
 /**
- * The mating tab that belongs to this breeding window (`m_breedingUi`). Another MatingUi lives in
- * the heap with a native object too but no owner (seen 2026-12-15): rides set there show nowhere.
+ * The tab of this class that belongs to this breeding window (`m_breedingUi`). Another MatingUi
+ * lives in the heap with a native object too but no owner (seen 2026-12-15): rides set there show
+ * nowhere. The same check is used for every tab.
  */
-const matingOf = async (client: BridgeClient, breedingUi: string): Promise<string | undefined> => {
-  const r = await client.rpc({ cmd: 'objdump', klass: MATING.matingUi, depth: 1, maxInstances: 8, maxItems: 1 })
+const labTabOf = async (client: BridgeClient, klass: string, breedingUi: string): Promise<string | undefined> => {
+  const r = await client.rpc({ cmd: 'objdump', klass, depth: 1, maxInstances: 8, maxItems: 1 })
   const objs = (Array.isArray(r.objects) ? r.objects : []) as Json[]
   return objs.find((o) => addrOf(o[MATING.owner]) === breedingUi)?.$addr as string | undefined
 }
 
-/** The ride objects the mating slots hold (`m_rideSlots` → RideSlot.m_data). */
-const slotRides = async (client: BridgeClient, mating: Json): Promise<string[]> => {
-  const list = addrOf(mating[MATING.slots])
+/** The ride objects a tab's slots hold (`m_rideSlots` → RideSlot.m_data). */
+const slotRides = async (client: BridgeClient, tab: Json): Promise<string[]> => {
+  const list = addrOf(tab[MATING.slots])
   if (!list) return []
   const slots = listItems(await client.dump({ addr: list }, 2))
   const out: string[] = []
@@ -897,20 +954,65 @@ const stateOf = (o: Json): number | undefined => {
   return Number.isFinite(n) ? n : undefined
 }
 
+/** The facts of one ride object, wherever the client holds it (no location). */
+const rideFacts = async (client: BridgeClient, addr: string): Promise<CloneResult> => {
+  const F = LAYOUT.ride
+  const o = await client.dump({ addr }, 1)
+  const uuid = o[F.uuid]
+  if (typeof uuid !== 'string' || !UUID.test(uuid)) throw layoutChanged(`ride uuid (${F.uuid})`)
+  const parents = [Number(o[F.parentA]) || 0, Number(o[F.parentB]) || 0]
+  return {
+    uuid,
+    name: typeof o[F.name] === 'string' ? (o[F.name] as string) : '',
+    sex: enumV(o[F.sex]) === 1 ? 'F' : 'M',
+    level: Number(o[F.level]) || 0,
+    xp: Number(o[F.xp]) || 0,
+    fertile: o[F.fertile] === true,
+    colourId: Number(o[F.colourId]) || 0,
+    parentColourIds: parents.every((p) => p === 0) ? [] : parents
+  }
+}
+
+const MATING_TAB: LabTab = {
+  name: 'mating',
+  klass: MATING.matingUi,
+  open: MATING.openMating,
+  setRide: MATING.setRide,
+  action: MATING.action,
+  reset: MATING.reset,
+  done: DONE,
+  error: ERROR,
+  result: async (_client, o) => MATING.results.map((k) => o[k])
+}
+
+const CLONING_TAB: LabTab = {
+  name: 'cloning',
+  klass: CLONING.cloningUi,
+  open: CLONING.openCloning,
+  setRide: CLONING.setRide,
+  action: CLONING.action,
+  reset: CLONING.reset,
+  done: 2,
+  result: async (client, o) => {
+    const addr = addrOf(o[CLONING.result])
+    return addr ? rideFacts(client, addr) : undefined
+  }
+}
+
 /**
- * Breed two rides through the game's own mating tab, as a player would: switch the open breeding
- * window to Mating, put each ride in a slot, press Validate, wait for the result, then switch back
- * to the paddock that was open. Both rides must be in the stable (the client's own objects are
- * used, never an address it did not list). Refuses rather than presses Validate unless the window
- * shows exactly these two rides in state Preview, so the game's own checks (gauges, sex, family,
- * senility) decide.
+ * Put two rides through one tab of the game's breeding window, as a player would: switch the open
+ * window to that tab, put each ride in a slot, press Validate, wait for the result, then switch
+ * back to the paddock that was open. Both rides must be in the stable (the client's own objects are
+ * used, never an address it did not list). Refuses rather than presses Validate unless the tab
+ * shows exactly these two rides in state Preview, so the game's own checks decide.
  */
-export async function breedRides(
+async function labRun(
   client: BridgeClient,
+  tab: LabTab,
   a: string,
   b: string,
-  opts: { dryRun?: boolean; waitMs?: number } = {}
-): Promise<BreedOutcome> {
+  opts: { dryRun?: boolean; waitMs?: number }
+): Promise<MoveOutcome & { result?: unknown }> {
   const calls: Array<{ what: string; result: unknown }> = []
   if (a === b) return { ok: false, error: 'same ride twice', calls }
   const la = await locate(client, a)
@@ -918,14 +1020,11 @@ export async function breedRides(
   if (la.ride?.line !== 'stable') return { ok: false, error: `${a.slice(0, 8)} is not in the stable`, calls }
   if (lb.ride?.line !== 'stable') return { ok: false, error: `${b.slice(0, 8)} is not in the stable`, calls }
   const back = la.where.openIndex ?? 1
-  if (opts.dryRun) return { ok: true, calls: [{ what: `dry: breed ${a.slice(0, 8)} × ${b.slice(0, 8)}`, result: null }] }
+  if (opts.dryRun)
+    return { ok: true, calls: [{ what: `dry: ${tab.name} ${a.slice(0, 8)} × ${b.slice(0, 8)}`, result: null }] }
 
   const ui = await client.liveInstance(MATING.breedingUi)
-  const call = async (
-    act: { klass: string; method: string; sig: readonly string[] },
-    self: string,
-    args: unknown[]
-  ) => {
+  const call = async (act: Act, self: string, args: unknown[]) => {
     const r = await client.rpc({ cmd: 'call', klass: act.klass, method: act.method, this: self, argc: args.length, sig: act.sig, args })
     calls.push({ what: `${act.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
     return r.ok === true
@@ -933,47 +1032,48 @@ export async function breedRides(
   const read = async (addr: string) => client.dump({ addr }, 1)
 
   try {
-    if (!(await call(MATING.openMating, ui, []))) return { ok: false, error: 'mating tab did not open', calls }
-    let mating: string | undefined
-    for (let t = 0; t < 20 && !mating; t++) {
+    if (!(await call(tab.open, ui, []))) return { ok: false, error: `${tab.name} tab did not open`, calls }
+    let self: string | undefined
+    for (let t = 0; t < 20 && !self; t++) {
       await sleep(500)
-      mating = await matingOf(client, ui)
+      self = await labTabOf(client, tab.klass, ui)
     }
-    if (!mating) return { ok: false, error: 'mating tab did not show', calls }
+    if (!self) return { ok: false, error: `${tab.name} tab did not show`, calls }
 
-    // Start from empty slots: a Done window resets through its own button; any other leftover
-    // (a ride a player put there) through the reset the button itself calls.
-    let o = await read(mating)
-    if (o[MATING.awaiting] === true) return { ok: false, error: 'the mating window is still waiting for a result', calls }
+    // Start from empty slots: a leftover (a finished result, a ride a player put there) is cleared
+    // through the reset the tab's own button calls.
+    let o = await read(self)
+    if (o[MATING.awaiting] === true) return { ok: false, error: `the ${tab.name} window is still waiting for a result`, calls }
     if (stateOf(o) !== 0) {
-      if (!(await call(MATING.reset, mating, [null]))) return { ok: false, error: 'mating reset failed', calls }
+      if (!(await call(tab.reset, self, [null]))) return { ok: false, error: `${tab.name} reset failed`, calls }
       await sleep(500)
-      o = await read(mating)
-      if (stateOf(o) !== 0) return { ok: false, error: `mating window not empty (state ${stateOf(o)})`, calls }
+      o = await read(self)
+      if (stateOf(o) !== 0) return { ok: false, error: `${tab.name} window not empty (state ${stateOf(o)})`, calls }
     }
 
-    if (!(await call(MATING.setRide, mating, [{ obj: la.ride.addr }]))) return { ok: false, error: 'first ride refused', calls }
+    if (!(await call(tab.setRide, self, [{ obj: la.ride.addr }]))) return { ok: false, error: 'first ride refused', calls }
     await sleep(400)
-    if (!(await call(MATING.setRide, mating, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls }
+    if (!(await call(tab.setRide, self, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls }
     await sleep(600)
-    o = await read(mating)
+    o = await read(self)
     const inSlots = await slotRides(client, o)
     if (stateOf(o) !== PREVIEW || !inSlots.includes(la.ride.addr) || !inSlots.includes(lb.ride.addr)) {
-      await call(MATING.reset, mating, [null])
+      await call(tab.reset, self, [null])
       return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls }
     }
 
-    if (!(await call(MATING.action, mating, []))) return { ok: false, error: 'validate failed', calls }
+    if (!(await call(tab.action, self, []))) return { ok: false, error: 'validate failed', calls }
     const deadline = Date.now() + (opts.waitMs ?? 30_000)
     let state: number | undefined
     do {
       await sleep(1000)
-      o = await read(mating)
+      o = await read(self)
       state = stateOf(o)
-    } while (state !== DONE && state !== ERROR && Date.now() < deadline)
-    const result = MATING.results.map((k) => o[k])
-    if (state !== DONE) return { ok: false, error: state === ERROR ? 'the game answered with an error' : 'no result in time', calls, result }
-    await call(MATING.action, mating, []) // Done → the button resets the slots for the next pair
+    } while (state !== tab.done && state !== tab.error && Date.now() < deadline)
+    const result = state === tab.done ? await tab.result(client, o).catch(() => undefined) : undefined
+    if (state !== tab.done)
+      return { ok: false, error: state === tab.error ? 'the game answered with an error' : 'no result in time', calls }
+    await call(tab.action, self, []) // done → the button resets the slots for the next pair
     return { ok: true, calls, result }
   } finally {
     // Always hand the window back on the paddock it showed, so reads and moves carry on.
@@ -983,6 +1083,32 @@ export async function breedRides(
       await sleep(500)
     }
   }
+}
+
+/** Breed two rides through the game's mating tab (see labRun). */
+export async function breedRides(
+  client: BridgeClient,
+  a: string,
+  b: string,
+  opts: { dryRun?: boolean; waitMs?: number } = {}
+): Promise<BreedOutcome> {
+  const r = await labRun(client, MATING_TAB, a, b, opts)
+  return { ok: r.ok, calls: r.calls, ...(r.error ? { error: r.error } : {}), ...(Array.isArray(r.result) ? { result: r.result } : {}) }
+}
+
+/**
+ * Clone two stérile rides through the game's cloning tab (see labRun). The game keeps one ride —
+ * under the same name, as a fertile one — and the other is gone; `result` is the ride it kept, as
+ * the cloning window shows it.
+ */
+export async function cloneRides(
+  client: BridgeClient,
+  a: string,
+  b: string,
+  opts: { dryRun?: boolean; waitMs?: number } = {}
+): Promise<CloneOutcome> {
+  const r = await labRun(client, CLONING_TAB, a, b, opts)
+  return { ok: r.ok, calls: r.calls, ...(r.error ? { error: r.error } : {}), ...(r.result ? { result: r.result as CloneResult } : {}) }
 }
 
 /**
