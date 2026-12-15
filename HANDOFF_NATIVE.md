@@ -492,6 +492,38 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
 - Verified live: #458 110 × 120 → child #143 `ei-m-dr-o` (Ebène et Indigo), parents linked,
   renamed in game, both parents read stérile afterwards.
 
+### 4i. Cloning through the cloning tab, and the autopilot (2026-12-15)
+
+- **How the client clones**: tab `Core.UILogic.Breeding.CloningUi` of the same window
+  (`BreedingUi.OpenCloningTab()`), same shape as mating: `m_rideSlots`, `m_breedingUi` (owner),
+  `m_currentState` (`CloningStateEnum` Reset 0 / Preview 1 / Result 2 — no error state),
+  `m_awaitingResult`, result `m_resultRide` (an `mh`). `OnBreedingAction()` validates in Preview
+  (checks `CloningPossible`, publishes) and resets through `ResetDisplay` in Result. Refusals
+  (`CloningDragAndDropErrorFlags`): DiffGeneration, DiffFamily, Senile, SameRide — no gauges.
+- **The game keeps ONE ride, under one input's name, level 1, XP 0, fertile; the other is gone.**
+  Usually it keeps the input's uuid (seen live: #494 kept `231e146a`); a manual clone before that
+  showed a result with a uuid neither input had — and reconcile, which relinks unknown uuids onto
+  unlisted rows of the same name/colour/sex (re-issued uuids), pinned it on a newborn twin
+  `d-m-d-r`. Names never tell the two rows apart.
+- **Code path**: mating and cloning share one routine (`labRun`, `packages/live/src/bridge.ts`;
+  `breedRides` / `cloneRides`). The companion's `clone` command `{a, b, aId, bId, color}` is
+  confirmed once a read no longer lists both inputs; the ack carries `{listed, result}` (the
+  input uuids still listed, and the window's result ride: uuid, name, sex, level, xp,
+  parentColourIds).
+- **Which row survives** (engine, `cloneSurvivor` in `packages/core/src/cloning.ts`): the uuid the
+  read still lists; else the window's uuid when it is an input's; else the input matching the
+  result on name, sex, parent colours, then level/XP. The backend applies it **at the ack**
+  (`Repo.trackClones`, again on every ingest, once per command — the outcome is written into the
+  command's result), before the confirming read is reconciled: survivor takes the uuid, status
+  fertile; the consumed row is `gone = 1` **with its uuid cleared** so reconcile can never relink
+  it. A uuid already held by a third row is refused (outcome `{error}`; the pair is skipped).
+- **Backend run** (`src/Cloning.ts`, `POST/GET /api/cloning`): like the breeding run, one cloning
+  at a time while nothing else runs; planner pairs from `assistantPlan.nextStep.clone` through
+  `pickClone` (identified, read within 3 min, stérile, not keeper, withdrawn from enclos first).
+- **Autopilot** (`src/Cycle.ts`, `cycleNext` in core, `POST/GET /api/cycle`, stored in
+  `pipeline_cycle`): raise wave → (wave done, members out) breeding run → cloning run → new raise
+  wave (calm/serenity− first) → … A step that achieved nothing is not restarted straight away.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /

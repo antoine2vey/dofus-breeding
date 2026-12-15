@@ -201,6 +201,10 @@ preferring primitive-only signatures.
 - A UI class can have more than one live instance with a native object: pick the one wired to
   the window on screen (e.g. `MatingUi.m_breedingUi` = the live `BreedingUi`), never just the
   first `liveInstance` (HANDOFF_NATIVE §4h).
+- A cloning leaves one ride under the same name (and sometimes a new uuid): never track it by
+  name. The kept row is decided by the engine from the companion's ack and applied before the
+  next read is reconciled; the consumed row loses its uuid so the re-issued-uuid relink can't
+  bring it back (HANDOFF_NATIVE §4i).
 - The raising wave keeps mounts in place after calm and holds while its game commands are in
   flight (HANDOFF_NATIVE §4f).
 
