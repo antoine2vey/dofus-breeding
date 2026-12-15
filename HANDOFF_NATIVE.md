@@ -579,11 +579,16 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
     `bridge` live_events with `complete: true` (`readIsComplete`), logged since this change only.
 - Children keep the deleted parent's colour: `grand_a/b = COALESCE(grand, parent colour)`, then
   `parent_*_id = NULL`. The DELETE re-checks `gone = 1`.
+- **A whole-herd read covers the stable and the paddocks only**, not certificates in the bag or the
+  ridden mount. So "stale" is not proof: stale rows are deleted only on request,
+  `POST /api/live/purge {species, dryRun: false, stale: true}`. Without `stale`, only clone rows go.
 - `POST /api/live/purge {species, dryRun}` is a dry run unless `dryRun: false`. The backend also
-  purges by itself at most hourly, after a whole-herd read, and logs what it deleted.
+  purges clone-consumed rows by itself, at most hourly, after a whole-herd read, and logs them.
 - First run: the 18 clone-consumed rows were deleted (90 → 72 rows, 67 alive = 67 rides). Backup
   before it: `scratchpad/live-prepurge.db` (`VACUUM INTO`; the DB is in WAL mode, so do not copy
-  the file). Stale candidates then: #68, 69, 70, 96, 118. Row 154 already pointed at a missing #73.
+  the file). The 5 stale rows (#68 ad-f-a-r, 69 d-m-d-r, 70 p-m-ei-i, 96 i-m-ar-ar, 118 d-f) were
+  deleted by the first auto-purge, then restored from that backup (with their children's links)
+  once the certificate gap was seen; they wait for the user. Row 154 already pointed at a missing #73.
 
 ## 5. What the app already does (do not re-derive)
 

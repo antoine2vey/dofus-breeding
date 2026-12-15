@@ -1089,8 +1089,8 @@ const router3 = router2.pipe(
           })
         }
       ])
-      // Purge, at most hourly and only after a whole-herd read: delete gone rows proven out of the
-      // game (consumed by a cloning, or missing from 3+ whole-herd reads for an hour).
+      // Purge, at most hourly and only after a whole-herd read: delete gone rows a confirmed cloning
+      // consumed. Stale rows wait for POST /api/live/purge {stale: true}.
       if (readIsComplete(state) && Date.now() - lastPurge >= PURGE_EVERY_MS) {
         lastPurge = Date.now()
         yield* repo.purgeGone(species, { dryRun: false }).pipe(
@@ -1275,13 +1275,17 @@ const router3 = router2.pipe(
 )
 
 const router4 = router3.pipe(
-  // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false).
+  // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false;
+  // stale rows only with stale: true).
   HttpRouter.post(
     '/api/live/purge',
     Effect.gen(function* () {
       const repo = yield* Repo
-      const body = (yield* readBody) as { species?: string; dryRun?: boolean }
-      const out = yield* repo.purgeGone(normalizeSpecies(body.species), { dryRun: body.dryRun !== false })
+      const body = (yield* readBody) as { species?: string; dryRun?: boolean; stale?: boolean }
+      const out = yield* repo.purgeGone(normalizeSpecies(body.species), {
+        dryRun: body.dryRun !== false,
+        stale: body.stale === true
+      })
       if (out.deleted) yield* Effect.logInfo(`purge: deleted ${out.deleted} gone row(s): ${out.purge.map((p) => `#${p.id} ${p.name} (${p.why})`).join(', ')}`)
       return HttpServerResponse.unsafeJson(out)
     })

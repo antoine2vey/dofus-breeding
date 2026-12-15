@@ -1751,9 +1751,10 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
      * Delete the "gone" rows the game has proven are no longer in it (core `purgeable`: consumed by
      * a confirmed cloning, or unseen through several whole-herd reads). Children keep their
      * grandparent colours; the deleted parent's id is cleared from them. `dryRun` (the default)
-     * only says what it would do.
+     * only says what it would do. Stale rows are deleted only with `stale: true`: a whole-herd read
+     * covers the stable and the paddocks, not certificates in the bag or the ridden mount.
      */
-    const purgeGone = (species: Species, opts: { dryRun?: boolean; now?: number } = {}) =>
+    const purgeGone = (species: Species, opts: { dryRun?: boolean; stale?: boolean; now?: number } = {}) =>
       Effect.gen(function* () {
         const uid = yield* requireUserId
         const now = opts.now ?? Date.now()
@@ -1789,8 +1790,14 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
           now
         })
         const named = (id: number) => rows.find((r) => r.id === id)?.name ?? '?'
-        const purge = decision.purge.map((p) => ({ ...p, name: named(p.id) }))
-        const kept = decision.kept.map((k) => ({ ...k, name: named(k.id) }))
+        const allowed = decision.purge.filter((p) => p.why === 'clone' || opts.stale === true)
+        const purge = allowed.map((p) => ({ ...p, name: named(p.id) }))
+        const kept = [
+          ...decision.purge
+            .filter((p) => !allowed.includes(p))
+            .map((p) => ({ id: p.id, why: 'stale: not in a whole-herd read (certificate or ridden not ruled out)' })),
+          ...decision.kept
+        ].map((k) => ({ ...k, name: named(k.id) }))
         if (opts.dryRun !== false || !purge.length) return { deleted: 0, purge, kept, dryRun: opts.dryRun !== false }
         yield* sql.withTransaction(
           Effect.gen(function* () {
