@@ -603,6 +603,10 @@ the packet transport (companion `--proxy`/`--dir`, `proxy.ts`/`replay.ts`/`execu
 `POST /api/live/events`). Enclos are created and bound from reads only. The core planner
 (`assistantPlan`, `recommend`) stays: the autopilot uses it.
 
+Then the web app became one page: the live feed, the herd table folded below it (keeper toggle),
+and the succès in a popup (🏆 in the header). Enclos, Étable, Planificateur, Probabilités, Nommage
+and the LiveBar pill are gone. The header's settings button for the agent token is « 🔌 Agent ».
+
 ### 4l. Live feed page (2026-12-15)
 
 - `GET /api/live/feed?species=` (`src/LiveFeed.ts`): one read-only snapshot. It holds the last

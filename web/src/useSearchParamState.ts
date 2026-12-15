@@ -50,25 +50,3 @@ export function useStringParam<T extends string = string>(key: string, fallback:
   )
 }
 
-/** Integer param; `fallback` is omitted from the URL. */
-export function useIntParam(key: string, fallback: number) {
-  return useSearchParamState<number>(
-    key,
-    fallback,
-    (raw) => {
-      const n = Number(raw)
-      return Number.isFinite(n) ? n : fallback
-    },
-    (v) => (v === fallback || !Number.isFinite(v) ? null : String(v))
-  )
-}
-
-/** Boolean param serialised as 1/0; `fallback` is omitted from the URL. */
-export function useBoolParam(key: string, fallback: boolean) {
-  return useSearchParamState<boolean>(
-    key,
-    fallback,
-    (raw) => raw === '1',
-    (v) => (v === fallback ? null : v ? '1' : '0')
-  )
-}

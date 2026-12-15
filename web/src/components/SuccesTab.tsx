@@ -60,9 +60,9 @@ export function SuccesTab({
         </span>
       </div>
       <p className="plan-note muted" style={{ marginTop: 0 }}>
-        Coche les couleurs dont tu as <b>déjà débloqué le succès</b> en jeu. Le planificateur ne les
+        Coche les couleurs dont tu as <b>déjà débloqué le succès</b> en jeu. Le moteur ne les
         recomptera plus dans l'objectif — <b>sauf</b> si elles servent de parent pour atteindre une
-        génération supérieure (là, il te dira quand même de les reproduire).
+        génération supérieure (là, il les reproduira quand même).
       </p>
 
       {byGen.map(([gen, cols]) => {

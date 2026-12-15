@@ -167,7 +167,6 @@ export const api = {
     ),
 
   // ── live agent (read-only until the write path lands) ────────────────────
-  liveStatus: () => fetch('/api/live/status').then((r) => json<LiveStatus>(r)),
   liveFeed: (species: Species) =>
     fetch(`/api/live/feed?species=${encodeURIComponent(species)}`).then((r) => json<LiveFeed>(r)),
   liveToken: () =>

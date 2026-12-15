@@ -1,31 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Me, setUnauthorizedHandler } from './api'
-import { BreedingTree } from './components/BreedingTree'
-import { EnclosWorkspace } from './components/EnclosWorkspace'
 import { HerdTab } from './components/HerdTab'
-import { LiveBar } from './components/LiveBar'
-import { NamingTab } from './components/NamingTab'
-import { OddsCalculator } from './components/OddsCalculator'
 import { SettingsDialog } from './components/SettingsDialog'
 import { LiveTab } from './components/LiveTab'
 import { SuccesTab } from './components/SuccesTab'
 import type { AppState, Species } from './types'
 
 type SettingsSection = 'webhook' | 'species' | 'live'
-
-// Each tab is a real route, so a refresh / deep link lands back on the same tab. Paths are the
-// source of truth for "which tab is active"; per-page filters live in the query string (see the
-// individual tab components + useSearchParamState).
-const TABS = [
-  { path: '/enclos', label: 'Enclos' },
-  { path: '/etable', label: 'Étable' },
-  { path: '/succes', label: 'Succès' },
-  { path: '/planificateur', label: 'Planificateur' },
-  { path: '/probabilites', label: 'Probabilités' },
-  { path: '/nommage', label: 'Nommage' },
-  { path: '/live', label: '📡 Live' }
-] as const
 
 /** Logged-out landing — the only thing reachable without a Better Auth session. */
 function LoginWall() {
@@ -46,12 +27,9 @@ function LoginWall() {
 export default function App() {
   const [state, setState] = useState<AppState | null>(null)
   const [me, setMe] = useState<Me | null | undefined>(undefined) // undefined = checking
-  const [activeId, setActiveId] = useState<number | null>(null)
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
-  // The globally-selected species drives the per-species reference tabs (Succès/Naming/Roster/Odds/
-  // Tree). The herd/enclos + assistant stay cross-species. Persisted across reloads.
+  const [succesOpen, setSuccesOpen] = useState(false)
+  // The selected species drives the live feed and the succès popup. Persisted across reloads.
   const [species, setSpecies] = useState<Species>(
     () => (localStorage.getItem('dd-species') as Species) || 'dragodinde'
   )
@@ -77,9 +55,6 @@ export default function App() {
       const data = await api.getState()
       if (seq !== reqSeq.current) return // a newer refresh superseded this one
       setState(data)
-      setActiveId((cur) =>
-        cur != null && data.enclos.some((e) => e.id === cur) ? cur : (data.enclos[0]?.id ?? null)
-      )
     } catch {
       /* transient: keep last state */
     }
@@ -102,7 +77,7 @@ export default function App() {
   if (!state) return <div className="loading">Loading…</div>
 
   const { enclos, stable, achievements, meta, settings } = state
-  const allMounts = [...stable, ...enclos.flatMap((e) => e.mounts)]
+  const done = (achievements[species] ?? []).length
   // Species available in the selector: those enabled in settings (dragodinde is always present).
   const enabledSpecies = meta.species.filter(
     (s) => s.species === 'dragodinde' || settings.speciesConfig[s.species]?.enabled
@@ -126,25 +101,16 @@ export default function App() {
             ))}
           </select>
         )}
-        <nav className="tabs">
-          {TABS.map((t) => (
-            <button
-              key={t.path}
-              className={'tab' + (pathname === t.path ? ' active' : '')}
-              onClick={() => navigate(t.path)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
         <div className="settings">
-          <LiveBar />
+          <button className="ghost" title="Succès débloqués en jeu" onClick={() => setSuccesOpen(true)}>
+            🏆 Succès <span className="muted">{done}</span>
+          </button>
           <button
             className="ghost"
             title="Agent live (dofus)"
             onClick={() => setSettingsSection('live')}
           >
-            📡 Live {settings.liveConfigured && <span className="cfg-check">✓</span>}
+            🔌 Agent {settings.liveConfigured && <span className="cfg-check">✓</span>}
           </button>
           <button className="ghost" title="Espèces" onClick={() => setSettingsSection('species')}>
             🧬 Espèces
@@ -163,73 +129,20 @@ export default function App() {
         </div>
       </header>
 
-      <Routes>
-        <Route
-          path="/enclos"
-          element={
-            <EnclosWorkspace
-              enclos={enclos}
-              stable={stable}
-              activeId={activeId}
-              meta={meta}
-              onSelect={setActiveId}
-            />
-          }
-        />
-        <Route
-          path="/etable"
-          element={
-            <div className="split">
-              <HerdTab enclos={enclos} stable={stable} onChanged={refresh} />
-            </div>
-          }
-        />
-        <Route
-          path="/succes"
-          element={
-            <div className="split">
-              <SuccesTab
-                species={species}
-                achievements={achievements[species] ?? []}
-                onChanged={refresh}
-              />
-            </div>
-          }
-        />
-        <Route
-          path="/planificateur"
-          element={
-            <div className="split">
-              <BreedingTree species={species} mounts={allMounts} />
-            </div>
-          }
-        />
-        <Route
-          path="/probabilites"
-          element={
-            <div className="split">
-              <OddsCalculator species={species} />
-            </div>
-          }
-        />
-        <Route
-          path="/nommage"
-          element={
-            <div className="split">
-              <NamingTab species={species} />
-            </div>
-          }
-        />
-        <Route
-          path="/live"
-          element={
-            <div className="split">
-              <LiveTab species={species} />
-            </div>
-          }
-        />
-        <Route path="*" element={<Navigate to="/enclos" replace />} />
-      </Routes>
+      <main className="single">
+        <LiveTab species={species} />
+        <details className="pane herd-fold">
+          <summary>
+            🐴 Troupeau — {stable.length + enclos.reduce((n, e) => n + e.mounts.length, 0)} montures
+            (keeper modifiable)
+          </summary>
+          <HerdTab enclos={enclos} stable={stable} onChanged={refresh} />
+        </details>
+      </main>
+
+      <Modal open={succesOpen} onClose={() => setSuccesOpen(false)}>
+        <SuccesTab species={species} achievements={achievements[species] ?? []} onChanged={refresh} />
+      </Modal>
 
       <SettingsDialog
         open={settingsSection !== null}
@@ -241,5 +154,37 @@ export default function App() {
         speciesMeta={meta.species}
       />
     </>
+  )
+}
+
+/** A native modal <dialog>: Esc or a click on the backdrop closes it. */
+function Modal({
+  open,
+  onClose,
+  children
+}: {
+  open: boolean
+  onClose: () => void
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const d = ref.current
+    if (!d) return
+    if (open && !d.open) d.showModal()
+    if (!open && d.open) d.close()
+  }, [open])
+  return (
+    <dialog
+      ref={ref}
+      className="wide"
+      onClose={onClose}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
+      <div className="modal-close">
+        <button className="ghost" onClick={onClose}>✕</button>
+      </div>
+      {children}
+    </dialog>
   )
 }
