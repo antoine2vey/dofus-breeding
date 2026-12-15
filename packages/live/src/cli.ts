@@ -304,6 +304,7 @@ const runBridge = async () => {
   }
   if (execute) await expireQueue('companion started')
   let bridgeLost = false
+  let lastTickError = ''
   let busy = false
   type ReadState = Awaited<ReturnType<typeof readBridgeState>>
   // One action in flight at a time; acked once a later read shows its effect.
@@ -460,6 +461,8 @@ const runBridge = async () => {
         if (execute) await expireQueue('bridge lost and back')
       }
       let state = await readBridgeState(client)
+      if (lastTickError) console.log('bridge reads back')
+      lastTickError = ''
       // Settle the action in flight first: checking for a survey while it is still marked in
       // flight starved the surveys during a run of moves (each move leased right after the last).
       await settle(state)
@@ -500,7 +503,10 @@ const runBridge = async () => {
       const low = refuelDue(state)
       if (low !== undefined) await runRefuel(low)
     } catch (err) {
-      console.error(`bridge tick failed: ${(err as Error).message}`)
+      // The same failure every 5 s (the breeding window closed) is logged once, until it changes.
+      const msg = `bridge tick failed: ${(err as Error).message}`
+      if (msg !== lastTickError) console.error(msg)
+      lastTickError = msg
       if (!bridgeLost && !(await bridgeUp())) {
         bridgeLost = true
         console.error('bridge lost — waiting for the game to come back')
