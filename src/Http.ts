@@ -74,6 +74,10 @@ import { cycleStatus, runCycle, startCycle, stopCycle } from './Cycle.js'
 import { observeRides, runWave, startWave, stopWave, waveStatus } from './Pipeline.js'
 import { requireUserId, withUser } from './tenant.js'
 
+// Last automatic purge (in-memory: a restart purges again at the next whole-herd read).
+const PURGE_EVERY_MS = 3600_000
+let lastPurge = 0
+
 /** The one projection from a stored Dragodinde to the planner's AssistMount. AssistMount is a
  *  superset of the recommender's InvMount, so this single adapter feeds /api/recommend,
  *  /api/assistant/plan, and the AI getState alike. */
@@ -1085,6 +1089,19 @@ const router3 = router2.pipe(
           })
         }
       ])
+      // Purge, at most hourly and only after a whole-herd read: delete gone rows proven out of the
+      // game (consumed by a cloning, or missing from 3+ whole-herd reads for an hour).
+      if (readIsComplete(state) && Date.now() - lastPurge >= PURGE_EVERY_MS) {
+        lastPurge = Date.now()
+        yield* repo.purgeGone(species, { dryRun: false }).pipe(
+          Effect.tap((r) =>
+            r.deleted > 0
+              ? Effect.logInfo(`purge: deleted ${r.purge.map((p) => `#${p.id} ${p.name ?? ''} (${p.why})`).join(', ')}`)
+              : Effect.void
+          ),
+          Effect.catchAllCause((cause) => Effect.logError('purge failed', cause))
+        )
+      }
       // `pipeline`: a wave is running, so the companion surveys the closed paddocks every minute.
       return HttpServerResponse.unsafeJson({ ...result, events: events.map((e) => e.kind), pipeline })
     }).pipe(Effect.tapErrorCause((cause) => Effect.logError('bridge ingest failed', cause)))

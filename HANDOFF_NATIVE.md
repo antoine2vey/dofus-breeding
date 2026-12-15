@@ -570,6 +570,21 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   breeding, surveys, refuel) and every 5 min while idle; each call checks that both timers were
   recreated. Any failure → no game action until restart (fail closed), reads go on.
 
+### 4k. Purging rows that left the game (2026-12-15)
+
+- `packages/core/src/purge.ts` `purgeable` decides; `Repo.purgeGone` applies. A row is deleted only
+  if it is `gone`, not a keeper, its uuid is not in the current read, and either
+  - **clone**: a clone ack's `applied.consumedId` names it and it has no uuid left, or
+  - **stale**: ≥ 3 whole-herd reads since its `synced_at` and ≥ 1 h old. Whole-herd reads are the
+    `bridge` live_events with `complete: true` (`readIsComplete`), logged since this change only.
+- Children keep the deleted parent's colour: `grand_a/b = COALESCE(grand, parent colour)`, then
+  `parent_*_id = NULL`. The DELETE re-checks `gone = 1`.
+- `POST /api/live/purge {species, dryRun}` is a dry run unless `dryRun: false`. The backend also
+  purges by itself at most hourly, after a whole-herd read, and logs what it deleted.
+- First run: the 18 clone-consumed rows were deleted (90 → 72 rows, 67 alive = 67 rides). Backup
+  before it: `scratchpad/live-prepurge.db` (`VACUUM INTO`; the DB is in WAL mode, so do not copy
+  the file). Stale candidates then: #68, 69, 70, 96, 118. Row 154 already pointed at a missing #73.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /

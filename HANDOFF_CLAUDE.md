@@ -208,6 +208,8 @@ preferring primitive-only signatures.
 - The idle detector (`InputManager.m_EventListeners` target, obfuscated class) is reset only through
   the method keepalive.ts identifies from bytes; calling its other methods to see what they do
   breaks the session (`Reset()` unsubscribes it) or shows the inactive popup (HANDOFF_NATIVE §4j).
+- Gone rows are deleted only with proof (clone consumed, or missed by 3+ whole-herd reads over an
+  hour). Back up with `VACUUM INTO`, not a file copy (WAL) (HANDOFF_NATIVE §4k).
 - The raising wave keeps mounts in place after calm and holds while its game commands are in
   flight (HANDOFF_NATIVE §4f).
 
