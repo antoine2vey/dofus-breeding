@@ -32,7 +32,9 @@ export const LAYOUT = {
   info: { rides: 'rides', gauges: 'gaugesValues', active: 'activeGauges' },
   // What opens the rename window: handler service gjw, method blik(cfi), cfi = request
   // (rideId, name, BreedingLineType). See openRenameWindow.
-  renameOpen: { service: 'gjw', handler: 'blik', event: 'cfi' },
+  // After the 2026-12-15 update the request is cep (was cfi); the service and handler (were gjw /
+  // blik) are not found yet, so renames fail until they are.
+  renameOpen: { service: 'gjw', handler: 'blik', event: 'cep' },
   // Filling bars with extracts (2026-12-15, see fillPaddock). The breeding window's inventory panel
   // is the StorageUI whose owner is the live BreedingUi; its list holds `me` entries (stack quantity
   // at +0x48, item data at +0x60 whose uid is at +0x14 — what PaddockGaugeFillUi.Init reads).
@@ -41,15 +43,16 @@ export const LAYOUT = {
     storage: 'Core.UILogic.Inventory.Uis.StorageUI',
     owner: 'm_owner',
     items: 'm_itemsInventoryItems', // List<lz>
-    entry: 'me',
-    qty: 'dfim',
-    data: 'dfiq', // md: uid dfgw, template dfhk (ItemData: id, typeId), effects dfhj
-    ref: '<dfin>k__BackingField',
-    uid: 'dfgw',
-    template: 'dfhk',
-    effects: 'dfhj',
+    entry: 'mc', // was me before the 2026-12-15 client update
+    qty: 'blkk',
+    data: 'blko', // mb: uid bliu, template blji (ItemData: id, typeId), effects bljh
+    ref: '<blkl>k__BackingField',
+    uid: 'bliu',
+    template: 'blji',
+    effects: 'bljh',
     extractType: 326,
-    request: 'cep', // .ctor(List<lz> items, StorageUI, PaddockUi)
+    request: 'cdw', // .ctor(List<lz> items, StorageUI, PaddockUi) — was cep
+    // service / opener: NOT yet found after the 2026-12-15 update (were gjw / blij): refuel fails
     service: 'gjw',
     opener: 'blij', // gjw.blij(cep) — shows the fill window with those items at their quantity
     window: 'Core.UILogic.Breeding.PaddockGaugeFillUi',
