@@ -67,6 +67,7 @@ import {
   Repo,
   type SeedInput
 } from './Repo.js'
+import { observeRides, runWave, startWave, stopWave, waveStatus } from './Pipeline.js'
 import { requireUserId, withUser } from './tenant.js'
 
 /** The one projection from a stored Dragodinde to the planner's AssistMount. AssistMount is a
@@ -378,7 +379,7 @@ const router1 = HttpRouter.empty.pipe(
       }
       const species = normalizeSpecies(body.species)
       const enclos = yield* repo.all
-      const all = yield* repo.allMounts // stable + enclos — the whole collection
+      const all = yield* repo.herd // stable + enclos — the whole collection
       const emptySlots = enclos.reduce(
         (s, e) => s + Math.max(0, MAX_DRAGODINDES - e.mounts.length),
         0
@@ -408,7 +409,7 @@ const router1 = HttpRouter.empty.pipe(
       }
       const species = normalizeSpecies(body.species)
       const enclos = yield* repo.all
-      const all = yield* repo.allMounts
+      const all = yield* repo.herd
       const mounts = all.filter((m) => m.species === species).map(toAssistMount)
       // enclos count is the TOTAL (mixed-species) occupancy so free capacity is correct.
       const assistEnclos: AssistEnclos[] = enclos.map((e) => ({
@@ -454,7 +455,7 @@ const router1 = HttpRouter.empty.pipe(
       }
       const species = normalizeSpecies(body.species)
       const items = Array.isArray(body.items) ? body.items : []
-      const all = yield* repo.allMounts
+      const all = yield* repo.herd
       const mounts = all.filter((m) => m.species === species).map(toAssistMount)
       const acc = cheptelAccounting(species, {
         mounts,
@@ -529,7 +530,7 @@ const router1 = HttpRouter.empty.pipe(
       const actions: AiActions = {
         getState: async () => {
           const enclos = await runScoped(repo.all)
-          const all = await runScoped(repo.allMounts)
+          const all = await runScoped(repo.herd)
           return {
             mounts: all.map((m) => ({ ...toAssistMount(m), species: m.species })),
             enclos: enclos.map((e) => ({
@@ -846,6 +847,31 @@ const router3 = router2.pipe(
     })
   ),
 
+  // Raising pipeline: the running wave and its last step; start (planner's picks) or stop it.
+  HttpRouter.get(
+    '/api/pipeline',
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest
+      const species = normalizeSpecies(new URL(req.url, 'http://x').searchParams.get('species') ?? undefined)
+      return HttpServerResponse.unsafeJson(yield* waveStatus(species))
+    })
+  ),
+  HttpRouter.post(
+    '/api/pipeline',
+    Effect.gen(function* () {
+      const body = (yield* readBody) as { species?: string; action?: string; targetGen?: number; level?: number }
+      const species = normalizeSpecies(body.species)
+      if (body.action === 'start') {
+        const started = yield* startWave(species, { targetGen: body.targetGen, level: body.level })
+        return HttpServerResponse.unsafeJson(started)
+      }
+      if (body.action === 'stop') {
+        yield* stopWave(species)
+        return HttpServerResponse.unsafeJson({ stopped: true })
+      }
+      return HttpServerResponse.unsafeJson({ error: 'action must be start or stop' }, { status: 400 })
+    })
+  ),
   HttpRouter.get(
     '/api/live/status',
     Effect.gen(function* () {
@@ -893,8 +919,8 @@ const router3 = router2.pipe(
   ),
 
   // Bridge ingest: the companion reads the client's own objects through the in-process bridge and
-  // posts the flattened state. Same reconcile path as the packet ingest. Read-only on purpose: name
-  // deviations are reported, never turned into queued renames from here.
+  // posts the flattened state. Same reconcile path as the packet ingest; a name off the naming
+  // convention is queued as a rename back to it.
   HttpRouter.post(
     '/api/live/bridge',
     Effect.gen(function* () {
@@ -926,6 +952,37 @@ const router3 = router2.pipe(
         renaming
       })
       const result = yield* reconcileEvents(species, events, BRIDGE_CALIBRATION)
+      // A name off the convention is renamed back in the game. The expected name is rebuilt from
+      // the facts just stored (the game's own colour, sex and parent colours, plus the app's
+      // keeper flag), so a stale row never pushes a wrong name. One rename at a time per mount,
+      // and none again for 10 minutes after one failed.
+      const named = result.deviations.filter((d) => d.field === 'name')
+      if (named.length) {
+        const fresh = (yield* repo.liveStateFor(species)).expectedNames
+        const busy = new Set(
+          open.filter((c) => c.kind === 'rename').map((c) => (JSON.parse(c.payload) as { uuid?: string }).uuid)
+        )
+        const failed = new Set(
+          (yield* repo.listCommands('failed'))
+            .filter((c) => c.kind === 'rename' && c.created_at > Date.now() - 600_000)
+            .map((c) => c.payload)
+        )
+        const renames = named
+          .map((d) => ({ uuid: d.uuid, name: fresh[d.uuid], observed: d.observed }))
+          .filter((r): r is { uuid: string; name: string; observed: string } => !!r.name && r.name !== r.observed)
+          .filter((r) => !busy.has(r.uuid))
+          .map((r) => ({ kind: 'rename' as const, payload: { uuid: r.uuid, name: r.name } }))
+          .filter((c) => !failed.has(JSON.stringify(c.payload)))
+        if (renames.length) yield* repo.enqueueCommands(species, renames)
+      }
+      // Raising pipeline: remember what this read showed, then let the running wave take a step.
+      // Its failure never fails the ingest.
+      yield* observeRides(state.rides)
+      yield* runWave(species, { unsure: result.unmatched.length > 0 }).pipe(
+        Effect.catchAllCause((cause) => Effect.logError('pipeline step failed', cause))
+      )
+      const wave = yield* repo.getWave(species)
+      const pipeline = !!wave && wave.phase !== 'done'
       yield* repo.recordLiveEvents(body.build?.slice(0, 64) ?? null, [
         {
           kind: 'bridge',
@@ -936,7 +993,8 @@ const router3 = router2.pipe(
           })
         }
       ])
-      return HttpServerResponse.unsafeJson({ ...result, events: events.map((e) => e.kind) })
+      // `pipeline`: a wave is running, so the companion surveys the closed paddocks every minute.
+      return HttpServerResponse.unsafeJson({ ...result, events: events.map((e) => e.kind), pipeline })
     }).pipe(Effect.tapErrorCause((cause) => Effect.logError('bridge ingest failed', cause)))
   ),
 
@@ -992,7 +1050,7 @@ const router3 = router2.pipe(
       }
       const species = normalizeSpecies(body.species)
       const enclos = yield* repo.all
-      const all = yield* repo.allMounts
+      const all = yield* repo.herd
       const liveState = yield* repo.liveStateFor(species)
       const plan = assistantPlan(species, {
         mounts: all.filter((m) => m.species === species).map(toAssistMount),
@@ -1119,7 +1177,7 @@ const router4 = router3.pipe(
       const repo = yield* Repo
       const body = (yield* readBody) as { freeSlots?: number }
       const enclos = yield* repo.all
-      const all = yield* repo.allMounts
+      const all = yield* repo.herd
       const emptySlots = enclos.reduce(
         (s, e) => s + Math.max(0, MAX_DRAGODINDES - e.mounts.length),
         0

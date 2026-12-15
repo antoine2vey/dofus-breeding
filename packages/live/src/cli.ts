@@ -260,9 +260,17 @@ const runReplay = async () => {
 // ── bridge mode ────────────────────────────────────────────────────────────
 const runBridge = async () => {
   const client = createBridgeClient()
-  await client.ping().catch(() => {
-    throw new Error('bridge not answering on 127.0.0.1:47777 — inject it (dofus-host.exe inject)')
-  })
+  // A one-shot print needs the bridge now; the long-running companion waits for the game to be
+  // (re)injected instead of exiting, so a game restart never takes the sync down.
+  for (let warned = false; ; ) {
+    const up = await client.ping().then(() => true, () => false)
+    if (up) break
+    if (printOnly)
+      throw new Error('bridge not answering on 127.0.0.1:47777 — inject it (dofus-host.exe inject)')
+    if (!warned) console.error('bridge not answering on 127.0.0.1:47777 — waiting for an injected game')
+    warned = true
+    await new Promise((r) => setTimeout(r, 5000))
+  }
   if (printOnly) {
     console.log(JSON.stringify(await readBridgeState(client), null, 2))
     return
@@ -371,7 +379,13 @@ const runBridge = async () => {
     lastOpen = open
     return execute && !dryRun && !inFlight && Date.now() - lastPlayerSwitch >= 30_000
   }
-  const surveyDue = (calm: boolean) => calm && surveyMs > 0 && Date.now() - lastSurvey >= surveyMs
+  // While the backend runs a raising wave, every paddock is read each minute: the engine decides
+  // on observed stats only, and a mount must not sit past its threshold for 10 minutes.
+  const WAVE_SURVEY_MS = 60_000
+  let waveRunning = false
+  const surveyEvery = () => (waveRunning ? Math.min(surveyMs || WAVE_SURVEY_MS, WAVE_SURVEY_MS) : surveyMs)
+  const surveyDue = (calm: boolean) =>
+    calm && surveyEvery() > 0 && Date.now() - lastSurvey >= surveyEvery()
   const barSurveyDue = (calm: boolean) =>
     calm && barSurveyMs > 0 && Date.now() - Math.max(lastBarSurvey, lastSurvey) >= barSurveyMs
 
@@ -427,6 +441,10 @@ const runBridge = async () => {
         } else console.warn(`  survey abandoned: ${out.error}`)
       }
       const res = await backend.bridge(species, state)
+      if (!!res.pipeline !== waveRunning) {
+        waveRunning = !!res.pipeline
+        console.log(waveRunning ? '  raising wave running: surveying every minute' : '  raising wave over')
+      }
       const open = state.openPaddock ? ` · enclos ${state.openPaddock.index} open` : ''
       const seen = readIsComplete(state) ? 'whole herd' : 'partial herd'
       console.log(

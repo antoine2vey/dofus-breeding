@@ -237,6 +237,14 @@ export const api = {
 
   // ── live agent (read-only until the write path lands) ────────────────────
   liveStatus: () => fetch('/api/live/status').then((r) => json<LiveStatus>(r)),
+  pipeline: (species: Species) =>
+    fetch(`/api/pipeline?species=${encodeURIComponent(species)}`).then((r) => json<PipelineStatus>(r)),
+  pipelineAction: (species: Species, action: 'start' | 'stop') =>
+    fetch('/api/pipeline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ species, action })
+    }).then((r) => json<{ wave: PipelineWave; picked: number } | { stopped: true }>(r)),
   liveToken: () =>
     fetch('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
   liveTokenRevoke: () =>
@@ -267,4 +275,17 @@ export const api = {
     }).then((r) => json<{ queued: number; unlinkable: number[]; summary: string }>(r)),
   liveCommands: (state = 'pending') =>
     fetch(`/api/live/commands?state=${state}`).then((r) => json<{ commands: LiveCommand[] }>(r))
+}
+
+/** The raising wave the backend drives (core/pipeline.ts). */
+export interface PipelineWave {
+  phase: 'calm' | 'build' | 'warm' | 'love' | 'done'
+  mountIds: number[]
+  startedAt: number
+  phaseAt: number
+}
+export interface PipelineStatus {
+  wave: PipelineWave | null
+  progress: { id: number; name: string; needs: boolean; fresh: boolean; enclosId: number | null }[]
+  waiting: string | null
 }

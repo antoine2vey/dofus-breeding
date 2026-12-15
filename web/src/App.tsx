@@ -10,6 +10,7 @@ import { NamingTab } from './components/NamingTab'
 import { OddsCalculator } from './components/OddsCalculator'
 import { OnboardingWizard } from './components/OnboardingWizard'
 import { SettingsDialog } from './components/SettingsDialog'
+import { PipelineTab } from './components/PipelineTab'
 import { SuccesTab } from './components/SuccesTab'
 import type { AppState, DragoPatch, EnclosPatch, Species } from './types'
 
@@ -22,6 +23,7 @@ const TABS = [
   { path: '/enclos', label: 'Enclos' },
   { path: '/etable', label: 'Étable' },
   { path: '/assistant', label: 'Assistant' },
+  { path: '/elevage', label: 'Élevage auto' },
   { path: '/succes', label: 'Succès' },
   { path: '/planificateur', label: 'Planificateur' },
   { path: '/probabilites', label: 'Probabilités' },
@@ -265,6 +267,14 @@ export default function App() {
                 speciesConfig={settings.speciesConfig}
                 onChanged={refresh}
               />
+            </div>
+          }
+        />
+        <Route
+          path="/elevage"
+          element={
+            <div className="split">
+              <PipelineTab species={species} mounts={allMounts} />
             </div>
           }
         />

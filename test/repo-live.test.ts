@@ -179,3 +179,57 @@ it.effect('enclos-seen links the game index once and does not duplicate', () =>
     })
   )
 )
+
+it.effect('a mount gone from the game leaves its enclos and every planner input', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const enclosId = (yield* repo.all)[0].id
+      const m = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'F' }))
+      yield* repo.moveDrago(m.id, enclosId)
+      yield* repo.linkMountUuid(m.id, 'uuid-gone')
+      yield* repo.applyLivePatches('dragodinde', [{ kind: 'miss', id: m.id, missed: 2, gone: true }])
+      const row = (yield* repo.allMounts).find((x) => x.id === m.id)!
+      expect(row.gone).toBe(true) // kept, never deleted
+      expect(row.enclosId).toBeNull()
+      expect((yield* repo.herd).some((x) => x.id === m.id)).toBe(false)
+      expect((yield* repo.all).flatMap((e) => e.mounts).some((x) => x.id === m.id)).toBe(false)
+    })
+  )
+)
+
+it.effect('a newborn the game reports adopts the birth recorded in the app, lineage kept', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const dad = Option.getOrThrow(yield* repo.addDrago({ color: 'Pourpre', sex: 'M', status: 'feconde' }))
+      const mum = Option.getOrThrow(yield* repo.addDrago({ color: 'Indigo', sex: 'F', status: 'feconde' }))
+      const recorded = Option.getOrThrow(
+        yield* repo.recordCross({ parentAId: dad.id, parentBId: mum.id, color: 'Indigo', sex: 'M' })
+      )
+      const before = (yield* repo.allMounts).length
+      const res = yield* repo.applyLivePatches('dragodinde', [
+        {
+          kind: 'insert',
+          uuid: 'newborn',
+          species: 'dragodinde',
+          name: 'i-m-p-i', // named off the convention in the game: still the same birth
+          sex: 'M',
+          colour: 'Indigo',
+          status: 'fertile',
+          stats: { endurance: 0, maturite: 0, amour: 0, serenity: 0 },
+          grandparents: ['Pourpre', 'Indigo'],
+          level: 1,
+          enclosId: null
+        }
+      ])
+      expect(res.created).toHaveLength(0)
+      const all = yield* repo.allMounts
+      expect(all).toHaveLength(before)
+      const row = all.find((x) => x.id === recorded.id)!
+      expect(row.gameUuid).toBe('newborn')
+      expect(row.name).toBe('i-m-p-i')
+      expect([row.parentA, row.parentB]).toEqual([dad.id, mum.id])
+    })
+  )
+)

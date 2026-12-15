@@ -1,0 +1,291 @@
+// Raising pipeline: a wave of mounts taken from fertile to féconde in four phases, all mounts of
+// the wave finishing a phase before the next one starts.
+//
+//   calm   serenity into [−2000, −100]: the Slapper (serenity−) for mounts above −100, the Patter
+//          (serenity+) for mounts below −2000. Endurance only rises while serenity is in
+//          [−5000, −1] and maturité only in [−2000, +2000], so this band feeds both.
+//   build  endurance + maturité to 20000.
+//   warm   serenity to +100 or more with the Patter: amour only rises while serenity is above 0.
+//   love   amour + XP until amour reaches 20000.
+//
+// A mount done with a phase is withdrawn to the étable and waits there; a mount that does not
+// need a phase skips it. The thresholds are one-sided on purpose: overshooting −100 (down to
+// −2000) or +100 (up to +5000) keeps every stat of the next phase rising, so a late read only
+// costs a few ticks.
+//
+// Pure: one call = one step from the synced state. The caller turns the moves and bar changes
+// into game commands, and calls again on the next read.
+
+import type { FuelKey } from './live.js'
+
+export const WAVE_STAT_MAX = 20000
+export const CALM_HIGH = -100 // calm: at or below this…
+export const CALM_LOW = -2000 // …and at or above this
+export const WARM_AT = 100 // warm: at or above this
+export const ENCLOS_SLOTS = 10
+/** A decision about a mount needs a read this recent. */
+export const WAVE_FRESH_MS = 3 * 60_000
+
+export type WavePhase = 'calm' | 'build' | 'warm' | 'love' | 'done'
+export const WAVE_PHASES: ReadonlyArray<WavePhase> = ['calm', 'build', 'warm', 'love', 'done']
+
+export interface WaveStats {
+  readonly endurance: number
+  readonly maturite: number
+  readonly amour: number
+  readonly serenity: number
+}
+
+export interface WaveMount {
+  readonly id: number
+  readonly name: string
+  /** Linked to the game: only these can be moved. */
+  readonly linked: boolean
+  readonly enclosId: number | null
+  readonly stats: WaveStats
+  /** When the game last showed this mount (ms), null if never. */
+  readonly syncedAt: number | null
+}
+
+export interface WaveEnclos {
+  readonly id: number
+  /** Bound to a game paddock: only these are driven. */
+  readonly bound: boolean
+  readonly focus: ReadonlyArray<FuelKey>
+}
+
+export interface Wave {
+  readonly phase: WavePhase
+  readonly mountIds: ReadonlyArray<number>
+  readonly startedAt: number
+  readonly phaseAt: number
+}
+
+export interface WaveMove {
+  readonly id: number
+  /** null = étable. */
+  readonly to: number | null
+  readonly why: string
+}
+
+export interface WaveFocus {
+  readonly enclosId: number
+  readonly bars: ReadonlyArray<FuelKey>
+}
+
+export interface WaveProgress {
+  readonly id: number
+  readonly name: string
+  readonly needs: boolean
+  readonly fresh: boolean
+  readonly enclosId: number | null
+}
+
+export interface WaveStepResult {
+  readonly wave: Wave
+  readonly moves: ReadonlyArray<WaveMove>
+  readonly focus: ReadonlyArray<WaveFocus>
+  readonly progress: ReadonlyArray<WaveProgress>
+  /** Why the phase is not advancing, when it is not. */
+  readonly waiting?: string
+  readonly log: ReadonlyArray<string>
+}
+
+type Direction = 'down' | 'up'
+
+const needsBuild = (s: WaveStats) => s.endurance < WAVE_STAT_MAX || s.maturite < WAVE_STAT_MAX
+const needsLove = (s: WaveStats) => s.amour < WAVE_STAT_MAX
+
+/** Does this mount still need the phase? */
+export function needsPhase(phase: WavePhase, s: WaveStats): boolean {
+  switch (phase) {
+    case 'calm':
+      return needsBuild(s) && (s.serenity > CALM_HIGH || s.serenity < CALM_LOW)
+    case 'build':
+      return needsBuild(s)
+    case 'warm':
+      return needsLove(s) && s.serenity < WARM_AT
+    case 'love':
+      return needsLove(s)
+    case 'done':
+      return false
+  }
+}
+
+const calmDirection = (s: WaveStats): Direction => (s.serenity < CALM_LOW ? 'up' : 'down')
+
+const BARS: Readonly<Record<Exclude<WavePhase, 'calm' | 'done'>, ReadonlyArray<FuelKey>>> = {
+  build: ['endurance', 'maturite'],
+  warm: ['serenityPlus'],
+  love: ['amour', 'xp']
+}
+const calmBars = (d: Direction): ReadonlyArray<FuelKey> => [d === 'down' ? 'serenityMinus' : 'serenityPlus']
+
+const sameBars = (a: ReadonlyArray<FuelKey>, b: ReadonlyArray<FuelKey>) =>
+  a.length === b.length && [...a].sort().join() === [...b].sort().join()
+
+/** The mounts a new wave takes: linked picks that still need anything, at most one per slot. */
+export function waveFrom(
+  picks: ReadonlyArray<WaveMount>,
+  enclos: ReadonlyArray<WaveEnclos>,
+  now: number
+): Wave {
+  const slots = enclos.filter((e) => e.bound).length * ENCLOS_SLOTS
+  const ids = picks
+    .filter((m) => m.linked && (needsBuild(m.stats) || needsLove(m.stats)))
+    .slice(0, slots)
+    .map((m) => m.id)
+  return { phase: 'calm', mountIds: ids, startedAt: now, phaseAt: now }
+}
+
+/**
+ * One step. `mounts` is every mount of the user (the enclos occupants that are not in the wave
+ * are withdrawn: a running wave owns the bound enclos).
+ */
+export function waveStep(
+  wave: Wave,
+  mounts: ReadonlyArray<WaveMount>,
+  enclos: ReadonlyArray<WaveEnclos>,
+  now: number,
+  opts: { freshMs?: number } = {}
+): WaveStepResult {
+  const freshMs = opts.freshMs ?? WAVE_FRESH_MS
+  const log: string[] = []
+  const byId = new Map(mounts.map((m) => [m.id, m]))
+  // A mount gone from the collection leaves the wave.
+  const members = wave.mountIds.map((id) => byId.get(id)).filter((m): m is WaveMount => !!m)
+  const memberIds = new Set(members.map((m) => m.id))
+  const fresh = (m: WaveMount) => m.syncedAt !== null && now - m.syncedAt <= freshMs
+  const driven = enclos.filter((e) => e.bound)
+  const drivenIds = new Set(driven.map((e) => e.id))
+
+  let phase = wave.phase
+  let phaseAt = wave.phaseAt
+  const progressOf = (p: WavePhase): WaveProgress[] =>
+    members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      needs: needsPhase(p, m.stats),
+      fresh: fresh(m),
+      enclosId: m.enclosId
+    }))
+
+  // Advance through every phase that is finished: nobody needs it, every member was read
+  // recently, and nobody is still in an enclos (withdrawn first, then the next phase starts).
+  let waiting: string | undefined
+  while (phase !== 'done') {
+    const stale = members.filter((m) => !fresh(m))
+    const needing = members.filter((m) => needsPhase(phase, m.stats))
+    const inside = members.filter((m) => m.enclosId !== null && drivenIds.has(m.enclosId))
+    if (needing.length) {
+      waiting = `${needing.length} mount(s) still in ${phase}`
+      break
+    }
+    if (stale.length) {
+      waiting = `waiting for a fresh read of ${stale.map((m) => m.name).join(', ')}`
+      break
+    }
+    if (inside.length) {
+      waiting = `withdrawing ${inside.length} mount(s) before the next phase`
+      break
+    }
+    const next = WAVE_PHASES[WAVE_PHASES.indexOf(phase) + 1] as WavePhase
+    log.push(`${phase} done → ${next}`)
+    phase = next
+    phaseAt = now
+  }
+
+  const moves: WaveMove[] = []
+  const focus: WaveFocus[] = []
+  const occupants = new Map<number, number[]>(driven.map((e) => [e.id, []]))
+  for (const m of mounts)
+    if (m.enclosId !== null && occupants.has(m.enclosId)) occupants.get(m.enclosId)!.push(m.id)
+
+  const withdraw = (m: WaveMount, why: string) => {
+    moves.push({ id: m.id, to: null, why })
+    const list = occupants.get(m.enclosId as number)
+    if (list) list.splice(list.indexOf(m.id), 1)
+  }
+
+  // 1. Withdraw: mounts that are not in the wave, and members done with the phase (only on a
+  //    fresh read: a stale one may simply not have been seen since it got there).
+  for (const m of mounts) {
+    if (m.enclosId === null || !drivenIds.has(m.enclosId) || !m.linked) continue
+    if (!memberIds.has(m.id)) {
+      if (phase !== 'done') withdraw(m, 'not in the wave') // a finished wave releases the enclos
+    } else if (phase === 'done') withdraw(m, 'wave done')
+    else if (fresh(m) && !needsPhase(phase, m.stats)) withdraw(m, `${phase} reached`)
+  }
+
+  if (phase !== 'done') {
+    // 2. Bars per enclos. In calm, an enclos keeps the direction of the members inside it
+    //    (majority); empty ones go to whichever direction still has members waiting.
+    const dirOf = new Map<number, Direction>()
+    const desired = new Map<number, ReadonlyArray<FuelKey>>()
+    const needingMembers = members.filter((m) => m.linked && needsPhase(phase, m.stats))
+    if (phase === 'calm') {
+      for (const e of driven) {
+        const inside = (occupants.get(e.id) ?? [])
+          .map((id) => byId.get(id)!)
+          .filter((m) => memberIds.has(m.id) && needsPhase('calm', m.stats))
+        if (!inside.length) continue
+        const up = inside.filter((m) => calmDirection(m.stats) === 'up').length
+        dirOf.set(e.id, up > inside.length - up ? 'up' : 'down')
+      }
+      const waitingDir = (d: Direction) =>
+        needingMembers.filter((m) => m.enclosId === null && calmDirection(m.stats) === d).length
+      const room = (d: Direction) =>
+        driven
+          .filter((e) => dirOf.get(e.id) === d)
+          .reduce((n, e) => n + ENCLOS_SLOTS - (occupants.get(e.id)?.length ?? 0), 0)
+      for (const e of driven) {
+        if (dirOf.has(e.id) || (occupants.get(e.id)?.length ?? 0) >= ENCLOS_SLOTS) continue
+        const short = (['up', 'down'] as const).find((d) => waitingDir(d) > room(d))
+        if (short) dirOf.set(e.id, short)
+      }
+      for (const [id, d] of dirOf) desired.set(id, calmBars(d))
+    } else {
+      for (const e of driven) desired.set(e.id, BARS[phase])
+    }
+
+    // 3. Place members waiting in the étable, in wave order, into an enclos with room and the
+    //    right bars. A member that is in an enclos with the wrong bars comes out first.
+    for (const m of needingMembers) {
+      if (m.enclosId === null || !drivenIds.has(m.enclosId)) continue
+      const want = phase === 'calm' ? calmBars(calmDirection(m.stats)) : BARS[phase]
+      const has = desired.get(m.enclosId)
+      if (has && !sameBars(has, want)) withdraw(m, 'wrong bars for it')
+    }
+    for (const m of needingMembers) {
+      if (m.enclosId !== null && drivenIds.has(m.enclosId)) continue
+      if (moves.some((x) => x.id === m.id)) continue // just withdrawn: placed on a later step
+      const want = phase === 'calm' ? calmBars(calmDirection(m.stats)) : BARS[phase]
+      const target = driven.find(
+        (e) =>
+          (occupants.get(e.id)?.length ?? 0) < ENCLOS_SLOTS &&
+          sameBars(desired.get(e.id) ?? [], want)
+      )
+      if (!target) continue
+      moves.push({ id: m.id, to: target.id, why: `${phase}` })
+      occupants.get(target.id)!.push(m.id)
+    }
+
+    // 4. Bars: the desired ones where members are (or are going); none in an empty enclos.
+    for (const e of driven) {
+      const busy = (occupants.get(e.id) ?? []).some((id) => memberIds.has(id))
+      const bars = busy ? (desired.get(e.id) ?? []) : []
+      if (!sameBars(e.focus, bars)) focus.push({ enclosId: e.id, bars })
+    }
+  } else {
+    for (const e of driven) if (e.focus.length) focus.push({ enclosId: e.id, bars: [] })
+  }
+
+  return {
+    wave: { ...wave, phase, phaseAt },
+    moves,
+    focus,
+    progress: progressOf(phase),
+    ...(waiting && phase !== 'done' ? { waiting } : {}),
+    log
+  }
+}

@@ -8,6 +8,7 @@ import {
   mergeSpeciesConfig,
   normalizeSpecies,
   type Patch,
+  type Wave,
   parseName,
   SPECIES,
   type Species,
@@ -440,6 +441,10 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
     if (!enclosLive.some((c) => c.name === 'synced_at'))
       yield* sql.unsafe(`ALTER TABLE enclos ADD COLUMN synced_at INTEGER`)
     yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_enclos_game_id ON enclos(user_id, game_id) WHERE game_id IS NOT NULL`
+    // The raising pipeline's running wave, one per user and species (core/pipeline.ts).
+    yield* sql`CREATE TABLE IF NOT EXISTS pipeline_wave (user_id TEXT NOT NULL, species TEXT NOT NULL, wave TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, species))`
+    // A mount no longer in the game is in no paddock either (it used to keep its enclos and a slot).
+    yield* sql`UPDATE mount SET enclos_id = NULL WHERE gone = 1 AND enclos_id IS NOT NULL`
 
     yield* sql`
       CREATE TABLE IF NOT EXISTS live_token (
@@ -635,6 +640,29 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       const rows = yield* sql<DragoRow>`SELECT * FROM mount WHERE user_id = ${uid} ORDER BY id`
       return rows.map(mountFromRow)
     })
+    /** The raising pipeline's wave for a species, or null when none was started. */
+    const getWave = (species: Species) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ wave: string }>`
+          SELECT wave FROM pipeline_wave WHERE user_id = ${uid} AND species = ${species}`
+        return rows[0] ? (JSON.parse(rows[0].wave) as Wave) : null
+      })
+    /** Store (or, with null, clear) the wave for a species. */
+    const setWave = (species: Species, wave: Wave | null) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        if (!wave) {
+          yield* sql`DELETE FROM pipeline_wave WHERE user_id = ${uid} AND species = ${species}`
+          return
+        }
+        yield* sql`
+          INSERT INTO pipeline_wave (user_id, species, wave, updated_at)
+          VALUES (${uid}, ${species}, ${JSON.stringify(wave)}, ${Date.now()})
+          ON CONFLICT (user_id, species) DO UPDATE SET wave = excluded.wave, updated_at = excluded.updated_at`
+      })
+    /** The mounts still in the game: every planner reads these, never the ones marked gone. */
+    const herd = Effect.map(allMounts, (ms) => ms.filter((m) => !m.gone))
 
     const countEnclos = Effect.gen(function* () {
       const uid = yield* requireUserId
@@ -1449,6 +1477,30 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
                 break
               }
               case 'insert': {
+                // A birth recorded in the app has no uuid yet: the newborn the game reports adopts
+                // it (same colour, sex and parent colours, oldest first), keeping its lineage,
+                // instead of becoming a second row beside it. The next read syncs the rest.
+                const gpKey = (gs: ReadonlyArray<string | null>) =>
+                  gs.filter((g): g is string => !!g).sort().join('|')
+                const recorded = (yield* sql<DragoRow>`
+                  SELECT * FROM mount
+                  WHERE user_id = ${uid} AND species = ${p.species} AND game_uuid IS NULL
+                    AND COALESCE(gone, 0) = 0 AND color = ${p.colour} AND sex = ${p.sex}
+                  ORDER BY id
+                `).find((r) => gpKey([r.grand_a, r.grand_b]) === gpKey(p.grandparents))
+                if (recorded) {
+                  yield* sql`UPDATE mount SET
+                    game_uuid = ${p.uuid},
+                    name = ${p.name},
+                    level = ${p.level ?? null},
+                    xp = ${p.xp ?? null},
+                    enclos_id = ${p.enclosId},
+                    missed = 0,
+                    synced_at = ${now}
+                    WHERE id = ${recorded.id}`
+                  applied++
+                  break
+                }
                 const baby = yield* insertDrago({
                   species: p.species,
                   name: p.name,
@@ -1485,7 +1537,9 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
                 break
               }
               case 'miss':
-                yield* sql`UPDATE mount SET missed = ${p.missed}, gone = ${p.gone ? 1 : 0} WHERE id = ${p.id} AND user_id = ${uid}`
+                yield* p.gone
+                  ? sql`UPDATE mount SET missed = ${p.missed}, gone = 1, enclos_id = NULL WHERE id = ${p.id} AND user_id = ${uid}`
+                  : sql`UPDATE mount SET missed = ${p.missed}, gone = 0 WHERE id = ${p.id} AND user_id = ${uid}`
                 applied++
                 break
               case 'relink':
@@ -1609,6 +1663,9 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       all,
       stable,
       allMounts,
+      herd,
+      getWave,
+      setWave,
       createEnclos,
       removeEnclos,
       patchEnclos,

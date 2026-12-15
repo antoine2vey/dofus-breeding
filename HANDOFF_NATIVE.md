@@ -359,6 +359,40 @@ Facts established on the way:
 - **Crash** 2026-12-15 00:05: access violation in the il2cpp runtime (null write) during a
   companion read; the client restarted and needed a re-inject. Cause unproven.
 
+### 4f. Raising pipeline and sync fixes (2026-12-15)
+
+- **Waves** (`packages/core/src/pipeline.ts`, backend `src/Pipeline.ts`, web « Élevage auto »).
+  `POST /api/pipeline {action:'start'}` takes the planner's raise picks, planned as if the bound
+  enclos were empty, up to 40. The wave runs four phases, and every member finishes a phase
+  before the next one starts:
+  1. **calm:** serenity into [−2000, −100]. Mounts above −100 get the Slapper; mounts below −2000
+     get the Patter (an enclos takes the majority direction of its members).
+  2. **build:** endurance + maturité to 20000.
+  3. **warm:** Patter to serenity ≥ +100.
+  4. **love:** amour + XP until amour is 20000.
+
+  Done mounts are withdrawn to the étable, phases nobody needs are skipped, and a running wave
+  withdraws every mount that isn't in it from the bound enclos. Each step runs after every bridge
+  ingest and acts through `moveDrago`/`patchEnclos`, so moves and bars become queued game
+  commands.
+- **Serenity windows** (client `RideGaugesData`): endurance grows in [−5000, −1], maturité in
+  [−2000, +2000], amour in [0, +5000]. The thresholds are one-sided, so overshooting is harmless.
+- **Decisions use observed stats only**, kept in memory from bridge reads. The 30 s sweep projects
+  stats into the DB without the serenity windows. A withdrawal needs a read from the last 3
+  minutes. A phase advances only when every member has a fresh read and nobody is still inside.
+  A read with unmatched mounts holds the engine.
+- The ingest replies `pipeline: true` while a wave runs, and the companion then surveys every
+  paddock each minute.
+- **Sync fixes:**
+  - `repo.herd` (non-gone mounts) feeds every planner. Gone rows used to make the planner ask for
+    mounts that no longer exist.
+  - A mount marked gone leaves its enclos.
+  - A newborn adopts the unlinked birth recorded in the app (same colour, sex and parent colours).
+  - Bridge reads queue renames back to the naming convention, rebuilt from the freshly stored
+    game facts.
+  - The companion waits for an injected game instead of exiting.
+  - `live-stack.ps1` starts processes through WMI so they outlive the starting session.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /

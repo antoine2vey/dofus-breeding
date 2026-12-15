@@ -7,7 +7,7 @@ export interface Backend {
   lease(limit: number): Promise<LeasedCommand[]>
   ack(id: number, ok: boolean, error?: string): Promise<void>
   status(): Promise<unknown>
-  bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[] }>
+  bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[]; pipeline?: boolean }>
 }
 
 export interface IngestResult {

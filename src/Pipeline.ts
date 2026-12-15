@@ -1,0 +1,174 @@
+// Backend side of the raising pipeline (packages/core/src/pipeline.ts): what the game last showed
+// of each mount, the wave's start and stop, and one step applied as app moves and bar changes
+// (which the repo turns into game commands for the companion).
+//
+// The engine only judges on observed stats: the 30 s sweep projects stats into the database
+// without the game's serenity windows, so a projected serenity could pull a mount out of warm
+// while the game still has it below 0. Observations are kept in memory: after a restart the
+// engine simply waits for the next reads (the companion surveys every paddock each minute).
+
+import {
+  assistantPlan,
+  BRIDGE_CALIBRATION,
+  type BridgeRide,
+  type FuelKey,
+  type Species,
+  type Wave,
+  type WaveEnclos,
+  type WaveMount,
+  type WaveStats,
+  type WaveStepResult,
+  waveFrom,
+  waveStep
+} from '@dd/core'
+import { Effect } from 'effect'
+import type { Mount } from './domain.js'
+import { Repo } from './Repo.js'
+import { requireUserId } from './tenant.js'
+
+interface Seen {
+  readonly stats: WaveStats
+  readonly at: number
+}
+const seenByUser = new Map<string, Map<string, Seen>>()
+const lastStep = new Map<string, WaveStepResult>()
+
+const statsOf = (r: BridgeRide): WaveStats => {
+  const s = { endurance: 0, maturite: 0, amour: 0, serenity: r.serenity }
+  for (const g of r.gauges) {
+    const key = BRIDGE_CALIBRATION.gauges[g.kind]
+    if (key && key !== 'serenity') s[key] = g.value
+  }
+  return s
+}
+
+/** Record what a bridge read showed: every ride it lists, stable and paddocks alike. */
+export const observeRides = (rides: ReadonlyArray<BridgeRide>, now = Date.now()) =>
+  Effect.gen(function* () {
+    const uid = yield* requireUserId
+    const seen = seenByUser.get(uid) ?? new Map<string, Seen>()
+    seenByUser.set(uid, seen)
+    for (const r of rides) seen.set(r.uuid, { stats: statsOf(r), at: now })
+  })
+
+const toWaveMounts = (uid: string, mounts: ReadonlyArray<Mount>): WaveMount[] => {
+  const seen = seenByUser.get(uid)
+  return mounts.map((m) => {
+    const s = m.gameUuid ? seen?.get(m.gameUuid) : undefined
+    return {
+      id: m.id,
+      name: m.name,
+      linked: !!m.gameUuid,
+      enclosId: m.enclosId,
+      // Never observed: the stored stats, with no read time, so nothing is decided on them.
+      stats: s?.stats ?? m.stats,
+      syncedAt: s?.at ?? null
+    }
+  })
+}
+
+const context = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const uid = yield* requireUserId
+    const enclos = yield* repo.all
+    const herd = (yield* repo.herd).filter((m) => m.species === species)
+    const waveEnclos: WaveEnclos[] = enclos.map((e) => ({
+      id: e.id,
+      bound: Number(e.gameId) > 0,
+      focus: [...e.focus] as FuelKey[]
+    }))
+    return { repo, uid, enclos, herd, waveEnclos, mounts: toWaveMounts(uid, herd) }
+  })
+
+/** Start a wave with the planner's picks (its next step's raise list, in its order). */
+export const startWave = (species: Species, opts: { targetGen?: number; level?: number } = {}) =>
+  Effect.gen(function* () {
+    const { repo, uid, enclos, herd, waveEnclos, mounts } = yield* context(species)
+    const bound = new Set(enclos.filter((e) => Number(e.gameId) > 0).map((e) => e.id))
+    const plan = assistantPlan(species, {
+      mounts: herd.map((m) => ({
+        id: m.id,
+        name: m.name,
+        color: m.color,
+        sex: m.sex,
+        status: m.status,
+        keeper: m.keeper,
+        // Everything in a bound enclos counts as in the étable: the wave re-picks from scratch.
+        enclosId: m.enclosId !== null && bound.has(m.enclosId) ? null : m.enclosId,
+        grandparents: [...m.grandparents]
+      })),
+      // The wave owns the bound enclos: plan as if they were empty, so the picks fill every slot.
+      enclos: enclos.map((e) => ({
+        id: e.id,
+        name: e.name,
+        focus: [...e.focus],
+        count: Number(e.gameId) > 0 ? 0 : e.mounts.length
+      })),
+      targetGen: opts.targetGen ?? 10,
+      level: opts.level ?? 60,
+      optimakina: false,
+      achievements: yield* repo.getAchievements(species)
+    })
+    const pickIds = plan.nextStep.raise.flatMap((r) => r.mountIds)
+    const byId = new Map(mounts.map((m) => [m.id, m]))
+    const picks = pickIds.map((id) => byId.get(id)).filter((m): m is WaveMount => !!m)
+    const wave = waveFrom(picks, waveEnclos, Date.now())
+    yield* repo.setWave(species, wave)
+    lastStep.delete(`${uid}:${species}`)
+    return { wave, picked: picks.length }
+  })
+
+export const stopWave = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const uid = yield* requireUserId
+    yield* repo.setWave(species, null)
+    lastStep.delete(`${uid}:${species}`)
+  })
+
+/**
+ * One step of the running wave, applied: withdrawals first (they free the slots placements use),
+ * then placements, then bars. Nothing runs without a wave, after it is done, or while the last
+ * read left a mount unidentified (`unsure`).
+ */
+export const runWave = (species: Species, opts: { unsure?: boolean; now?: number } = {}) =>
+  Effect.gen(function* () {
+    const { repo, uid, waveEnclos, mounts } = yield* context(species)
+    const wave: Wave | null = yield* repo.getWave(species)
+    if (!wave || wave.phase === 'done') return null
+    const key = `${uid}:${species}`
+    if (opts.unsure) {
+      const prev = lastStep.get(key)
+      if (prev) lastStep.set(key, { ...prev, waiting: 'a mount is not identified yet: holding' })
+      return null
+    }
+    const step = waveStep(wave, mounts, waveEnclos, opts.now ?? Date.now())
+    const out = [...step.moves].sort((a, b) => (a.to === null ? 0 : 1) - (b.to === null ? 0 : 1))
+    for (const m of out) yield* repo.moveDrago(m.id, m.to)
+    for (const f of step.focus) yield* repo.patchEnclos(f.enclosId, { focus: [...f.bars] })
+    if (JSON.stringify(step.wave) !== JSON.stringify(wave)) yield* repo.setWave(species, step.wave)
+    lastStep.set(key, step)
+    for (const l of step.log) yield* Effect.logInfo(`pipeline ${species}: ${l}`)
+    if (step.moves.length || step.focus.length)
+      yield* Effect.logInfo(
+        `pipeline ${species} ${step.wave.phase}: ${step.moves.length} move(s), ${step.focus.length} bar change(s)`
+      )
+    return step
+  })
+
+/** The wave and its last step, for the app. */
+export const waveStatus = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const uid = yield* requireUserId
+    const wave = yield* repo.getWave(species)
+    const step = lastStep.get(`${uid}:${species}`)
+    return {
+      wave,
+      progress: step?.progress ?? [],
+      waiting: step?.waiting ?? null,
+      lastMoves: step?.moves ?? [],
+      lastFocus: step?.focus ?? []
+    }
+  })
