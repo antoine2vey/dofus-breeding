@@ -34,7 +34,8 @@ describe('stérile — pure tick and projection', () => {
   const halfSterile: Dragodinde = {
     ...makeDragodinde(2),
     status: 'sterile',
-    stats: { endurance: 19990, maturite: 19990, amour: 19990, serenity: 0 }
+    // Only maturité short: at serenity 0 it is the one stat the game still raises.
+    stats: { endurance: STAT_MAX, maturite: 19990, amour: STAT_MAX, serenity: 0 }
   }
   const mate: Dragodinde = { ...makeDragodinde(3), status: 'fertile' }
 
@@ -139,7 +140,8 @@ it.effect('stérile — live flag → stored → projected → swept, never prom
       const pm = projected.mounts.find((m) => m.id === s.id)!
       expect(pm.status).toBe('sterile')
       expect(pm.stats).toMatchObject(FULL)
-      expect(projected.mounts.find((m) => m.id === mate.id)!.stats.amour).toBeGreaterThan(0)
+      // At serenity 0 the game raises maturité (not amour, which needs serenity above 0).
+      expect(projected.mounts.find((m) => m.id === mate.id)!.stats.maturite).toBeGreaterThan(0)
 
       // The persisted sweep: still stérile, and no "devenue féconde" ping for it.
       const groups = yield* repo.sweep(Date.now() + 5 * TICK_MS)

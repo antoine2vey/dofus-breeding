@@ -384,6 +384,14 @@ Facts established on the way:
   comes out and takes a free enclos.
 - With no read, for example when the breeding window is closed in the game, the engine holds
   and the page says so.
+- **Near-real-time sync:**
+  - The open paddock is read every 5 s. Every other paddock is read each minute, and every 30 s
+    while a wave runs (`--survey 60000` in `live-stack.ps1`).
+  - The companion now settles the action in flight *before* checking for a survey, and runs a
+    due survey before leasing the next action. Before this, a run of moves blinded it to the
+    closed paddocks for minutes.
+  - The projection between reads (the sweep, `repo.all`, the web ETAs) follows the serenity
+    windows (`growsAt`), so the app no longer shows a stat rising when the game doesn't raise it.
 - **Decisions use observed stats only**, kept in memory from bridge reads. The 30 s sweep projects
   stats into the DB without the serenity windows. A withdrawal needs a read from the last 3
   minutes. A phase advances only when every member has a fresh read and nobody is still inside.

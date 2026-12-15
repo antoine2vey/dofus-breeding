@@ -172,12 +172,26 @@ export const reproStatus = (status: ReproStatus, stats: Stats): ReproStatus =>
 export const barActive = (bar: Bar, focus: ReadonlyArray<FocusKey>): boolean =>
   (focus as ReadonlyArray<string>).includes(bar.key)
 
+/**
+ * The serenity window each stat grows in (the client's RideGaugesData): endurance −5000..−1,
+ * maturité inside −2000..+2000 (no gain was seen at exactly −2000), amour above 0. Outside it the
+ * bar still drains but the stat does not move, so the projection between two game reads must not
+ * move it either.
+ */
+export const growsAt = (stat: Exclude<StatKey, 'serenity'>, serenity: number): boolean =>
+  stat === 'endurance'
+    ? serenity >= -5000 && serenity <= -1
+    : stat === 'maturite'
+      ? serenity > -2000 && serenity < 2000
+      : serenity > 0
+
 const gainStats = (stats: Stats, rates: Record<FuelKey, number>): Stats => {
   const next: Record<StatKey, number> = { ...stats }
   for (const bar of BARS) {
     const r = rates[bar.key]
     if (r <= 0 || bar.target === null) continue
     const delta = r * bar.sign
+    if (bar.target !== 'serenity' && !growsAt(bar.target, stats.serenity)) continue
     if (bar.target === 'serenity') {
       next.serenity = clamp(next.serenity + delta, SERENITY_MIN, SERENITY_MAX)
     } else {

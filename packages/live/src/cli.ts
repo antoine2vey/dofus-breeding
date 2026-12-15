@@ -379,9 +379,9 @@ const runBridge = async () => {
     lastOpen = open
     return execute && !dryRun && !inFlight && Date.now() - lastPlayerSwitch >= 30_000
   }
-  // While the backend runs a raising wave, every paddock is read each minute: the engine decides
-  // on observed stats only, and a mount must not sit past its threshold for 10 minutes.
-  const WAVE_SURVEY_MS = 60_000
+  // While the backend runs a raising wave, every paddock is read every 30 s: the engine decides
+  // on observed stats only, so the enclos must stay close to real time.
+  const WAVE_SURVEY_MS = 30_000
   let waveRunning = false
   const surveyEvery = () => (waveRunning ? Math.min(surveyMs || WAVE_SURVEY_MS, WAVE_SURVEY_MS) : surveyMs)
   const surveyDue = (calm: boolean) =>
@@ -422,6 +422,9 @@ const runBridge = async () => {
     busy = true
     try {
       let state = await readBridgeState(client)
+      // Settle the action in flight first: checking for a survey while it is still marked in
+      // flight starved the surveys during a run of moves (each move leased right after the last).
+      await settle(state)
       const calm = quiet(state)
       if (!surveyDue(calm) && barSurveyDue(calm)) {
         lastBarSurvey = Date.now()
@@ -443,7 +446,7 @@ const runBridge = async () => {
       const res = await backend.bridge(species, state)
       if (!!res.pipeline !== waveRunning) {
         waveRunning = !!res.pipeline
-        console.log(waveRunning ? '  raising wave running: surveying every minute' : '  raising wave over')
+        console.log(waveRunning ? '  raising wave running: surveying every 30 s' : '  raising wave over')
       }
       const open = state.openPaddock ? ` · enclos ${state.openPaddock.index} open` : ''
       const seen = readIsComplete(state) ? 'whole herd' : 'partial herd'
@@ -453,8 +456,9 @@ const runBridge = async () => {
           (res.unmatched?.length ? ` · ${res.unmatched.length} unmatched` : '') +
           (res.unmapped?.length ? ` · ${res.unmapped.length} unmapped` : '')
       )
-      await settle(state)
-      await act()
+      // A survey that is due goes before the next action: an action leased now would block it
+      // again on the next tick.
+      if (!surveyDue(execute && !dryRun && Date.now() - lastPlayerSwitch >= 30_000)) await act()
       const low = refuelDue(state)
       if (low !== undefined) await runRefuel(low)
     } catch (err) {

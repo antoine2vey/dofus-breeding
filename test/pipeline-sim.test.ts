@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { FuelKey } from '../packages/core/src/live.js'
 import {
-  type FuelKey,
   type Wave,
   type WaveEnclos,
   type WaveMount,

@@ -1,5 +1,6 @@
 # Start the local live stack as independent background processes: backend (:3000), web UI (:5174)
-# and the bridge companion (moves, bars, renames, bar surveys every minute, refuel at 140000).
+# and the bridge companion (moves, bars, renames, every paddock read each minute — every 30 s during
+# a raising wave — and refuel at 140000).
 # They outlive the terminal that started them; the companion keeps retrying while the game is not
 # injected and resumes on its own once it is. Logs go to $LogDir. Stop everything with -Stop.
 #
@@ -43,5 +44,5 @@ function Start-Logged($name, $dir, $nodeArgs, $envs) {
 Start-Logged 'backend' $root @('node_modules/tsx/dist/cli.mjs', 'src/main.ts') @{ DATABASE_FILE = $Database; PORT = '3000' }
 Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js', '--port', '5174', '--strictPort') @{ DEV_BEARER = $Token; BACKEND_URL = 'http://localhost:3000' }
 Start-Sleep -Seconds 6
-Start-Logged 'companion' $root @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '600000', '--bar-survey', '60000', '--refuel') @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://localhost:3000' }
+Start-Logged 'companion' $root @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel') @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://localhost:3000' }
 Write-Output "logs: $LogDir"

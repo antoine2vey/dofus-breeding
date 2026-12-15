@@ -110,6 +110,14 @@ const etaToGoalSec = (
  * Seconds until a bar "maxes out" — every dragodinde reaches its goal and the bar freezes.
  * Returns null if nothing needs it, "never" if the fuel is insufficient for the laggiest.
  */
+/** The serenity window each stat grows in (mirrors src/domain.ts growsAt). */
+export const growsAt = (stat: 'endurance' | 'maturite' | 'amour', serenity: number): boolean =>
+  stat === 'endurance'
+    ? serenity >= -5000 && serenity <= -1
+    : stat === 'maturite'
+      ? serenity > -2000 && serenity < 2000
+      : serenity > 0
+
 export const barEtaToMaxSec = (
   bar: Bar,
   enclos: Enclos,
@@ -130,6 +138,8 @@ export const barEtaToMaxSec = (
       if (dir * d.stats.serenity > meta.serenityGoal) return 'never'
       goal = -dir * meta.serenityGoal
     } else {
+      // The game only raises a stat inside its serenity window: outside it, never (until serenity moves).
+      if (!growsAt(target, d.stats.serenity)) return 'never'
       goal = meta.statMax
     }
     const eta = etaToGoalSec(fuel, d.stats[target], goal, dir, tickMs)
