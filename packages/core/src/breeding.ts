@@ -28,6 +28,9 @@ export interface BreedPick {
   readonly a: string
   readonly b: string
   readonly intended: string
+  /** With an Animakina: the child's sex the planner asks for (childSexFor), and why. */
+  readonly sex?: 'M' | 'F'
+  readonly sexWhy?: string
 }
 
 export interface BreedChoice {
@@ -71,7 +74,14 @@ export function pickBreed(
     const away = [a, b].filter((m) => m.enclosId !== null).map((m) => m.id)
     if (away.length) return { withdraw: away, passed }
     return {
-      pick: { aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, intended: br.intended },
+      pick: {
+        aId: a.id,
+        bId: b.id,
+        a: a.gameUuid!,
+        b: b.gameUuid!,
+        intended: br.intended,
+        ...(br.sex ? { sex: br.sex, sexWhy: br.sexWhy ?? '' } : {})
+      },
       passed
     }
   }

@@ -5,6 +5,8 @@
 
 import { type Cheptel, cheptelAccounting } from './cheptel.js'
 import { crossOdds } from './odds.js'
+import type { Sex } from './naming.js'
+import { childSexFor } from './sex.js'
 import {
   baseColorsOf,
   byNameOf,
@@ -34,6 +36,8 @@ export interface RecommendInput {
   readonly freeSlots: number // how many breedings to recommend this round
   readonly level: number // assumed parent level for odds
   readonly optimakina: boolean
+  /** An Animakina is used on each cross: the child's sex is chosen (each BreedAction gets `sex`). */
+  readonly animakina?: boolean
   /** Colours whose achievement is already unlocked (succès). They satisfy the GOAL (sink/
    *  coverage) even if no mount is owned — but NOT breeding supply, so a done colour that's a
    *  parent of the target is still produced. */
@@ -56,6 +60,9 @@ export interface BreedAction {
   readonly intended: string
   readonly score: number
   readonly rationale: string
+  /** With an Animakina: the sex to ask for the child (childSexFor), and why. */
+  readonly sex?: Sex
+  readonly sexWhy?: string
 }
 export interface CaptureAction {
   readonly color: string
@@ -193,7 +200,11 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       .map((o) => ({ race: o.race, prob: o.prob, gen: o.gen }))
     const driver = driverOf(s.r.outcomes)
     const isNew = driver && !obtained.has(driver.race)
+    const sexed = input.animakina
+      ? childSexFor(species, s.r.outcomes, mounts, [s.m.id, s.f.id], (c) => value(c) >= 1)
+      : undefined
     breed.push({
+      ...(sexed ? { sex: sexed.sex, sexWhy: sexed.why } : {}),
       aId: s.m.id,
       bId: s.f.id,
       aLabel: label(s.m),

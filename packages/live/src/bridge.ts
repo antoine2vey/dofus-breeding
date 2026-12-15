@@ -906,6 +906,8 @@ interface LabTab {
 export interface BreedOutcome extends MoveOutcome {
   /** What the mating window reported as the result (raw field values), when it got one. */
   readonly result?: ReadonlyArray<unknown>
+  /** What happened with the Animakina, when a sex was asked. */
+  readonly makina?: unknown
 }
 
 /** What the cloning window shows as its result: the ride the game kept. */
@@ -999,6 +1001,97 @@ const CLONING_TAB: LabTab = {
   }
 }
 
+type LabCall = (act: Act, self: string, args: unknown[]) => Promise<boolean>
+type LabPrepare = (ctx: {
+  readonly client: BridgeClient
+  readonly self: string
+  readonly call: LabCall
+  readonly read: (addr: string) => Promise<Json>
+}) => Promise<{ readonly ok: boolean; readonly note?: unknown }>
+
+/**
+ * The Animakina: a makina item that lets the player choose the child's sex (Dofus 3, 2026-12-15).
+ * Found read-only: `MatingUi.OnEquipObject(lw)` is the game's own makina setter (it clones the
+ * inventory `mc` entry with quantity 1 into the makina slot, then `UpdateMatingState` asks the
+ * server for the preview). `UpdatePreviewData` turns `m_canSelectGenderValue` on only when the
+ * server calls the makina useful for this cross AND the item carries effect 4069 (choose the sex);
+ * the sex switch (`switch_gender`, a Figma `Switch`, cached at MatingUi+0x1a8) is then enabled.
+ * `ValidateBreeding` sends the makina's item id and, when sex choice is on, the switch's
+ * `m_isChecked` (+0x338) as the optional sex. Which way the switch maps to a sex is checked on
+ * the child (the request type is obfuscated): `SWITCH_CHECKED_IS`.
+ */
+export const ANIMAKINA = {
+  itemType: 323, // makinas (Animakina / Optimakina "Dragodinde de Génération N")
+  chooseSexEffect: 4069,
+  equip: { klass: 'Core.UILogic.Breeding.MatingUi', method: 'OnEquipObject', sig: ['lw'] },
+  canChoose: 'm_canSelectGenderValue',
+  useful: 'm_isPreviewObjectUsefull',
+  switchOffset: 0x1a8n,
+  switchType: 'Core.UILogic.Components.Figma.Switch',
+  switchName: 'switch_gender',
+  setChecked: { klass: 'Core.UILogic.Components.Figma.Switch', method: 'set_isChecked', sig: ['System.Boolean'] },
+  checked: 'm_isChecked'
+} as const
+
+/** The sex `ValidateBreeding` sends when the switch is checked (the ride sex enum: 1 = female). */
+export const SWITCH_CHECKED_IS: 'M' | 'F' = 'F'
+
+/** The breeding inventory's Animakina stacks (makina items with the choose-the-sex effect). */
+export async function readAnimakinas(client: BridgeClient): Promise<Array<{ entry: string; id: number; qty: number }>> {
+  const F = LAYOUT.fill
+  const { list } = await breedingStorage(client)
+  const out: Array<{ entry: string; id: number; qty: number }> = []
+  for (const it of listItems(await client.dump({ addr: list }, 2, 256))) {
+    const entry = addrOf(it)
+    if (!entry) continue
+    const o = await client.dump({ addr: entry }, 3, 1)
+    if (o.$type !== F.entry) continue
+    const data = o[F.data] as Json | null
+    const tpl = data?.[F.template] as Json | null
+    if (tpl?.typeId !== ANIMAKINA.itemType) continue
+    const effects = addrOf(data?.[F.effects])
+    if (!effects) continue
+    const list8 = listItems(await client.dump({ addr: effects }, 3, 8)) as Json[]
+    if (!list8.some((e) => enumV(e?.actionId) === ANIMAKINA.chooseSexEffect)) continue
+    const qty = Number(o[F.qty]) || 0
+    if (qty > 0) out.push({ entry, id: Number(tpl.id), qty })
+  }
+  return out
+}
+
+/** The prepare step that equips an Animakina and sets the child's sex. */
+const animakinaStep =
+  (sex: 'M' | 'F'): LabPrepare =>
+  async ({ client, self, call, read }) => {
+    const stacks = await readAnimakinas(client)
+    if (!stacks.length) return { ok: false, note: { makina: 'none in the inventory' } }
+    const stack = stacks[0]!
+    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return { ok: false, note: { makina: 'equip failed' } }
+    // The server's preview decides whether the makina applies to this cross.
+    let o: Json = {}
+    for (let t = 0; t < 16; t++) {
+      await sleep(500)
+      o = await read(self)
+      if (o[ANIMAKINA.canChoose] === true) break
+    }
+    if (o[ANIMAKINA.canChoose] !== true)
+      return { ok: false, note: { makina: 'refused by the game for this cross', useful: o[ANIMAKINA.useful] ?? null, item: stack.id } }
+    // The sex switch: read from the live window, checked by type and name before any call.
+    const raw = await client.rpc({ cmd: 'readmem', addr: `0x${(BigInt(self) + ANIMAKINA.switchOffset).toString(16)}`, len: 8 })
+    const sw = typeof raw.hex === 'string' ? `0x${Buffer.from(raw.hex, 'hex').readBigUInt64LE().toString(16)}` : '0x0'
+    if (sw === '0x0') return { ok: false, note: { makina: 'no sex switch' } }
+    const swObj = await client.dump({ addr: sw }, 1, 1)
+    if (swObj.$type !== ANIMAKINA.switchType || swObj.m_Name !== ANIMAKINA.switchName)
+      return { ok: false, note: { makina: `sex switch not found (${String(swObj.$type)} ${String(swObj.m_Name)})` } }
+    const want = sex === SWITCH_CHECKED_IS
+    if (swObj[ANIMAKINA.checked] !== want && !(await call(ANIMAKINA.setChecked, sw, [want])))
+      return { ok: false, note: { makina: 'sex switch refused' } }
+    await sleep(300)
+    const after = await client.dump({ addr: sw }, 1, 1)
+    if (after[ANIMAKINA.checked] !== want) return { ok: false, note: { makina: 'sex switch did not move' } }
+    return { ok: true, note: { makina: stack.id, left: stack.qty - 1, sex, checked: want } }
+  }
+
 /**
  * Put two rides through one tab of the game's breeding window, as a player would: switch the open
  * window to that tab, put each ride in a slot, press Validate, wait for the result, then switch
@@ -1011,8 +1104,8 @@ async function labRun(
   tab: LabTab,
   a: string,
   b: string,
-  opts: { dryRun?: boolean; waitMs?: number }
-): Promise<MoveOutcome & { result?: unknown }> {
+  opts: { dryRun?: boolean; waitMs?: number; prepare?: LabPrepare }
+): Promise<MoveOutcome & { result?: unknown; prepared?: unknown }> {
   const calls: Array<{ what: string; result: unknown }> = []
   if (a === b) return { ok: false, error: 'same ride twice', calls }
   const la = await locate(client, a)
@@ -1062,6 +1155,28 @@ async function labRun(
       return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls }
     }
 
+    // Optional step before Validate (an Animakina and the child's sex). Refused by the game: the
+    // slots are reset and the two rides put back, so the cross goes on without it.
+    let prepared: unknown
+    if (opts.prepare) {
+      const pr = await opts.prepare({ client, self, call, read })
+      prepared = pr.note
+      if (!pr.ok) {
+        if (!(await call(tab.reset, self, [null]))) return { ok: false, error: `${tab.name} reset failed`, calls, prepared }
+        await sleep(500)
+        if (!(await call(tab.setRide, self, [{ obj: la.ride.addr }]))) return { ok: false, error: 'first ride refused', calls, prepared }
+        await sleep(400)
+        if (!(await call(tab.setRide, self, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls, prepared }
+        await sleep(600)
+        o = await read(self)
+        const again = await slotRides(client, o)
+        if (stateOf(o) !== PREVIEW || !again.includes(la.ride.addr) || !again.includes(lb.ride.addr)) {
+          await call(tab.reset, self, [null])
+          return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls, prepared }
+        }
+      }
+    }
+
     if (!(await call(tab.action, self, []))) return { ok: false, error: 'validate failed', calls }
     const deadline = Date.now() + (opts.waitMs ?? 30_000)
     let state: number | undefined
@@ -1072,9 +1187,9 @@ async function labRun(
     } while (state !== tab.done && state !== tab.error && Date.now() < deadline)
     const result = state === tab.done ? await tab.result(client, o).catch(() => undefined) : undefined
     if (state !== tab.done)
-      return { ok: false, error: state === tab.error ? 'the game answered with an error' : 'no result in time', calls }
+      return { ok: false, error: state === tab.error ? 'the game answered with an error' : 'no result in time', calls, prepared }
     await call(tab.action, self, []) // done → the button resets the slots for the next pair
-    return { ok: true, calls, result }
+    return { ok: true, calls, result, prepared }
   } finally {
     // Always hand the window back on the paddock it showed, so reads and moves carry on.
     await call(MATING.openPaddock, ui, [back]).catch(() => false)
@@ -1090,10 +1205,20 @@ export async function breedRides(
   client: BridgeClient,
   a: string,
   b: string,
-  opts: { dryRun?: boolean; waitMs?: number } = {}
+  opts: { dryRun?: boolean; waitMs?: number; sex?: 'M' | 'F' } = {}
 ): Promise<BreedOutcome> {
-  const r = await labRun(client, MATING_TAB, a, b, opts)
-  return { ok: r.ok, calls: r.calls, ...(r.error ? { error: r.error } : {}), ...(Array.isArray(r.result) ? { result: r.result } : {}) }
+  const r = await labRun(client, MATING_TAB, a, b, {
+    ...(opts.dryRun ? { dryRun: true } : {}),
+    ...(opts.waitMs ? { waitMs: opts.waitMs } : {}),
+    ...(opts.sex ? { prepare: animakinaStep(opts.sex) } : {})
+  })
+  return {
+    ok: r.ok,
+    calls: r.calls,
+    ...(r.error ? { error: r.error } : {}),
+    ...(Array.isArray(r.result) ? { result: r.result } : {}),
+    ...(r.prepared !== undefined ? { makina: r.prepared } : {})
+  }
 }
 
 /**

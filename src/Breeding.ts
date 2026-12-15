@@ -82,6 +82,9 @@ export const planNow = (
       targetGen: 10,
       level: 60,
       optimakina: false,
+      // An Animakina on every cross: the planner picks each child's sex (the companion falls back
+      // to a random sex when the game has none to use or refuses it for that cross).
+      animakina: true,
       achievements: yield* repo.getAchievements(species)
     })
     const mounts: BreedMount[] = herd.map((m) => ({
@@ -139,6 +142,16 @@ export const runBreeding = (
         skip.add(breedPairKey(p.aId, p.bId))
     }
     const last = q.recent[0]
+    // An Animakina cross must give the sex asked; otherwise the switch mapping is wrong and every
+    // later child would be the wrong sex: stop the run and say so.
+    if (last?.state === 'done' && last.result) {
+      const r = JSON.parse(last.result) as { asked?: string; makina?: { sex?: string } | null; sexes?: unknown[] }
+      if (r.asked && r.makina?.sex && Array.isArray(r.sexes) && r.sexes.length && r.sexes[0] !== r.asked) {
+        runs.set(key, { ...run, on: false, bred, skip: [...skip], message: `animakina: asked ${r.asked}, the game gave ${String(r.sexes[0])} — sex switch mapping is wrong, run stopped` })
+        yield* Effect.logError(`breeding ${species}: animakina sex mismatch (asked ${r.asked}, got ${String(r.sexes[0])}): run stopped`)
+        return null
+      }
+    }
     if (last?.state === 'done' && last.acked_at && now - last.acked_at < SETTLE_MS) {
       runs.set(key, { ...run, bred, skip: [...skip], message: 'waiting for the reads to show the last child' })
       return null
@@ -167,9 +180,12 @@ export const runBreeding = (
       yield* Effect.logInfo(`breeding ${species}: run over after ${bred} cross(es)${why}`)
       return null
     }
-    const { aId, bId, a, b, intended } = choice.pick
-    yield* repo.enqueueCommands(species, [{ kind: 'breed', payload: { a, b, aId, bId, intended } }])
-    runs.set(key, { ...run, bred, skip: [...skip], message: `crossing ${aId} × ${bId} for ${intended}` })
-    yield* Effect.logInfo(`breeding ${species}: crossing ${aId} × ${bId} for ${intended}`)
+    const { aId, bId, a, b, intended, sex, sexWhy } = choice.pick
+    yield* repo.enqueueCommands(species, [
+      { kind: 'breed', payload: { a, b, aId, bId, intended, ...(sex ? { sex, sexWhy } : {}) } }
+    ])
+    const sexed = sex ? ` as ${sex === 'M' ? '♂' : '♀'} (${sexWhy})` : ''
+    runs.set(key, { ...run, bred, skip: [...skip], message: `crossing ${aId} × ${bId} for ${intended}${sexed}` })
+    yield* Effect.logInfo(`breeding ${species}: crossing ${aId} × ${bId} for ${intended}${sexed}`)
     return { pick: choice.pick }
   })

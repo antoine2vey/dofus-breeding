@@ -363,22 +363,34 @@ const runBridge = async () => {
     }
     if (cmd.kind === 'breed' && typeof p.a === 'string' && typeof p.b === 'string') {
       const { a, b } = p as { a: string; b: string }
+      // With an Animakina the engine asks for the child's sex.
+      const sex = p.sex === 'M' || p.sex === 'F' ? p.sex : undefined
       // The children are the rides the game lists after the breeding that it did not list before.
       let before: ReadonlySet<string> = new Set()
+      let makina: unknown
       return {
-        label: `breed #${cmd.id} ${a.slice(0, 8)} × ${b.slice(0, 8)}`,
+        label: `breed #${cmd.id} ${a.slice(0, 8)} × ${b.slice(0, 8)}${sex ? ` (♂♀ ${sex})` : ''}`,
         run: async () => {
           try {
             before = new Set((await readBridgeState(client)).rides.map((r) => r.uuid))
-            const out = await breedRides(client, a, b, { dryRun })
+            const out = await breedRides(client, a, b, { dryRun, ...(sex ? { sex } : {}) })
+            makina = out.makina
             if (out.result) console.log(`  mating result: ${JSON.stringify(out.result)}`)
+            if (out.makina !== undefined) console.log(`  animakina: ${JSON.stringify(out.makina)}`)
             return out
           } catch (err) {
             return { ok: false, error: (err as Error).message, calls: [] }
           }
         },
         observed: (state: ReadState) => newRides(state, before).length > 0,
-        report: (state: ReadState) => ({ children: newRides(state, before) })
+        report: (state: ReadState) => {
+          const children = newRides(state, before)
+          return {
+            children,
+            ...(sex ? { asked: sex, makina: makina ?? null } : {}),
+            sexes: children.map((u) => state.rides.find((r) => r.uuid === u)?.sex ?? null)
+          }
+        }
       }
     }
     if (cmd.kind === 'clone' && typeof p.a === 'string' && typeof p.b === 'string') {

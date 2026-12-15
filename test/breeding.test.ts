@@ -24,6 +24,11 @@ const br = (aId: number, bId: number): BreedAction => ({
 })
 
 describe('pickBreed', () => {
+  it('carries the planner\'s child sex (Animakina) into the pick', () => {
+    const out = pickBreed([{ ...br(1, 2), sex: 'M', sexWhy: 'why' }], [mount(1), mount(2)], { now })
+    expect(out.pick).toMatchObject({ aId: 1, bId: 2, sex: 'M', sexWhy: 'why' })
+  })
+
   it('takes the first ranked pair the game can do now', () => {
     const out = pickBreed([br(1, 2), br(3, 4)], [mount(1), mount(2), mount(3), mount(4)], { now })
     expect(out.pick).toEqual({ aId: 1, bId: 2, a: 'u1', b: 'u2', intended: 'Orchidée' })
