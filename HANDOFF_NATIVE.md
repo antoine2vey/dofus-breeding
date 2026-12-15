@@ -592,6 +592,18 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   deleted by the first auto-purge, then restored from that backup (with their children's links)
   once the certificate gap was seen; they wait for the user. Row 154 already pointed at a missing #73.
 
+### 4l. Live feed page (2026-12-15)
+
+- `GET /api/live/feed?species=` (`src/LiveFeed.ts`): one read-only snapshot. It holds the last
+  bridge state as posted (in memory, `rememberBridge` in the ingest), the read history
+  (live_event `bridge`), cycle / wave / breeding / cloning status, the latest 80 commands with
+  timings and results, the enclos and alive mounts (with level/XP), and the tails of
+  `companion.log`, `companion.err.log` and `backend.log` from `DD_LIVE_LOG_DIR`
+  (live-stack.ps1 sets it).
+- Web: the `📡 Live` tab (`web/src/components/LiveTab.tsx`, hash route `#/live`) polls it every
+  2 s. Bars come from the game read (open + surveyed enclos) when present, else the DB.
+  Breeding and cloning runs are in memory, so they show nothing after a backend restart.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /

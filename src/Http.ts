@@ -72,6 +72,7 @@ import { breedingStatus, runBreeding, startBreeding, stopBreeding } from './Bree
 import { cloningStatus, runCloning, startCloning, stopCloning } from './Cloning.js'
 import { cycleStatus, runCycle, startCycle, stopCycle } from './Cycle.js'
 import { observeRides, runWave, startWave, stopWave, waveStatus } from './Pipeline.js'
+import { liveFeed, rememberBridge } from './LiveFeed.js'
 import { requireUserId, withUser } from './tenant.js'
 
 // Last automatic purge (in-memory: a restart purges again at the next whole-herd read).
@@ -1025,6 +1026,8 @@ const router3 = router2.pipe(
           .filter((c) => !failed.has(JSON.stringify(c.payload)))
         if (renames.length) yield* repo.enqueueCommands(species, renames)
       }
+      // The live feed shows the last read as posted.
+      yield* rememberBridge(species, state)
       // Raising pipeline: remember what this read showed, then let the running wave take a step.
       // Its failure never fails the ingest.
       yield* observeRides(state.rides)
@@ -1275,6 +1278,15 @@ const router3 = router2.pipe(
 )
 
 const router4 = router3.pipe(
+  // Live feed: one read-only snapshot of the bridge, the engine, the queue, the herd and the logs.
+  HttpRouter.get(
+    '/api/live/feed',
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest
+      const species = normalizeSpecies(new URL(req.url, 'http://x').searchParams.get('species') ?? undefined)
+      return HttpServerResponse.unsafeJson(yield* liveFeed(species))
+    })
+  ),
   // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false;
   // stale rows only with stale: true).
   HttpRouter.post(

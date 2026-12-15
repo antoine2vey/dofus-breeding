@@ -1899,6 +1899,45 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         `
       })
 
+    /** The live feed's queue view: the latest commands in any state, with timings and results. */
+    const recentCommands = (limit: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        return yield* sql<{
+          id: number
+          kind: string
+          payload: string
+          state: string
+          attempts: number
+          last_error: string | null
+          created_at: number
+          leased_at: number | null
+          acked_at: number | null
+          result: string | null
+        }>`
+          SELECT id, kind, payload, state, attempts, last_error, created_at, leased_at, acked_at, result
+          FROM live_command WHERE user_id = ${uid} ORDER BY id DESC LIMIT ${limit}
+        `
+      })
+
+    /** The live feed's read history: the latest audit events of a kind. */
+    const recentLiveEvents = (kind: string, limit: number) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        return yield* sql<{ id: number; observed_at: number; body: string }>`
+          SELECT id, observed_at, body FROM live_event
+          WHERE user_id = ${uid} AND kind = ${kind} ORDER BY id DESC LIMIT ${limit}
+        `
+      })
+
+    /** Level and XP per mount id (not on the Mount domain type). */
+    const levels = Effect.gen(function* () {
+      const uid = yield* requireUserId
+      return yield* sql<{ id: number; level: number | null; xp: number | null; gone: number; game_uuid: string | null }>`
+        SELECT id, level, xp, gone, game_uuid FROM mount WHERE user_id = ${uid}
+      `
+    })
+
     const listCommands = (state: 'pending' | 'sent' | 'done' | 'failed') =>
       Effect.gen(function* () {
         const uid = yield* requireUserId
@@ -1969,6 +2008,9 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       trackClones,
       cloneCommandsSince,
       purgeGone,
+      recentCommands,
+      recentLiveEvents,
+      levels,
       expireOpenCommands,
       listCommands
     } as const

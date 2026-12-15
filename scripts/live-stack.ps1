@@ -64,7 +64,7 @@ function Start-Logged($name, $dir, $nodeArgs, $envs) {
   Write-Output "$name pid $($r.ProcessId) (cmd wrapper)"
 }
 
-Start-Logged 'backend' $root @('node_modules/tsx/dist/cli.mjs', 'src/main.ts') @{ DATABASE_FILE = $Database; PORT = '3000' }
+Start-Logged 'backend' $root @('node_modules/tsx/dist/cli.mjs', 'src/main.ts') @{ DATABASE_FILE = $Database; PORT = '3000'; DD_LIVE_LOG_DIR = $LogDir }
 Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js', '--port', '5174', '--strictPort') @{ DEV_BEARER = $Token; BACKEND_URL = 'http://localhost:3000' }
 Start-Sleep -Seconds 6
 $companionArgs = @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel')

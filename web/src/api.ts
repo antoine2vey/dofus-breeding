@@ -42,6 +42,82 @@ export interface LiveCommand {
   last_error: string | null
 }
 
+/** GET /api/live/feed: one read-only snapshot of bridge, engine, queue, herd and logs. */
+export interface FeedCommand {
+  id: number
+  kind: string
+  state: 'pending' | 'sent' | 'done' | 'failed'
+  attempts: number
+  error: string | null
+  createdAt: number
+  leasedAt: number | null
+  ackedAt: number | null
+  payload: Record<string, unknown> | null
+  result: Record<string, unknown> | null
+}
+export interface FeedBars {
+  index: number
+  bars: { kind: number; value: number }[]
+  checked: number[]
+}
+export interface FeedRide {
+  uuid: string
+  name: string
+  family: string
+  sex: string
+  level: number
+  xp: number
+  serenity: number
+  gauges: { kind: number; value: number }[]
+  fertile: boolean
+  location: { kind: 'stable' } | { kind: 'paddock'; index?: number }
+}
+export interface FeedMount {
+  id: number
+  name: string
+  color: string
+  sex: 'M' | 'F'
+  status: string
+  keeper: boolean
+  enclosId: number | null
+  stats: { endurance: number; maturite: number; amour: number; serenity: number }
+  level: number | null
+  xp: number | null
+  gameUuid: string | null
+}
+export interface LiveFeed {
+  now: number
+  species: string
+  live: LiveStatus
+  bridge: {
+    at: number
+    state: {
+      rides: FeedRide[]
+      openPaddock: FeedBars | null
+      paddocks: { index: number; enabled: boolean }[]
+      paddockCounts?: { index: number; count: number }[]
+      surveyed?: FeedBars[]
+      readAt: number
+    }
+  } | null
+  reads: { at: number; rides?: number; complete?: boolean; open?: number | null; events?: string[] }[]
+  cycle: { on: boolean; startedAt: number; message: string; rounds: number; last?: { step: string; at: number; productive?: boolean } } | null
+  wave: {
+    wave: { phase: string; mountIds: number[]; startedAt: number; phaseAt: number } | null
+    progress: { id: number; needs: boolean; fresh: boolean }[]
+    waiting: string | null
+    lastMoves: unknown[]
+    lastFocus: unknown[]
+  }
+  breeding: { on: boolean; startedAt: number; bred: number; message: string; halted?: string } | null
+  cloning: { on: boolean; startedAt: number; cloned: number; message: string } | null
+  commands: FeedCommand[]
+  enclos: { id: number; name: string; gameId: string | null; fuel: Record<string, number>; focus: string[]; mountIds: number[] }[]
+  mounts: FeedMount[]
+  gone: number
+  logs: { companion: string[]; errors: string[]; backend: string[] } | null
+}
+
 // A 401 from any API call means the session is gone — let the app flip to the login wall.
 let onUnauthorized: () => void = () => {}
 export const setUnauthorizedHandler = (fn: () => void): void => {
@@ -237,6 +313,8 @@ export const api = {
 
   // ── live agent (read-only until the write path lands) ────────────────────
   liveStatus: () => fetch('/api/live/status').then((r) => json<LiveStatus>(r)),
+  liveFeed: (species: Species) =>
+    fetch(`/api/live/feed?species=${encodeURIComponent(species)}`).then((r) => json<LiveFeed>(r)),
   pipeline: (species: Species) =>
     fetch(`/api/pipeline?species=${encodeURIComponent(species)}`).then((r) => json<PipelineStatus>(r)),
   pipelineAction: (species: Species, action: 'start' | 'stop') =>

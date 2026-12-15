@@ -10,6 +10,7 @@ import { NamingTab } from './components/NamingTab'
 import { OddsCalculator } from './components/OddsCalculator'
 import { OnboardingWizard } from './components/OnboardingWizard'
 import { SettingsDialog } from './components/SettingsDialog'
+import { LiveTab } from './components/LiveTab'
 import { PipelineTab } from './components/PipelineTab'
 import { SuccesTab } from './components/SuccesTab'
 import type { AppState, DragoPatch, EnclosPatch, Species } from './types'
@@ -27,7 +28,8 @@ const TABS = [
   { path: '/succes', label: 'Succès' },
   { path: '/planificateur', label: 'Planificateur' },
   { path: '/probabilites', label: 'Probabilités' },
-  { path: '/nommage', label: 'Nommage' }
+  { path: '/nommage', label: 'Nommage' },
+  { path: '/live', label: '📡 Live' }
 ] as const
 
 /** Logged-out landing — the only thing reachable without a Better Auth session. */
@@ -311,6 +313,14 @@ export default function App() {
           element={
             <div className="split">
               <NamingTab species={species} />
+            </div>
+          }
+        />
+        <Route
+          path="/live"
+          element={
+            <div className="split">
+              <LiveTab species={species} />
             </div>
           }
         />
