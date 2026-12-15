@@ -450,6 +450,8 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   2–5 of all 4 enclos through `ghd.bfgb`, e.g. 159990 → 169990 / 165990 (whole items, so it can
   overshoot the target up to the item's cap). Auto-inject also verified: the game was relaunched
   and the companion injected it at 93 s of uptime.
+- Rename verified live the same day: a mount renamed by hand off the convention was detected on a
+  read and renamed back by code (#453 → `ad-f-a-d`, observed) through `ghd.bfgc`.
 - **Trap paid for:** a sweep of `classinfo` + `methodinfo` over ~8k live classes, run while the
   companion drove the game, **crashed the client**. Probe narrowly (objects reachable from
   `PaddockUi` / `RideRenameUi` / `PaddockGaugeFillUi` / `StorageUI`, `methodinfo` on named
