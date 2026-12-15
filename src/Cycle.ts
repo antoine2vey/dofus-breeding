@@ -52,6 +52,13 @@ export const runCycle = (species: Species, openCommands: number) =>
     const waveMembersOut = !wave || wave.mountIds.every((id) => (where.get(id) ?? null) === null)
     const breeding = yield* breedingStatus(species)
     const cloning = yield* cloningStatus(species)
+    // A breeding run that halted on something only a code fix can solve stops the autopilot too
+    // (starting the next run at once would repeat the same mistake on every cross).
+    if (breeding && !breeding.on && breeding.halted && breeding.startedAt >= (state.last?.at ?? 0)) {
+      yield* repo.setCycle(species, { ...state, on: false, message: `stopped: ${breeding.halted}` })
+      yield* Effect.logError(`cycle ${species}: stopped — ${breeding.halted}`)
+      return null
+    }
 
     // How the step started last turned out: a breeding run that bred, a wave that had members.
     let last = state.last

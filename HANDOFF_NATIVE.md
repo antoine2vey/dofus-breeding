@@ -507,9 +507,11 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   `ValidateBreeding` sends (uuidA, uuidB, makina item id or −1, sex?) where sex? = the switch's
   `m_isChecked` (+0x338) when sex choice is on. **The server decides** whether a Gen-N makina
   applies to a cross; the code never guesses the generation rule.
-- **Mapping to verify on the first cross**: `SWITCH_CHECKED_IS = 'F'` (byte 1 = ride sex enum
-  female). The breed ack carries `asked` and the child's `sexes`; the breeding run **stops** on a
-  mismatch — flip the constant in `packages/live/src/bridge.ts` then.
+- **Mapping, verified live**: `SWITCH_CHECKED_IS = 'M'`, switch checked = male. The first guess
+  ('F') gave the opposite sex on breeds #696, #698 and #700 (checked→M, unchecked→F, unchecked→F).
+  It matches the icons: checked puts the knob on the right, the male side. The breed ack carries
+  `asked` and the child's `sexes`; the run stops on a mismatch and sets `halted`, and the autopilot
+  stops on a halted run (it used to start a new run at once, which counted the child as progress).
 - **Engine** (`childSexFor`, `packages/core/src/sex.ts`): per outcome × odds, sex S scores
   (1 + usable future partners of the other sex) / (1 + usable mounts of the child's colour and sex
   S), partners = recipes toward still-useful colours; a terminal colour balances the herd; ties go

@@ -21,6 +21,9 @@ export interface BreedingRun {
   readonly message: string
   /** Pairs that failed in the game during this run: never asked again in it. */
   readonly skip: ReadonlyArray<string>
+  /** Set when the run stopped on something only a code fix can solve (an Animakina sex mismatch):
+   *  the autopilot stops too instead of starting another run. */
+  readonly halted?: string
 }
 
 const runs = new Map<string, BreedingRun>()
@@ -147,7 +150,8 @@ export const runBreeding = (
     if (last?.state === 'done' && last.result) {
       const r = JSON.parse(last.result) as { asked?: string; makina?: { sex?: string } | null; sexes?: unknown[] }
       if (r.asked && r.makina?.sex && Array.isArray(r.sexes) && r.sexes.length && r.sexes[0] !== r.asked) {
-        runs.set(key, { ...run, on: false, bred, skip: [...skip], message: `animakina: asked ${r.asked}, the game gave ${String(r.sexes[0])} — sex switch mapping is wrong, run stopped` })
+        const why = `animakina: asked ${r.asked}, the game gave ${String(r.sexes[0])} — sex switch mapping is wrong, run stopped`
+        runs.set(key, { ...run, on: false, bred, skip: [...skip], message: why, halted: why })
         yield* Effect.logError(`breeding ${species}: animakina sex mismatch (asked ${r.asked}, got ${String(r.sexes[0])}): run stopped`)
         return null
       }

@@ -1033,8 +1033,10 @@ export const ANIMAKINA = {
   checked: 'm_isChecked'
 } as const
 
-/** The sex `ValidateBreeding` sends when the switch is checked (the ride sex enum: 1 = female). */
-export const SWITCH_CHECKED_IS: 'M' | 'F' = 'F'
+/** The sex the child gets when the switch is checked. Observed 2026-12-15 (breed #696): checked
+ *  asked for F gave a male, and the switch draws femaleGender on its left, maleGender on its
+ *  right (checked = knob right). So checked = male. */
+export const SWITCH_CHECKED_IS: 'M' | 'F' = 'M'
 
 /** The breeding inventory's Animakina stacks (makina items with the choose-the-sex effect). */
 export async function readAnimakinas(client: BridgeClient): Promise<Array<{ entry: string; id: number; qty: number }>> {
