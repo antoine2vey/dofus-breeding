@@ -45,7 +45,7 @@ export function createInjector(hostExe: string, opts: { minUptimeS?: number; ret
       if (Date.now() - lastAttempt < retryMs) return
       const up = await gameUptime()
       if (up === undefined) return skip('the game is not running')
-      if (up < minUptime) return skip(`the game started ${up} s ago (waiting ${minUptime} s)`)
+      if (up < minUptime) return skip(`the game started less than ${minUptime} s ago`)
       lastAttempt = Date.now()
       lastSkip = ''
       console.log(`bridge down, game up ${up} s — injecting with ${hostExe}`)

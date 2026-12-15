@@ -14,6 +14,9 @@ param(
   # The bridge host tool; the companion injects the bridge with it whenever the game runs without
   # it. Default: this checkout's build, else the newest build in a sibling workspace.
   [string]$BridgeHost = $env:DD_BRIDGE_HOST,
+  # Refuel a bar read at or below RefuelAt, up to RefuelTo (defaults: the companion's 140000/180000).
+  [int]$RefuelAt = 0,
+  [int]$RefuelTo = 0,
   [switch]$Stop
 )
 $ErrorActionPreference = 'Stop'
@@ -66,5 +69,7 @@ Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js',
 Start-Sleep -Seconds 6
 $companionArgs = @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel')
 if ($BridgeHost) { $companionArgs += @('--inject', $BridgeHost) }
+if ($RefuelAt) { $companionArgs += @('--refuel-at', "$RefuelAt") }
+if ($RefuelTo) { $companionArgs += @('--refuel-to', "$RefuelTo") }
 Start-Logged 'companion' $root $companionArgs @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://localhost:3000' }
 Write-Output "logs: $LogDir"

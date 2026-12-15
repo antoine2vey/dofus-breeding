@@ -450,8 +450,8 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   companion drove the game, **crashed the client**. Probe narrowly (objects reachable from
   `PaddockUi` / `RideRenameUi` / `PaddockGaugeFillUi` / `StorageUI`, `methodinfo` on named
   classes) and stop the companion first.
-- The gauge kind → stat mapping (`0 amour, 1 maturité, 2 endurance`) is still unverified between
-  kinds 1 and 2; a féconde shows 20000 on all three, wave mounts 0 on kind 0 only.
+- The gauge kind → stat mapping is `0 amour, 1 maturité, 2 endurance`, confirmed 2026-12-15 on
+  a-m-d-d: key 2 read 80, key 1 read 60, and the game showed endurance 80.
 
 ## 5. What the app already does (do not re-derive)
 

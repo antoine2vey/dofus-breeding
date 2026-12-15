@@ -58,6 +58,8 @@ export const DEFAULT_CALIBRATION: LiveCalibration = {
  */
 export const BRIDGE_CALIBRATION: LiveCalibration = {
   bars: { 0: 'serenityMinus', 1: 'serenityPlus', 2: 'endurance', 3: 'maturite', 4: 'amour', 5: 'xp' },
+  // Ride gauge keys 0 amour, 1 maturité, 2 endurance: confirmed 2026-12-15 on a-m-d-d (key 2 read
+  // 80, key 1 read 60; the game showed endurance 80).
   gauges: DEFAULT_CALIBRATION.gauges
 }
 
