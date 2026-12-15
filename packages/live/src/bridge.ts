@@ -22,7 +22,7 @@ import {
 export const LAYOUT = {
   paddockUi: 'Core.UILogic.Breeding.PaddockUi',
   ui: {
-    stable: 'm_stable', // BreedingLine — rides in the stable (mj)
+    stable: 'm_stable', // BreedingLine — rides in the stable (mh)
     paddock: 'paddock', // BreedingLine — rides in the OPEN paddock (verified 2026-12-14)
     info: 'm_paddockInfo', // PaddockInfo of the paddock the client holds details for
     tabs: 'paddockTabs', // Dictionary<int, bool>: paddock index → unlocked
@@ -56,23 +56,23 @@ export const LAYOUT = {
     results: 'm_currentConsumptionResultById'
   },
   service: {
-    openPaddock: '<dvbo>k__BackingField', // index of the open paddock (verified: 3 → 1)
-    counts: '<dvbn>k__BackingField' // Dictionary<int,int> paddock → mounts (verified: 1 → 2 on a move)
+    openPaddock: '<cavs>k__BackingField', // index of the open paddock (was <dvbo> before the 2026-12-15 client update)
+    counts: '<cavr>k__BackingField' // Dictionary<int,int> paddock → mounts (was <dvbn>)
   },
   ride: {
-    uuid: 'dfjm',
-    colourId: 'dfjn',
-    name: 'dfjr',
-    family: 'dfjs',
-    level: 'dfjt',
-    sex: 'dfju', // enum n: 0 = male, 1 = female
-    xp: 'dfjv',
-    line: 'dfjw', // BreedingLineType: 0 = Stable, 1 = Paddock
-    parentA: 'dfjx',
-    parentB: 'dfjy',
-    fertile: 'dfjz', // false = stérile
-    serenity: 'dfkb',
-    gauges: 'dfkc' // Dictionary<l, int>: protocol gauge kind → value
+    uuid: 'bllk',
+    colourId: 'blll',
+    name: 'bllp',
+    family: 'bllq',
+    level: 'bllr',
+    sex: 'blls', // enum n: 0 = male, 1 = female
+    xp: 'bllt',
+    line: 'bllu', // BreedingLineType: 0 = Stable, 1 = Paddock
+    parentA: 'bllv',
+    parentB: 'bllw',
+    fertile: 'bllx', // false = stérile
+    serenity: 'bllz',
+    gauges: 'blma' // Dictionary<l, int>: protocol gauge kind → value
   }
 } as const
 
@@ -373,7 +373,7 @@ export async function surveyBars(
 }
 
 export const ACTIONS = {
-  doubleClick: { klass: 'Core.UILogic.Mount.BreedingLine', method: 'OnDoubleClick', sig: ['mj'] },
+  doubleClick: { klass: 'Core.UILogic.Mount.BreedingLine', method: 'OnDoubleClick', sig: ['mh'] },
   selectPaddock: { klass: LAYOUT.paddockUi, method: 'OnPaddockSelected', sig: ['System.Int32'] },
   // Toggle one bar of the open paddock: the client looks the gauge up in PaddockInfo.activeGauges
   // and sends "enable" or "disable" to the server, whose reply updates that list (seen to take up
