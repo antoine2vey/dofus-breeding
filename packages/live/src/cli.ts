@@ -27,6 +27,7 @@ import { encode, TYPES } from './execute.js'
 import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
 import { replaySource } from './replay.js'
 import { createInjector } from './inject.js'
+import { createKeepAlive } from './keepalive.js'
 import {
   breedRides,
   cloneRides,
@@ -433,14 +434,39 @@ const runBridge = async () => {
     return null
   }
 
+  // Keep the character out of the inactive state ("Vous êtes en état inactif"): our calls are not
+  // player input, so the client's idle detector is reset from inside the game (keepalive.ts) — in
+  // a random 0.2–1 s pause before every game action, and every 5 min while nothing else happens
+  // (waiting on the enclos). Fail closed: when the reset cannot be identified or does not take,
+  // no game action runs any more (reads go on) until the companion restarts.
+  const keep = execute && !dryRun ? createKeepAlive(() => client, (m) => console.log(m)) : undefined
+  const KEEP_ALIVE_MS = 5 * 60_000
+  let lastKeep = 0
+  let keepWarned = false
+  const alive = async (): Promise<boolean> => {
+    if (!keep) return true
+    if (!keep.dead) await new Promise((r) => setTimeout(r, 200 + Math.random() * 800))
+    const ok = await keep.ping()
+    if (ok) lastKeep = Date.now()
+    else if (!keepWarned) {
+      keepWarned = true
+      console.error('✗ keep-alive unavailable — game actions stopped (fail closed); reads go on. Restart the companion once fixed.')
+    }
+    return ok
+  }
+
   const act = async () => {
-    if (!execute || inFlight || Date.now() - lastCall < minGapMs) return
+    if (!execute || inFlight || Date.now() - lastCall < minGapMs || keep?.dead) return
     const [cmd] = await backend.lease(1)
     if (!cmd) return
     const job = plan(cmd)
     if (!job) {
       console.warn(`✗ ${cmd.kind} #${cmd.id}: not supported by the bridge transport`)
       await backend.ack(cmd.id, false, 'not supported by the bridge transport').catch(() => {})
+      return
+    }
+    if (!(await alive())) {
+      await backend.ack(cmd.id, false, 'keep-alive unavailable').catch(() => {})
       return
     }
     const out = await job.run()
@@ -475,7 +501,7 @@ const runBridge = async () => {
     if (lastOpen !== undefined && open !== lastOpen && Date.now() - lastCall > 15_000)
       lastPlayerSwitch = Date.now()
     lastOpen = open
-    return execute && !dryRun && !inFlight && Date.now() - lastPlayerSwitch >= 30_000
+    return execute && !dryRun && !inFlight && !keep?.dead && Date.now() - lastPlayerSwitch >= 30_000
   }
   // While the backend runs a raising wave, every paddock is read every 30 s: the engine decides
   // on observed stats only, so the enclos must stay close to real time.
@@ -491,7 +517,7 @@ const runBridge = async () => {
   // (10 min; 60 min when the stock could not cover it) so a bar we cannot fill is not retried every tick.
   const refuelRest = new Map<number, number>()
   const refuelDue = (state: ReadState): number | undefined => {
-    if (!execute || !refuel || dryRun || inFlight) return undefined
+    if (!execute || !refuel || dryRun || inFlight || keep?.dead) return undefined
     const seen = [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]
     const low = seen.find(
       (p) => (refuelRest.get(p.index) ?? 0) <= Date.now() && p.bars.some((b) => b.value <= refuelAt && b.value < refuelTo)
@@ -499,6 +525,7 @@ const runBridge = async () => {
     return low?.index
   }
   const runRefuel = async (paddock: number) => {
+    if (!(await alive())) return
     const out = await refuelPaddock(client, paddock, { to: refuelTo, at: refuelAt })
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
@@ -529,6 +556,8 @@ const runBridge = async () => {
         }
         console.log('bridge back')
         client = createBridgeClient()
+        keep?.reset() // a new game process: find its idle detector again
+        keepWarned = false
         inFlight = null
         bridgeLost = false
         if (execute) await expireQueue('bridge lost and back')
@@ -540,14 +569,16 @@ const runBridge = async () => {
       // flight starved the surveys during a run of moves (each move leased right after the last).
       await settle(state)
       const calm = quiet(state)
-      if (!surveyDue(calm) && barSurveyDue(calm)) {
+      // Nothing to do for a while (waiting on the enclos): reset the idle timers anyway.
+      if (keep && !keep.dead && !inFlight && Date.now() - lastKeep >= KEEP_ALIVE_MS) await alive()
+      if (!surveyDue(calm) && barSurveyDue(calm) && (await alive())) {
         lastBarSurvey = Date.now()
         const out = await surveyBars(client, state.paddocks)
         lastCall = Date.now()
         if (out.surveyed) state = { ...state, surveyed: out.surveyed }
         else console.warn(`  bar survey abandoned: ${out.error}`)
       }
-      if (surveyDue(calm)) {
+      if (surveyDue(calm) && (await alive())) {
         lastSurvey = Date.now()
         const out = await surveyPaddocks(client)
         lastCall = Date.now()
