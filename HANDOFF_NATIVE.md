@@ -371,10 +371,16 @@ Facts established on the way:
   3. **warm:** Patter to serenity ≥ +100.
   4. **love:** amour + XP until amour is 20000.
 
-  Done mounts are withdrawn to the étable, phases nobody needs are skipped, and a running wave
-  withdraws every mount that isn't in it from the bound enclos. Each step runs after every bridge
-  ingest and acts through `moveDrago`/`patchEnclos`, so moves and bars become queued game
-  commands.
+  Only calm withdraws as it goes (a mount at −100 waits in the étable, the Slapper would keep
+  pushing it down). From build on, mounts **stay where they are and only the bars change**
+  (endurance + maturité → serenity+ → amour + XP); bars go off in an enclos nobody there needs any
+  more, and every member is withdrawn once, when the whole wave is done (decided by the user
+  2026-12-15: the round trip étable → enclos between phases cost 80 moves). Phases nobody needs
+  are skipped, and a running wave withdraws every mount that isn't in it from the bound enclos.
+  Each step runs after every bridge ingest and acts through `moveDrago`/`patchEnclos`, so moves and
+  bars become queued game commands. **The DB takes them at queue time**, so `runWave` holds while
+  any move or bar command is pending or sent (`inFlight`): stepping on intended state once
+  advanced build → warm on withdrawals the game never ran (crash, 2026-12-15).
 - **Serenity windows** (client `RideGaugesData`): endurance grows in [−5000, −1], maturité in
   [−2000, +2000], amour in [0, +5000]. The thresholds are one-sided, so overshooting is harmless.
   A mount released at exactly −2000 gained endurance but **no maturité**, live, so the low edge
@@ -394,7 +400,8 @@ Facts established on the way:
     windows (`growsAt`), so the app no longer shows a stat rising when the game doesn't raise it.
 - **Decisions use observed stats only**, kept in memory from bridge reads. The 30 s sweep projects
   stats into the DB without the serenity windows. A withdrawal needs a read from the last 3
-  minutes. A phase advances only when every member has a fresh read and nobody is still inside.
+  minutes. A phase advances only when every member has a fresh read (and, for calm only, nobody
+  is still inside).
   A read with unmatched mounts holds the engine.
 - The ingest replies `pipeline: true` while a wave runs, and the companion then surveys every
   paddock each minute.
@@ -407,6 +414,29 @@ Facts established on the way:
     game facts.
   - The companion waits for an injected game instead of exiting.
   - `live-stack.ps1` starts processes through WMI so they outlive the starting session.
+
+### 4g. Client update of 2026-12-15 — obfuscated names moved
+
+The client was patched on 2026-12-15 and **every obfuscated name changed**; the companion said
+`bridge layout changed: ride uuid (dfjm)`. What moved, and how it was found:
+
+- Ride class `mj` → `mh` (the `BreedingLine.OnDoubleClick` parameter, via `methodinfo`). Its
+  fields shifted one-for-one in alphabetical order: `dfjm`→`bllk` (uuid), `dfjn`→`blll`,
+  `dfjr`→`bllp` (name), `dfjs`→`bllq`, `dfjt`→`bllr`, `dfju`→`blls`, `dfjv`→`bllt`, `dfjw`→`bllu`,
+  `dfjx`→`bllv`, `dfjy`→`bllw`, `dfjz`→`bllx`, `dfkb`→`bllz`, `dfkc`→`blma`. Checked against
+  values (colour 17, name, level 43, parents 38/20, gauges dict). §4b's table keeps the old names.
+- Breeding service (`m_breedingService`, now class `fdv`): open-paddock index `<dvbo>`→`<cavs>`,
+  per-paddock counts `<dvbn>`→`<cavr>` (read 4 × 10).
+- Rename request `cfi` → `cep`, fill request `cep` → `cdw` (found by their `.ctor` signatures).
+  **Not yet found:** the service that opens them (was `gjw.blik` / `gjw.blij`), and the fill
+  entry's fields (`me`, `dfim`, `dfiq`, `<dfin>`, `dfgw`, `dfhk`, `dfhj`). Until then **refuel and
+  renames fail**; reads, moves and bars work (they use unobfuscated UI methods).
+- **Trap paid for:** a sweep of `classinfo` + `methodinfo` over ~8k live classes, run while the
+  companion drove the game, **crashed the client**. Probe narrowly (objects reachable from
+  `PaddockUi` / `RideRenameUi` / `PaddockGaugeFillUi` / `StorageUI`, `methodinfo` on named
+  classes) and stop the companion first.
+- The gauge kind → stat mapping (`0 amour, 1 maturité, 2 endurance`) is still unverified between
+  kinds 1 and 2; a féconde shows 20000 on all three, wave mounts 0 on kind 0 only.
 
 ## 5. What the app already does (do not re-derive)
 

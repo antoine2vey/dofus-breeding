@@ -191,6 +191,11 @@ preferring primitive-only signatures.
   owner (`netstat -ano`) before restarting.
 - The relay fallback needs `SO_REUSEADDR`, `SO_LINGER 0` and Unicode-safe logging, and it swallows
   packets while its process is dead.
+- A client patch renames every obfuscated name (2026-12-15: ride fields `dfjm…`→`bllk…`, see
+  HANDOFF_NATIVE §4g). Update `LAYOUT` in `packages/live/src/bridge.ts` by reading live objects; a
+  bulk `classinfo`/`methodinfo` sweep over thousands of classes crashed the client.
+- The raising wave keeps mounts in place after calm and holds while its game commands are in
+  flight (HANDOFF_NATIVE §4f).
 
 ---
 
