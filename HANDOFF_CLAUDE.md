@@ -193,7 +193,11 @@ preferring primitive-only signatures.
   packets while its process is dead.
 - A client patch renames every obfuscated name (2026-12-15: ride fields `dfjm…`→`bllk…`, see
   HANDOFF_NATIVE §4g). Update `LAYOUT` in `packages/live/src/bridge.ts` by reading live objects; a
-  bulk `classinfo`/`methodinfo` sweep over thousands of classes crashed the client.
+  bulk `classinfo`/`methodinfo` sweep over thousands of classes crashed the client. Find renamed
+  methods read-only from a known unobfuscated callee (scan `E8` call sites, resolve the globals).
+- Nobody acts in the game by hand, not even to test: only the companion's code does. Read-only
+  probes (objdump/readmem/methodinfo) are fine. The companion re-injects and expires stale
+  commands by itself (HANDOFF_NATIVE §4f-bis).
 - The raising wave keeps mounts in place after calm and holds while its game commands are in
   flight (HANDOFF_NATIVE §4f).
 

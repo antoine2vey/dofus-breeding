@@ -415,6 +415,17 @@ Facts established on the way:
   - The companion waits for an injected game instead of exiting.
   - `live-stack.ps1` starts processes through WMI so they outlive the starting session.
 
+### 4f-bis. Self-recovery (2026-12-15)
+
+- `--inject <dofus-host.exe>` (or `DD_BRIDGE_HOST`; `live-stack.ps1 -BridgeHost`, default found
+  automatically): when the bridge is absent and `Dofus.exe` has run ≥ 90 s, the companion runs
+  `dofus-host inject` itself, at most every 2 min (`packages/live/src/inject.ts`).
+- On start, and whenever a lost bridge comes back, open commands are expired
+  (`POST /api/live/commands/expire`, `last_error = 'expired: <reason>'`): a restarted client never
+  ran them, and the wave must not count on them.
+- The wave holds while a move/focus payload has failed ≥ 3 times in 15 min (expired ones don't
+  count), so a broken game call does not loop.
+
 ### 4g. Client update of 2026-12-15 — obfuscated names moved
 
 The client was patched on 2026-12-15 and **every obfuscated name changed**; the companion said
@@ -428,9 +439,13 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
 - Breeding service (`m_breedingService`, now class `fdv`): open-paddock index `<dvbo>`→`<cavs>`,
   per-paddock counts `<dvbn>`→`<cavr>` (read 4 × 10).
 - Rename request `cfi` → `cep`, fill request `cep` → `cdw` (found by their `.ctor` signatures).
-  **Not yet found:** the service that opens them (was `gjw.blik` / `gjw.blij`), and the fill
-  entry's fields (`me`, `dfim`, `dfiq`, `<dfin>`, `dfgw`, `dfhk`, `dfhj`). Until then **refuel and
-  renames fail**; reads, moves and bars work (they use unobfuscated UI methods).
+- Fill entry `me` → `mc`, fields `dfim`→`blkk` (qty), `dfiq`→`blko` (item data),
+  `<dfin>`→`<blkl>`, item data `dfgw`→`bliu` (uid), `dfhk`→`blji`, `dfhj`→`bljh`.
+- **Openers:** service `gjw` → `ghd` (one instance). Its four handlers, registered through
+  `hab.Add`, are `bffz(cdp)`, `bfga(cdl)`, **`bfgb(cdw)` = open the fill window** (was `blij`) and
+  **`bfgc(cep)` = open the rename window** (was `blik`). Found read-only: `E8` call sites to
+  `PaddockGaugeFillUi.Init` cluster at ~0x…69b6cd00–dc00, and the globals those functions read
+  resolve to the four `ghd` methods. Mapped in `LAYOUT.fill` / `LAYOUT.renameOpen`.
 - **Trap paid for:** a sweep of `classinfo` + `methodinfo` over ~8k live classes, run while the
   companion drove the game, **crashed the client**. Probe narrowly (objects reachable from
   `PaddockUi` / `RideRenameUi` / `PaddockGaugeFillUi` / `StorageUI`, `methodinfo` on named
