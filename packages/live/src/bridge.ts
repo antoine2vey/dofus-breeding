@@ -647,7 +647,14 @@ export async function setFocus(
   const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   if (!addrOf(ui[LAYOUT.ui.info])) return { ok: false, error: 'paddock details not loaded', calls }
   const g = ACTIONS.gaugeClick
-  for (const gauge of clicks) {
+  // Bars going off first, then on, and each click seen in the game before the next one. Clicked
+  // back to back in ascending order (serenity+ on while endurance and maturité were still on),
+  // none of three clicks took, three times running (2026-12-15); one at a time, off before on,
+  // they all did. The client handles one gauge request at a time, and likely refuses a third bar.
+  const isOn = new Set((state.openPaddock?.checked ?? []).map((k) => k + 1))
+  const ordered = [...clicks.filter((c) => isOn.has(c)), ...clicks.filter((c) => !isOn.has(c))]
+  for (const gauge of ordered) {
+    const before = JSON.stringify((await readOpenBars(client))?.checked ?? [])
     const r = await client.rpc({
       cmd: 'call',
       klass: g.klass,
@@ -659,7 +666,13 @@ export async function setFocus(
     })
     calls.push({ what: `${g.method}(${gauge})`, result: r })
     if (r.ok !== true) return { ok: false, error: `gauge ${gauge} click failed`, calls }
-    await sleep(opts.gapMs ?? 600)
+    let seen = false
+    for (let t = 0; t < 15 && !seen; t++) {
+      await sleep(opts.gapMs ?? 1000)
+      const now = await readOpenBars(client)
+      seen = now?.index === paddock && JSON.stringify(now.checked) !== before
+    }
+    if (!seen) return { ok: false, error: `gauge ${gauge}: no change seen in the game`, calls }
   }
   return { ok: true, calls }
 }
