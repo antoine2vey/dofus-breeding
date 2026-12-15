@@ -30,11 +30,11 @@ export const LAYOUT = {
   },
   line: { list: '<initialList>k__BackingField' },
   info: { rides: 'rides', gauges: 'gaugesValues', active: 'activeGauges' },
-  // What opens the rename window: handler service gjw, method blik(cfi), cfi = request
+  // What opens the rename window: handler service, method(request); request ctor
   // (rideId, name, BreedingLineType). See openRenameWindow.
-  // After the 2026-12-15 update the request is cep (was cfi); the service and handler (were gjw /
-  // blik) are not found yet, so renames fail until they are.
-  renameOpen: { service: 'gjw', handler: 'blik', event: 'cep' },
+  // 2026-12-15 client: handler ghd.bfgc(cep) (was gjw.blik(cfi)). Found by scanning the code for
+  // calls to PaddockGaugeFillUi.Init: ghd registers bffz/bfga/bfgb/bfgc on the message bus.
+  renameOpen: { service: 'ghd', handler: 'bfgc', event: 'cep' },
   // Filling bars with extracts (2026-12-15, see fillPaddock). The breeding window's inventory panel
   // is the StorageUI whose owner is the live BreedingUi; its list holds `me` entries (stack quantity
   // at +0x48, item data at +0x60 whose uid is at +0x14 — what PaddockGaugeFillUi.Init reads).
@@ -52,9 +52,8 @@ export const LAYOUT = {
     effects: 'bljh',
     extractType: 326,
     request: 'cdw', // .ctor(List<lz> items, StorageUI, PaddockUi) — was cep
-    // service / opener: NOT yet found after the 2026-12-15 update (were gjw / blij): refuel fails
-    service: 'gjw',
-    opener: 'blij', // gjw.blij(cep) — shows the fill window with those items at their quantity
+    service: 'ghd', // was gjw
+    opener: 'bfgb', // ghd.bfgb(cdw) — shows the fill window with those items at their quantity (was blij)
     window: 'Core.UILogic.Breeding.PaddockGaugeFillUi',
     results: 'm_currentConsumptionResultById'
   },
@@ -918,7 +917,7 @@ export async function readExtracts(client: BridgeClient): Promise<ExtractStack[]
 /**
  * Pour extracts into the OPEN paddock the way the game's fill window does: build the window's item
  * list (a copy of the inventory list holding fresh `me` entries with the wanted quantity, pointing at
- * the real item data), open it with gjw.blij(cep), ask the server for its simulation, then
+ * the real item data), open it with ghd.bfgb(cdw) (gjw.blij(cep) before 2026-12-15), ask the server for its simulation, then
  * PaddockGaugeFillUi.OnApply. Verified 2026-12-15 (24 fills, e.g. 1 × 6000 Slapper: 81440 → 87440).
  * The new list and entries are pinned by `newobj` (a few hundred bytes per fill).
  */
