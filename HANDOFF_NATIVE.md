@@ -459,6 +459,39 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
 - The gauge kind → stat mapping is `0 amour, 1 maturité, 2 endurance`, confirmed 2026-12-15 on
   a-m-d-d: key 2 read 80, key 1 read 60, and the game showed endurance 80.
 
+### 4h. Breeding through the mating tab (2026-12-15)
+
+- **How the client breeds**: the breeding window (`BreedingUi`, tabs `BreedingTab` Paddock 0 /
+  Mating 1 / Cloning 2 / Extraction 3) has a mating tab `Core.UILogic.Breeding.MatingUi`: two ride
+  slots (`m_rideSlots` → `RideSlot.m_data` = the `mh` ride), state `m_currentState`
+  (`MatingStateEnum` Reset 0 / Preview 1 / Done 2 / Error 3), `m_awaitingResult`, and the result
+  `m_rideResultId` / `m_rideResultId2` (child uuid strings; the second for twins). Refusal flags
+  (`MatingDragAndDropErrorFlags`): CannotReproduce, DiffFamily, SameGender, Senile, SameRide,
+  LoveGaugeLow, MaturityGaugeLow, StaminaGaugeLow. The child is born at once, in the stable.
+- **Found read-only**: `classsearch` (metadata names, one call) for mating words, `classinfo`
+  on `MatingUi` / `BreedingUi`, `enumvalues`, then disassembly: `OnBreedingAction()` (the Validate
+  button) tail-calls `ValidateBreeding(null)` only in Preview with no result awaited, and
+  `ResetDisplay(null)` in Done. `ValidateBreeding` builds the request (ride uuids at `mh`+0x88,
+  Makina item id or −1, optional sex) and publishes it through the UI's service bus.
+- **Code path** (`breedRides`, `packages/live/src/bridge.ts`): locate both parents in the stable
+  (PaddockUi lists) → `BreedingUi.OpenMatingTab()` → the `MatingUi` whose `m_breedingUi` is that
+  window (**another MatingUi with a native object but no owner exists; `liveInstance` picked it
+  and the rides went nowhere**) → `ResetDisplay(null)` if not empty → `TrySetRide(mh)` ×2 →
+  require Preview with exactly those two ride objects in the slots → `OnBreedingAction()` → wait
+  for Done → `OnBreedingAction()` (reset) → `OpenPaddockTab(previous index)`, always.
+- **Companion**: `breed` command `{a, b, aId, bId, intended}`; confirmed when the stable lists a
+  ride it did not list before; the ack carries `{children: [uuid]}` (stored in
+  `live_command.result`).
+- **Backend run** (`src/Breeding.ts`, `POST /api/breeding {action: start|stop}`, `GET
+  /api/breeding`): on each bridge read, if the game is idle (no open command, no wave), the last
+  child read and 20 s passed, ask the planner again and queue its first pair that `pickBreed`
+  accepts (identified, read within 3 min, féconde, not keeper; parents in an enclos are withdrawn
+  first). Children get `parent_a_id/parent_b_id` from the confirmed command
+  (`linkBreedChildren`); the rename check names them. A pair that fails is skipped for the run;
+  the run ends by itself when no cross is left. In memory: a backend restart stops it.
+- Verified live: #458 110 × 120 → child #143 `ei-m-dr-o` (Ebène et Indigo), parents linked,
+  renamed in game, both parents read stérile afterwards.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /

@@ -198,6 +198,9 @@ preferring primitive-only signatures.
 - Nobody acts in the game by hand, not even to test: only the companion's code does. Read-only
   probes (objdump/readmem/methodinfo) are fine. The companion re-injects and expires stale
   commands by itself (HANDOFF_NATIVE §4f-bis).
+- A UI class can have more than one live instance with a native object: pick the one wired to
+  the window on screen (e.g. `MatingUi.m_breedingUi` = the live `BreedingUi`), never just the
+  first `liveInstance` (HANDOFF_NATIVE §4h).
 - The raising wave keeps mounts in place after calm and holds while its game commands are in
   flight (HANDOFF_NATIVE §4f).
 
