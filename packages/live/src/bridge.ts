@@ -272,20 +272,7 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
       if (typeof uuid === 'string') openUuids.set(uuid, a)
     }
   }
-  const openPaddock =
-    info && openIndex !== undefined
-      ? {
-          index: openIndex,
-          // Bridge bar kind = PaddockGauge enum − 1 (BRIDGE_CALIBRATION); enum 0 is an unused slot.
-          bars: dictEntries(info[LAYOUT.info.gauges])
-            .map((e) => ({ kind: (enumV(e.key) ?? 0) - 1, value: Number(e.value) || 0 }))
-            .filter((b) => b.kind >= 0)
-            .sort((a, b) => a.kind - b.kind),
-          checked: listItems(info[LAYOUT.info.active])
-            .map((v) => (enumV(v) ?? 0) - 1)
-            .filter((k) => k >= 0)
-        }
-      : null
+  const openPaddock = info && openIndex !== undefined ? paddockBars(openIndex, info) : null
 
   // Every ride.
   const stableAddr = addrOf(ui[U.stable])
@@ -322,6 +309,68 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
 /** OnPaddockSelected takes the 0-based tab, not the paddock: tab 2 opened paddock 3, tab 0
  *  paddock 1 (verified 2026-12-14; the paddock list is loaded within 0.5 s). */
 const tabOf = (paddock: number) => paddock - 1
+
+/** The open paddock's bars from its PaddockInfo. Bridge bar kind = PaddockGauge enum − 1
+ *  (BRIDGE_CALIBRATION); enum 0 is an unused slot. */
+const paddockBars = (index: number, info: Json): BridgeOpenPaddock => ({
+  index,
+  bars: dictEntries(info[LAYOUT.info.gauges])
+    .map((e) => ({ kind: (enumV(e.key) ?? 0) - 1, value: Number(e.value) || 0 }))
+    .filter((b) => b.kind >= 0)
+    .sort((a, b) => a.kind - b.kind),
+  checked: listItems(info[LAYOUT.info.active])
+    .map((v) => (enumV(v) ?? 0) - 1)
+    .filter((k) => k >= 0)
+})
+
+/** Just the open paddock's bars — a handful of calls, against one per ride for a full read. */
+export async function readOpenBars(client: BridgeClient): Promise<BridgeOpenPaddock | null> {
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
+  const serviceAddr = addrOf(ui[LAYOUT.ui.service])
+  const service = serviceAddr ? await client.dump({ addr: serviceAddr }, 1) : undefined
+  const open = Number(service?.[LAYOUT.service.openPaddock])
+  const infoAddr = addrOf(ui[LAYOUT.ui.info])
+  if (!infoAddr || !Number.isInteger(open) || open <= 0) return null
+  return paddockBars(open, await client.dump({ addr: infoAddr }, 4))
+}
+
+/**
+ * Every other unlocked paddock's bars: open each in turn, read only its bars, reopen the paddock
+ * that was open. Cheap enough to run every minute, so closed enclos stay in step; the full survey
+ * (surveyPaddocks) also reads their mounts and runs less often.
+ */
+export async function surveyBars(
+  client: BridgeClient,
+  paddocks: ReadonlyArray<{ readonly index: number; readonly enabled: boolean }>,
+  opts: { settleMs?: number } = {}
+): Promise<{ readonly surveyed?: BridgeOpenPaddock[]; readonly error?: string }> {
+  const first = await readOpenBars(client)
+  const back = first?.index
+  const select = async (paddock: number) => {
+    const a = ACTIONS.selectPaddock
+    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: await client.liveInstance(LAYOUT.paddockUi), argc: 1, sig: a.sig, args: [tabOf(paddock)] })
+    await sleep(opts.settleMs ?? 700)
+    return r.ok === true
+  }
+  const surveyed: BridgeOpenPaddock[] = []
+  let error: string | undefined
+  for (const p of paddocks.filter((x) => x.enabled && x.index !== back)) {
+    if (!(await select(p.index))) {
+      error = `select paddock ${p.index} failed`
+      break
+    }
+    const bars = await readOpenBars(client)
+    if (bars?.index !== p.index) {
+      error = `paddock ${p.index} did not open (open: ${bars?.index})`
+      break
+    }
+    surveyed.push(bars)
+  }
+  if (back !== undefined) await select(back)
+  if (error) return { error }
+  if (back !== undefined && (await readOpenBars(client))?.index !== back) return { error: `paddock ${back} did not reopen` }
+  return { surveyed }
+}
 
 export const ACTIONS = {
   doubleClick: { klass: 'Core.UILogic.Mount.BreedingLine', method: 'OnDoubleClick', sig: ['mj'] },

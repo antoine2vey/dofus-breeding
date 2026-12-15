@@ -37,6 +37,7 @@ import {
   refuelPaddock,
   rideIsAt,
   setFocus,
+  surveyBars,
   surveyPaddocks
 } from './bridge.js'
 
@@ -66,7 +67,10 @@ const species = opt('species', 'dragodinde')
 const everyMs = Number(opt('every', '10000'))
 // Bridge: open every paddock in turn this often to read its bars and mounts (0 = never). Only with
 // --execute, since it clicks paddock tabs.
-const surveyMs = Number(opt('survey', '120000'))
+const surveyMs = Number(opt('survey', '600000'))
+// Bridge: read every other paddock's bars this often (0 = never) — a light pass (bars only), so the
+// closed enclos stay in step between full surveys. Only with --execute.
+const barSurveyMs = Number(opt('bar-survey', '60000'))
 const execute = flag('execute')
 const refuel = flag('refuel')
 const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
@@ -357,22 +361,19 @@ const runBridge = async () => {
   // Survey pacing: never while an action is in flight, and not right after the player switched
   // paddocks themselves (an open paddock that changed with no call of ours in the last 15 s).
   let lastSurvey = 0
+  let lastBarSurvey = 0
   let lastOpen: number | undefined
   let lastPlayerSwitch = 0
-  const surveyDue = (state: ReadState) => {
+  const quiet = (state: ReadState) => {
     const open = state.openPaddock?.index
     if (lastOpen !== undefined && open !== lastOpen && Date.now() - lastCall > 15_000)
       lastPlayerSwitch = Date.now()
     lastOpen = open
-    return (
-      execute &&
-      !dryRun &&
-      surveyMs > 0 &&
-      !inFlight &&
-      Date.now() - lastSurvey >= surveyMs &&
-      Date.now() - lastPlayerSwitch >= 30_000
-    )
+    return execute && !dryRun && !inFlight && Date.now() - lastPlayerSwitch >= 30_000
   }
+  const surveyDue = (calm: boolean) => calm && surveyMs > 0 && Date.now() - lastSurvey >= surveyMs
+  const barSurveyDue = (calm: boolean) =>
+    calm && barSurveyMs > 0 && Date.now() - Math.max(lastBarSurvey, lastSurvey) >= barSurveyMs
 
   // Refuel: one paddock at a time, never with an action in flight. After an attempt the paddock rests
   // (10 min; 60 min when the stock could not cover it) so a bar we cannot fill is not retried every tick.
@@ -407,7 +408,15 @@ const runBridge = async () => {
     busy = true
     try {
       let state = await readBridgeState(client)
-      if (surveyDue(state)) {
+      const calm = quiet(state)
+      if (!surveyDue(calm) && barSurveyDue(calm)) {
+        lastBarSurvey = Date.now()
+        const out = await surveyBars(client, state.paddocks)
+        lastCall = Date.now()
+        if (out.surveyed) state = { ...state, surveyed: out.surveyed }
+        else console.warn(`  bar survey abandoned: ${out.error}`)
+      }
+      if (surveyDue(calm)) {
         lastSurvey = Date.now()
         const out = await surveyPaddocks(client)
         lastCall = Date.now()

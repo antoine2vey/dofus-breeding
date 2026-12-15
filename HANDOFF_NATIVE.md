@@ -340,8 +340,14 @@ Facts established on the way:
 - **Planning** (`planRefuel`, `@dd/core`): per bar, tier by tier, cheapest cap first (140k-capped
   items to 140000, then 180k-capped ones), one apply per tier; stock shared, never overspent.
 - **Companion**: `--refuel` (with `--execute`) refuels any read bar ≤ `--refuel-at` to
-  `--refuel-to`; closed paddocks through `--survey` (10 min is plenty: 40000 at rate 30 ≈ 37 h).
-  One paddock at a time; 10 min rest after a refuel, 60 min when the stock fell short.
+  `--refuel-to`; one paddock at a time; 10 min rest after a refuel, 60 min when the stock fell short.
+- **Keeping every enclos in step**: the client has no per-paddock bar cache (ffy holds counts only),
+  so closed paddocks need their tab opened. `--bar-survey` (default 60 s) opens each, reads only its
+  bars (`readOpenBars`, ~4 calls) and reopens the player's; the full `--survey` (default 10 min)
+  also reads their mounts. Both pause 30 s after the player switches paddocks.
+- **Always on**: `scripts/live-stack.ps1 -Database <file>` starts backend, web and companion as
+  independent hidden processes (logs in `%TEMP%\dd-live`); `-Stop` stops them. The companion
+  retries while the bridge is absent and resumes once the game is injected again.
 - 2026-12-15 fill: 24 bars from ~72–90k to 180000 except enclos 3 amour 178000 / XP 150620 and
   enclos 4 amour 140000 / XP 141340 (out of 180k-capped amour and XP extracts).
 - **Crash** 2026-12-15 00:05: access violation in the il2cpp runtime (null write) during a
