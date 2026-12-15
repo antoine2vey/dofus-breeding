@@ -10,6 +10,8 @@
 //   --bridge --execute              also carry out queued `move` commands through the client's own
 //                                   double-click handler, one at a time, verified on later reads
 //                                   (add --dry-run to log the plan without calling anything)
+//   --bridge --inject <dofus-host.exe>  load the bridge into the game by itself whenever the game
+//                                   runs (90 s or more) and the bridge does not answer
 //   --bridge --execute --refuel     also refuel: a bar read at or below --refuel-at (140000) is filled
 //                                   back to --refuel-to (180000) with the extracts carried, cheapest
 //                                   cap first. Spends items. Closed paddocks are seen through --survey.
@@ -24,6 +26,7 @@ import { createBackend, type IngestResult, type LeasedCommand } from './backend.
 import { encode, TYPES } from './execute.js'
 import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
 import { replaySource } from './replay.js'
+import { createInjector } from './inject.js'
 import {
   createBridgeClient,
   focusIsAt,
@@ -75,6 +78,7 @@ const execute = flag('execute')
 const refuel = flag('refuel')
 const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
 const refuelTo = Number(opt('refuel-to', String(REFUEL_TO)))
+const injectWith = opt('inject', process.env.DD_BRIDGE_HOST ?? '')
 
 if (!token && !(bridgeMode && printOnly)) {
   console.error('DD_LIVE_TOKEN is required')
@@ -259,16 +263,19 @@ const runReplay = async () => {
 
 // ── bridge mode ────────────────────────────────────────────────────────────
 const runBridge = async () => {
-  const client = createBridgeClient()
+  let client = createBridgeClient()
+  const injector = injectWith && !printOnly ? createInjector(injectWith) : undefined
+  const bridgeUp = () => client.ping().then(() => true, () => false)
   // A one-shot print needs the bridge now; the long-running companion waits for the game to be
-  // (re)injected instead of exiting, so a game restart never takes the sync down.
+  // (re)injected instead of exiting — and injects it itself with --inject — so a game restart
+  // never takes the sync down.
   for (let warned = false; ; ) {
-    const up = await client.ping().then(() => true, () => false)
-    if (up) break
+    if (await bridgeUp()) break
     if (printOnly)
       throw new Error('bridge not answering on 127.0.0.1:47777 — inject it (dofus-host.exe inject)')
     if (!warned) console.error('bridge not answering on 127.0.0.1:47777 — waiting for an injected game')
     warned = true
+    await injector?.maybeInject()
     await new Promise((r) => setTimeout(r, 5000))
   }
   if (printOnly) {
@@ -280,6 +287,17 @@ const runBridge = async () => {
       (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only') +
       (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '')
   )
+  // Whatever is queued was planned before this companion could see the game: expire it, and let
+  // the wave re-plan from the first read. Same again each time the bridge comes back.
+  const expireQueue = async (why: string) => {
+    const n = await backend.expire(why).catch((err: Error) => {
+      console.error(`expire failed: ${err.message}`)
+      return 0
+    })
+    if (n) console.log(`  ${n} queued command(s) expired (${why})`)
+  }
+  if (execute) await expireQueue('companion started')
+  let bridgeLost = false
   let busy = false
   type ReadState = Awaited<ReturnType<typeof readBridgeState>>
   // One action in flight at a time; acked once a later read shows its effect.
@@ -421,6 +439,20 @@ const runBridge = async () => {
     if (busy) return
     busy = true
     try {
+      if (bridgeLost) {
+        // The game went away (crash, restart): wait for the bridge (injecting it when allowed),
+        // then start clean — a fresh client (the old object addresses died with the process), no
+        // action in flight, and nothing queued from before.
+        if (!(await bridgeUp())) {
+          await injector?.maybeInject()
+          return
+        }
+        console.log('bridge back')
+        client = createBridgeClient()
+        inFlight = null
+        bridgeLost = false
+        if (execute) await expireQueue('bridge lost and back')
+      }
       let state = await readBridgeState(client)
       // Settle the action in flight first: checking for a survey while it is still marked in
       // flight starved the surveys during a run of moves (each move leased right after the last).
@@ -463,6 +495,10 @@ const runBridge = async () => {
       if (low !== undefined) await runRefuel(low)
     } catch (err) {
       console.error(`bridge tick failed: ${(err as Error).message}`)
+      if (!bridgeLost && !(await bridgeUp())) {
+        bridgeLost = true
+        console.error('bridge lost — waiting for the game to come back')
+      }
     } finally {
       busy = false
     }

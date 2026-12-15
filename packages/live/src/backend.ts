@@ -6,6 +6,8 @@ export interface Backend {
   upload(frames: ReadonlyArray<{ frame: string; enclosIndex?: number }>): Promise<IngestResult>
   lease(limit: number): Promise<LeasedCommand[]>
   ack(id: number, ok: boolean, error?: string): Promise<void>
+  /** Expire every command not yet confirmed (the game was lost or the companion restarted). */
+  expire(reason: string): Promise<number>
   status(): Promise<unknown>
   bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[]; pipeline?: boolean }>
 }
@@ -54,6 +56,10 @@ export const createBackend = (base: string, token: string): Backend => {
         method: 'POST',
         body: JSON.stringify(error ? { ok, error } : { ok })
       })
+    },
+    async expire(reason) {
+      const res = await call('/api/live/commands/expire', { method: 'POST', body: JSON.stringify({ reason }) })
+      return ((await res.json()) as { expired: number }).expired
     },
     async status() {
       return (await call('/api/live/status')).json()

@@ -981,7 +981,15 @@ const router3 = router2.pipe(
       // Moves and bar changes the game has not confirmed yet (any age: a command stuck in the
       // queue must hold the wave rather than let it decide on what the DB only intends).
       const inFlight = open.filter((c) => c.kind === 'move' || c.kind === 'focus').length
-      yield* runWave(species, { unsure: result.unmatched.length > 0, inFlight }).pipe(
+      // The same move or bar change failing again and again (3 times in 15 min) holds the wave
+      // instead of re-queueing it forever; it resumes once those failures age out.
+      const recent = Date.now() - 15 * 60_000
+      const failures = new Map<string, number>()
+      for (const c of yield* repo.listCommands('failed'))
+        if ((c.kind === 'move' || c.kind === 'focus') && c.created_at > recent && !c.last_error?.startsWith('expired'))
+          failures.set(`${c.kind} ${c.payload}`, (failures.get(`${c.kind} ${c.payload}`) ?? 0) + 1)
+      const stuck = [...failures].filter(([, n]) => n >= 3).map(([k]) => k)
+      yield* runWave(species, { unsure: result.unmatched.length > 0, inFlight, stuck }).pipe(
         Effect.catchAllCause((cause) => Effect.logError('pipeline step failed', cause))
       )
       const wave = yield* repo.getWave(species)
@@ -1093,6 +1101,19 @@ const router3 = router2.pipe(
       const body = (yield* readBody) as { limit?: number }
       const commands = yield* repo.leaseCommands(typeof body.limit === 'number' ? body.limit : 5)
       return HttpServerResponse.unsafeJson({ commands })
+    })
+  ),
+
+  // The companion lost the game (crash, restart) or just started: whatever is still queued was
+  // planned on a state it can no longer vouch for. Expire it; the wave re-plans from the next read.
+  HttpRouter.post(
+    '/api/live/commands/expire',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { reason?: string }
+      const expired = yield* repo.expireOpenCommands(body.reason?.slice(0, 120) || 'companion lost the game')
+      if (expired) yield* Effect.logInfo(`live: expired ${expired} queued command(s) — ${body.reason ?? ''}`)
+      return HttpServerResponse.unsafeJson({ expired })
     })
   ),
 

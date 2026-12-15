@@ -1642,6 +1642,21 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
         yield* sql`UPDATE live_command SET state = ${state}, acked_at = ${Date.now()}, last_error = ${error ?? null} WHERE id = ${id} AND user_id = ${uid}`
       })
 
+    /**
+     * Give up every command not yet confirmed: they were planned on a game the companion lost
+     * sight of (a crash, a restart). `expired:` errors are not counted as real failures.
+     */
+    const expireOpenCommands = (reason: string) =>
+      Effect.gen(function* () {
+        const uid = yield* requireUserId
+        const rows = yield* sql<{ id: number }>`
+          UPDATE live_command SET state = 'failed', acked_at = ${Date.now()}, last_error = ${`expired: ${reason}`}
+          WHERE user_id = ${uid} AND state IN ('pending', 'sent')
+          RETURNING id
+        `
+        return rows.length
+      })
+
     const listCommands = (state: 'pending' | 'sent' | 'done' | 'failed') =>
       Effect.gen(function* () {
         const uid = yield* requireUserId
@@ -1705,6 +1720,7 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       enqueueCommands,
       leaseCommands,
       ackCommand,
+      expireOpenCommands,
       listCommands
     } as const
   })

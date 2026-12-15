@@ -135,7 +135,7 @@ export const stopWave = (species: Species) =>
  */
 export const runWave = (
   species: Species,
-  opts: { unsure?: boolean; now?: number; inFlight?: number } = {}
+  opts: { unsure?: boolean; now?: number; inFlight?: number; stuck?: ReadonlyArray<string> } = {}
 ) =>
   Effect.gen(function* () {
     const { repo, uid, waveEnclos, mounts } = yield* context(species)
@@ -151,9 +151,14 @@ export const runWave = (
     // them. Stepping again before the game confirmed them would decide on that intended state (seen
     // 2026-12-15: build → warm on withdrawals the game never ran, 40 re-placements queued behind
     // them). So nothing new is decided while the game still has wave commands to run.
-    if (opts.inFlight) {
+    const hold = opts.inFlight
+      ? `${opts.inFlight} game command(s) still running: holding`
+      : opts.stuck?.length
+        ? `failed 3 times in 15 min, holding: ${opts.stuck.join(' · ').slice(0, 300)}`
+        : undefined
+    if (hold) {
       const prev = lastStep.get(key)
-      const waiting = `${opts.inFlight} game command(s) still running: holding`
+      const waiting = hold
       lastStep.set(key, prev ? { ...prev, moves: [], focus: [], waiting } : { wave, moves: [], focus: [], progress: [], waiting, log: [] })
       return null
     }
