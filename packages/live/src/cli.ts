@@ -265,7 +265,13 @@ const runReplay = async () => {
 const runBridge = async () => {
   let client = createBridgeClient()
   const injector = injectWith && !printOnly ? createInjector(injectWith) : undefined
-  const bridgeUp = () => client.ping().then(() => true, () => false)
+  // Down means nobody listens (ECONNREFUSED). Any other failure (a timeout while the game is busy,
+  // local ports exhausted) says nothing about the bridge, and must never lead to a second injection.
+  const bridgeUp = () =>
+    client.ping().then(
+      () => true,
+      (err: NodeJS.ErrnoException) => err.code !== 'ECONNREFUSED'
+    )
   // A one-shot print needs the bridge now; the long-running companion waits for the game to be
   // (re)injected instead of exiting — and injects it itself with --inject — so a game restart
   // never takes the sync down.

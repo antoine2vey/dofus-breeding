@@ -91,27 +91,74 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
   const port = opts.port ?? 47777
   const timeoutMs = opts.timeoutMs ?? 20000
 
-  const rpc = (cmd: Json): Promise<Json> =>
+  // Connections are kept and reused: the server answers any number of lines per connection, one at
+  // a time. A socket per call, closed by us, left thousands of TIME_WAIT entries on our ephemeral
+  // ports until connect failed with EADDRINUSE. A busy socket means a new one (calls may overlap);
+  // a socket that timed out or errored is destroyed, so a late answer can never be read as the
+  // answer to the next call.
+  interface Conn {
+    readonly socket: net.Socket
+    buf: string
+    settle: ((err: Error | null, line?: string) => void) | null
+  }
+  const idle: Conn[] = []
+  const MAX_IDLE = 4
+
+  const open = (): Promise<Conn> =>
     new Promise((resolve, reject) => {
-      const socket = net.connect(port, host, () => socket.write(`${JSON.stringify(cmd)}\n`))
-      let buf = ''
+      const socket = net.connect(port, host)
+      const conn: Conn = { socket, buf: '', settle: null }
       socket.setEncoding('utf8')
-      socket.setTimeout(timeoutMs, () => {
+      socket.setNoDelay(true)
+      const fail = (err: Error) => {
+        const i = idle.indexOf(conn)
+        if (i >= 0) idle.splice(i, 1)
         socket.destroy()
-        reject(new Error(`bridge timeout on ${String(cmd.cmd)}`))
+        const settle = conn.settle
+        conn.settle = null
+        settle?.(err)
+      }
+      socket.once('connect', () => {
+        socket.off('error', reject)
+        socket.on('error', fail)
+        socket.on('close', () => fail(new Error('bridge connection closed')))
+        resolve(conn)
       })
+      socket.once('error', reject)
       socket.on('data', (d: string) => {
-        buf += d
-        if (!buf.endsWith('\n')) return
-        socket.end()
-        try {
-          resolve(JSON.parse(buf) as Json)
-        } catch (err) {
-          reject(err as Error)
-        }
+        conn.buf += d
+        const nl = conn.buf.indexOf('\n')
+        if (nl < 0) return
+        const line = conn.buf.slice(0, nl)
+        conn.buf = conn.buf.slice(nl + 1)
+        const settle = conn.settle
+        conn.settle = null
+        settle?.(null, line)
       })
-      socket.on('error', reject)
     })
+
+  const rpc = async (cmd: Json): Promise<Json> => {
+    const conn = idle.pop() ?? (await open())
+    conn.socket.ref()
+    const line = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        conn.settle = null
+        conn.socket.destroy()
+        reject(new Error(`bridge timeout on ${String(cmd.cmd)}`))
+      }, timeoutMs)
+      conn.settle = (err, l) => {
+        clearTimeout(timer)
+        if (err) reject(err)
+        else resolve(l ?? '')
+      }
+      conn.socket.write(`${JSON.stringify(cmd)}\n`)
+    })
+    if (!conn.socket.destroyed && idle.length < MAX_IDLE) {
+      conn.socket.unref() // an idle connection never keeps a one-shot script alive
+      idle.push(conn)
+    } else conn.socket.destroy()
+    return JSON.parse(line) as Json
+  }
 
   /** objdump one object (by class or address) and return its root, or throw. */
   const dump = async (target: { klass: string } | { addr: string }, depth: number, maxItems = 300) => {
