@@ -21,7 +21,6 @@ import {
 import { colourIdToName } from '@dd/protocol'
 import { SqlClient } from '@effect/sql'
 import { Effect, FiberRef, Option } from 'effect'
-import { decryptSecret, encryptSecret } from './crypto.js'
 import {
   advanceEnclos,
   clamp,
@@ -1231,24 +1230,6 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
                    ON CONFLICT(user_id) DO UPDATE SET webhook_url = excluded.webhook_url`
       })
 
-    /** The current user's OpenAI key, decrypted (null if unset). Server-side only. */
-    const getAiKey = Effect.gen(function* () {
-      const uid = yield* requireUserId
-      const rows = yield* sql<{
-        ai_key_enc: string | null
-      }>`SELECT ai_key_enc FROM user_settings WHERE user_id = ${uid}`
-      const enc = rows[0]?.ai_key_enc
-      return enc ? decryptSecret(enc) : null
-    })
-    const hasAiKey = getAiKey.pipe(Effect.map((k) => !!k))
-    const setAiKey = (key: string) =>
-      Effect.gen(function* () {
-        const uid = yield* requireUserId
-        const enc = key.trim() ? encryptSecret(key.trim()) : null
-        yield* sql`INSERT INTO user_settings (user_id, ai_key_enc) VALUES (${uid}, ${enc})
-                   ON CONFLICT(user_id) DO UPDATE SET ai_key_enc = excluded.ai_key_enc`
-      })
-
     /** Per-species planner settings (the species_config JSON blob), merged over defaults. */
     const getSpeciesConfig = Effect.gen(function* () {
       const uid = yield* requireUserId
@@ -1981,9 +1962,6 @@ export class Repo extends Effect.Service<Repo>()('app/Repo', {
       webhookFor,
       getWebhook,
       setWebhook,
-      getAiKey,
-      hasAiKey,
-      setAiKey,
       getSpeciesConfig,
       setSpeciesConfig,
       getAchievements,

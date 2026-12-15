@@ -8,7 +8,6 @@ import * as NodeHttpClient from '@effect/platform-node/NodeHttpClient'
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer'
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime'
 import { Layer } from 'effect'
-import { Ai } from './Ai.js'
 import { SqlLive } from './Database.js'
 import { Discord } from './Discord.js'
 import { authGate, router } from './Http.js'
@@ -21,7 +20,6 @@ const PORT = Number(process.env.PORT) || 3000
 const RepoLive = Repo.Default.pipe(Layer.provideMerge(SqlLive))
 const ServicesLive = Discord.Default.pipe(
   Layer.provideMerge(RepoLive),
-  Layer.provideMerge(Ai.Default),
   Layer.provide(NodeHttpClient.layer)
 )
 

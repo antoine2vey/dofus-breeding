@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // dd-live — the local agent.
 //
-// Transports:
-//   --proxy http://127.0.0.1:5599   talk to the WinDivert proxy (real game session, can inject)
-//   --dir <reassembled streams dir> replay a capture (read-only, no injection)
+// Transport: the in-process bridge (packages/bridge, JSON-line RPC on 127.0.0.1:47777).
 //   --bridge [--every 10000]        poll the in-process bridge (read-only: objdump only) and post
 //                                   the herd + open enclosure to /api/live/bridge
 //   --bridge --print                read once and print the state (no backend, no token)
@@ -15,17 +13,9 @@
 //   --bridge --execute --refuel     also refuel: a bar read at or below --refuel-at (140000) is filled
 //                                   back to --refuel-to (180000) with the extracts carried, cheapest
 //                                   cap first. Spends items. Closed paddocks are seen through --survey.
-//
-// In proxy mode the loop taps both directions: server frames are decoded and uploaded, leased
-// commands are encoded, injected and acknowledged once the server's own events prove them done.
-// Nothing leaves the machine except mount/enclos/succès events.
 
-import { createFrameReader, decode, unwrap, wrapAny, type GameEvent } from '@dd/protocol'
-import { type Command, type FuelKey, readIsComplete } from '@dd/core'
-import { createBackend, type IngestResult, type LeasedCommand } from './backend.js'
-import { encode, TYPES } from './execute.js'
-import { inject, proxyStatus, setProxy, tapC2s, tapS2c } from './proxy.js'
-import { replaySource } from './replay.js'
+import { type FuelKey, readIsComplete } from '@dd/core'
+import { createBackend, type LeasedCommand } from './backend.js'
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
 import {
@@ -49,10 +39,6 @@ import {
   surveyPaddocks
 } from './bridge.js'
 
-interface Pending {
-  cmd: LeasedCommand
-  deadline: number
-}
 
 const args = process.argv.slice(2)
 const opt = (name: string, fallback: string): string => {
@@ -63,9 +49,6 @@ const flag = (name: string): boolean => args.includes(`--${name}`)
 
 const backendUrl = process.env.DD_LIVE_BACKEND ?? 'http://localhost:3000'
 const token = process.env.DD_LIVE_TOKEN ?? ''
-const proxyUrl = opt('proxy', '')
-const dir = opt('dir', '')
-const pollMs = Number(opt('poll', '2500'))
 const verifyMs = Number(opt('verify', '20000'))
 const minGapMs = Number(opt('gap', '900'))
 const dryRun = flag('dry-run')
@@ -89,182 +72,12 @@ if (!token && !(bridgeMode && printOnly)) {
   console.error('DD_LIVE_TOKEN is required')
   process.exit(1)
 }
-if (!proxyUrl && !dir && !bridgeMode) {
-  console.error('one of --proxy <control url>, --dir <streams dir> or --bridge is required')
+if (!bridgeMode) {
+  console.error('--bridge is required (the packet transports were removed)')
   process.exit(1)
 }
 
 const backend = createBackend(backendUrl, token)
-const upcoming = new Map<string, Pending>()
-const outbox: Array<{ frame: string }> = []
-let quietUntil = 0
-let lastSend = 0
-let lastEnclos: number | undefined
-
-const verify = (e: GameEvent): string[] => {
-  const done: string[] = []
-  for (const [key, p] of upcoming) {
-    const payload = p.cmd.payload as Record<string, unknown>
-    const uuid = String(payload.uuid ?? '')
-    if (e.kind === 'mount-moved' && p.cmd.kind === 'move') {
-      if (e.uuid === uuid && e.destination === Number(payload.destination)) done.push(key)
-    } else if ((e.kind === 'mount-tick' || e.kind === 'herd-snapshot') && p.cmd.kind === 'rename') {
-      const seen = e.kind === 'mount-tick' ? [e.mount] : e.mounts
-      if (seen.some((m) => m.uuid === uuid && m.name === payload.name)) done.push(key)
-    }
-  }
-  return done
-}
-
-const observe = (type: string, body: Buffer) => {
-  const event = decode(body)
-  if (!event) return
-  for (const key of verify(event)) {
-    const p = upcoming.get(key)
-    if (!p) continue
-    upcoming.delete(key)
-    console.log(`✓ ${p.cmd.kind} #${p.cmd.id} observed`)
-    void backend.ack(p.cmd.id, true)
-  }
-}
-
-// ── upload ─────────────────────────────────────────────────────────────────
-const flush = async () => {
-  if (!outbox.length) return
-  const batch = outbox.splice(0, outbox.length)
-  try {
-    const res: IngestResult = await backend.upload(batch)
-    if (res.unmapped?.length) console.log(`! ${res.unmapped.length} kinds unmapped — recalibrate`)
-    if (res.unmatched?.length) console.log(`! ${res.unmatched.length} unmatched — review in web`)
-    if (res.applied?.created) console.log(`+ ${res.applied.created} new mount(s)`)
-  } catch (err) {
-    outbox.unshift(...batch)
-    console.error(`upload failed: ${(err as Error).message}`)
-  }
-}
-
-// ── command execution ──────────────────────────────────────────────────────
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-const run = async (cmd: LeasedCommand) => {
-  const command = cmd.payload as unknown as Command
-  const out = encode(command)
-  if (!out) {
-    console.warn(`✗ ${cmd.kind} not encodable yet`)
-    await backend.ack(cmd.id, false, 'no encoder').catch(() => {})
-    return
-  }
-  if (dryRun) {
-    console.log(`→ ${cmd.kind} ${JSON.stringify(cmd.payload)} (dry)`)
-    return
-  }
-  try {
-    // Respect a human acting right now, and the inter-write gap.
-    while (Date.now() < quietUntil) await wait(120)
-    const gap = lastSend + minGapMs - Date.now()
-    if (gap > 0) await wait(gap)
-
-    if (out.selectEnclos !== undefined && out.selectEnclos !== lastEnclos) {
-      await inject(TYPES.roster, `10${out.selectEnclos.toString(16).padStart(2, '0')}`)
-      lastEnclos = out.selectEnclos
-      await wait(250)
-    }
-    await inject(out.type, out.bodyHex)
-  } catch (err) {
-    console.warn(`✗ ${cmd.kind} #${cmd.id} inject failed: ${(err as Error).message}`)
-    await backend.ack(cmd.id, false, `inject: ${(err as Error).message}`).catch(() => {})
-    return
-  }
-  lastSend = Date.now()
-  console.log(`→ ${cmd.kind} ${JSON.stringify(cmd.payload)}`)
-  upcoming.set(String((cmd.payload as Record<string, unknown>).uuid ?? cmd.id), {
-    cmd,
-    deadline: Date.now() + verifyMs
-  })
-}
-
-const drain = async () => {
-  let commands: LeasedCommand[] = []
-  try {
-    commands = await backend.lease(3)
-  } catch (err) {
-    console.error(`lease failed: ${(err as Error).message}`)
-    return
-  }
-  for (const cmd of commands) await run(cmd)
-}
-
-const sweep = async () => {
-  const now = Date.now()
-  for (const [key, p] of upcoming) {
-    if (p.deadline > now) continue
-    upcoming.delete(key)
-    console.warn(`✗ unverified: ${p.cmd.kind} #${p.cmd.id}`)
-    await backend.ack(p.cmd.id, false, 'not observed in time').catch(() => {})
-  }
-}
-
-// ── proxy mode ─────────────────────────────────────────────────────────────
-const runProxy = async () => {
-  setProxy(proxyUrl)
-  console.log(`tapping ${proxyUrl} · backend ${backendUrl}${dryRun ? ' · dry run' : ''}`)
-  const status = await proxyStatus().catch(() => null)
-  if (!status) throw new Error(`proxy control unreachable at ${proxyUrl}`)
-
-  let s2c = 0
-  let c2s = 0
-  const tapLoop = async () => {
-    const tap = await tapS2c(s2c).catch(() => null)
-    if (tap) {
-      s2c = tap.next
-      for (const e of tap.log) {
-        const body = Buffer.from(e.hex, 'hex')
-        const framed = wrapAny(e.type, body, 1)
-        outbox.push({ frame: framed.toString('base64') })
-        observe(e.type, body)
-      }
-    }
-    const human = await tapC2s(c2s).catch(() => null)
-    if (human) {
-      c2s = human.next
-      // A real client request right now means the player is acting: hold our writes briefly.
-      if (human.log.some((h) => h.type === TYPES.rename || h.type === TYPES.move)) {
-        quietUntil = Date.now() + 700
-      }
-    }
-    await flush()
-  }
-
-  const taps = setInterval(() => void tapLoop(), 400)
-  const drains = setInterval(() => void drain(), pollMs)
-  const sweeps = setInterval(() => void sweep(), 3000)
-
-  const stop = async () => {
-    clearInterval(taps)
-    clearInterval(drains)
-    clearInterval(sweeps)
-    await flush()
-    process.exit(0)
-  }
-  process.on('SIGINT', stop)
-  process.on('SIGTERM', stop)
-}
-
-// ── replay mode ────────────────────────────────────────────────────────────
-const runReplay = async () => {
-  const source = replaySource({ dir, speed: 1000 })
-  source.start((frame) => {
-    const env = unwrap(frame)
-    if (!env) return
-    outbox.push({ frame: frame.toString('base64') })
-    observe(env.type, env.body)
-  })
-  const timers = [setInterval(flush, 2000), setInterval(sweep, 5000)]
-  await source.done
-  for (const t of timers) clearInterval(t)
-  await flush()
-  console.log('replay finished')
-}
 
 // ── bridge mode ────────────────────────────────────────────────────────────
 const runBridge = async () => {
@@ -629,12 +442,5 @@ const runBridge = async () => {
   process.on('SIGTERM', stop)
 }
 
-if (bridgeMode) {
-  await runBridge()
-  if (printOnly) process.exit(0)
-} else if (proxyUrl) {
-  await runProxy()
-} else {
-  await runReplay()
-  process.exit(0)
-}
+await runBridge()
+if (printOnly) process.exit(0)

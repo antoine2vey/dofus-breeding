@@ -43,7 +43,8 @@ that reads state; the actions themselves are clicks the player still makes."*
 ## 2. What is already true (so nobody oversells or undersells)
 
 Built and tested: the planner, the reconciliation from live state, the HTTP backend, the UI, a
-protocol package that decodes the game's own messages, and a companion that can replay a capture.
+protocol package that decodes the game's own messages, and a companion that drives the game through the bridge
+(the replay/proxy transport was removed 2026-12-15).
 
 Proven by hand against the client (not yet wired into the app):
 
@@ -147,7 +148,7 @@ This is the part that matters even if the calls layer is never used, and it is a
 2. **[started]** `expectations.ts` has `ChecklistStep`/`ChecklistGroup` and `feedPlan` (a pen's
    neediest stats, two checked at a time, fuel needed = largest deficit); `expectationsFor` does not
    build the groups yet and the UI is untouched. Also fixed: `KIND_OF` had endurance on bar 2 —
-   checkers now read bar kinds from the calibration. **Sharpen the "to do in game" list** (`web/src/components/AssistantTab.tsx`, fed by
+   checkers now read bar kinds from the calibration. **[obsolete: the Assistant tab was removed 2026-12-15, everything is automated]** Sharpen the "to do in game" list (fed by
    `expectations`): exact mount names rather than ids, the target enclosure named, which gauge to
    feed and to what level, ordered so it reads as a click sequence, and grouped per enclosure.
    Same information, no scrolling back to work out what a row meant.

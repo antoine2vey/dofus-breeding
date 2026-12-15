@@ -1,11 +1,10 @@
 import type { Species } from '@dd/core'
-import { colorsOf, genColorOf, genOf, SPECIES, SPECIES_LIST } from '@dd/core'
-import { useMemo, useState } from 'react'
+import { genColorOf, genOf, SPECIES } from '@dd/core'
+import { useMemo } from 'react'
 import { api } from '../api'
 import type { Dragodinde, Enclos, ReproStatus, Sex } from '../types'
 import { useMutation } from '../useMutation'
 import { useSearchParamState, useStringParam } from '../useSearchParamState'
-import { ImportByName } from './ImportByName'
 
 // In-game reproduction states, ordered most→least useful for breeding.
 const STATUS: { value: ReproStatus; label: string }[] = [
@@ -46,12 +45,6 @@ export function HerdTab({
     )
   }, [mounts])
 
-  // Species the import box targets. ImportByName decodes one species at a time, so we let the user
-  // pick. Default to the first species already present in the herd, else the first known species.
-  const [importSpecies, setImportSpecies] = useState<Species>(
-    () => mounts.find((m) => m.species)?.species ?? SPECIES_LIST[0]
-  )
-
   // Filters live in the URL query string, so a refresh / shared link keeps the same view.
   const [fText, setFText] = useStringParam('q', '')
   const [fColor, setFColor] = useStringParam('color', '')
@@ -70,13 +63,10 @@ export function HerdTab({
     (raw) => (raw === 'stable' ? 'stable' : Number(raw)),
     (v) => (v === '' ? null : String(v))
   )
-  const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [bulkMsg, setBulkMsg] = useState('')
-  const [bulkDest, setBulkDest] = useState<number | 'stable'>('stable')
-
   const { busy, run } = useMutation(onChanged)
-  const patch = (id: number, body: Partial<Dragodinde>) => run(api.patchDragodinde(id, body))
-  const move = (id: number, enclosId: number | null) => run(api.moveDragodinde(id, enclosId))
+  // Keeper is the app's own flag (the copy the engine never breeds); every other fact comes from
+  // the game reads.
+  const setKeeper = (id: number, keeper: boolean) => run(api.patchDragodinde(id, { keeper }))
 
   // Only FÉCONDE mounts can breed now; FERTILE ones still need their gauges raised.
   const fecondeMounts = mounts.filter((m) => m.status === 'feconde')
@@ -105,49 +95,6 @@ export function HerdTab({
     setFLieu('')
   }
 
-  const selectedIds = [...selected]
-  const allFilteredSelected = filtered.length > 0 && filtered.every((m) => selected.has(m.id))
-  const toggleAll = () =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (allFilteredSelected) filtered.forEach((m) => next.delete(m.id))
-      else filtered.forEach((m) => next.add(m.id))
-      return next
-    })
-  const toggleOne = (id: number) =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      next.has(id) ? next.delete(id) : next.add(id)
-      return next
-    })
-
-  // ── Bulk actions ───────────────────────────────────────────────────────
-  const bulkMove = (dest: number | null) =>
-    run(
-      api.bulkMove(selectedIds, dest).then((res) => {
-        setBulkMsg(
-          `✓ ${res.moved} déplacée(s)` +
-            (res.skipped ? ` · ${res.skipped} ignorée(s) (enclos plein)` : '')
-        )
-        setSelected((prev) => {
-          const n = new Set(prev)
-          res.movedIds.forEach((id) => n.delete(id))
-          return n
-        })
-      })
-    )
-  const bulkPatch = (patch: { status?: ReproStatus; keeper?: boolean }, label: string) =>
-    run(api.bulkPatch(selectedIds, patch).then((res) => setBulkMsg(`✓ ${res.patched} ${label}`)))
-  const bulkDelete = () => {
-    if (!window.confirm(`Supprimer ${selected.size} monture(s) ? Action irréversible.`)) return
-    run(
-      api.bulkDelete(selectedIds).then((res) => {
-        setBulkMsg(`✓ ${res.removed} supprimée(s)`)
-        setSelected(new Set())
-      })
-    )
-  }
-
   return (
     <div className="pane planner">
       <div className="pane-head">
@@ -157,29 +104,11 @@ export function HerdTab({
         </span>
       </div>
 
-      <div className="plan-controls">
-        <label>
-          Espèce à importer
-          <select
-            value={importSpecies}
-            onChange={(e) => setImportSpecies(e.target.value as Species)}
-          >
-            {SPECIES_LIST.map((s) => (
-              <option key={s} value={s}>
-                {SPECIES[s].icon} {SPECIES[s].label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <ImportByName species={importSpecies} enclos={enclos} onImported={onChanged} />
-
       {/* Herd list */}
       <div className="policy-head" style={{ marginTop: 16 }}>
         <span>Toutes les montures</span>
         <span className="muted">
           {filtered.length}/{mounts.length}
-          {selected.size > 0 ? ` · ${selected.size} sélectionnée(s)` : ''}
         </span>
       </div>
 
@@ -253,74 +182,8 @@ export function HerdTab({
         </button>
       </div>
 
-      {/* Bulk toolbar */}
-      {selected.size > 0 && (
-        <div className="bulk-bar">
-          <span className="bulk-count">{selected.size} sélectionnée(s)</span>
-          <button className="mini ghost" onClick={() => setSelected(new Set())}>
-            effacer
-          </button>
-          <span className="bulk-sep" />
-          <label>
-            Déplacer →
-            <select
-              value={String(bulkDest)}
-              onChange={(e) =>
-                setBulkDest(e.target.value === 'stable' ? 'stable' : Number(e.target.value))
-              }
-            >
-              <option value="stable">🏠 Étable</option>
-              {enclos.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} ({e.mounts.length}/10)
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            className="mini"
-            disabled={busy}
-            onClick={() => bulkMove(bulkDest === 'stable' ? null : bulkDest)}
-          >
-            OK
-          </button>
-          <span className="bulk-sep" />
-          <span className="muted small">État :</span>
-          {STATUS.map((s) => (
-            <button
-              key={s.value}
-              className="mini ghost"
-              disabled={busy}
-              onClick={() => bulkPatch({ status: s.value }, 'mises à jour')}
-            >
-              {s.label}
-            </button>
-          ))}
-          <span className="bulk-sep" />
-          <button
-            className="mini ghost"
-            disabled={busy}
-            onClick={() => bulkPatch({ keeper: true }, 'keepers')}
-          >
-            ★ keeper
-          </button>
-          <button
-            className="mini ghost"
-            disabled={busy}
-            onClick={() => bulkPatch({ keeper: false }, 'non‑keepers')}
-          >
-            ☆ non
-          </button>
-          <span className="bulk-sep" />
-          <button className="mini ghost danger" disabled={busy} onClick={bulkDelete}>
-            ✕ supprimer
-          </button>
-        </div>
-      )}
-      {bulkMsg && <div className="decode-ok small">{bulkMsg}</div>}
-
       {mounts.length === 0 ? (
-        <div className="muted small">Aucune monture — ajoute ton stock ci-dessus.</div>
+        <div className="muted small">Aucune monture — le compagnon les lit dans le jeu.</div>
       ) : filtered.length === 0 ? (
         <div className="muted small">Aucune monture ne correspond aux filtres.</div>
       ) : (
@@ -328,14 +191,6 @@ export function HerdTab({
           <table className="herd-table">
             <thead>
               <tr>
-                <th className="ctr">
-                  <input
-                    type="checkbox"
-                    checked={allFilteredSelected}
-                    onChange={toggleAll}
-                    title="Tout sélectionner (filtré)"
-                  />
-                </th>
                 <th className="ctr">Esp.</th>
                 <th>Nom</th>
                 <th>Couleur</th>
@@ -344,34 +199,16 @@ export function HerdTab({
                 <th>État</th>
                 <th>Keeper</th>
                 <th>Lieu</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((m) => (
-                <tr
-                  key={m.id}
-                  className={
-                    (m.status === 'sterile' ? 'sterile' : '') +
-                    (selected.has(m.id) ? ' row-selected' : '')
-                  }
-                >
-                  <td className="ctr">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(m.id)}
-                      onChange={() => toggleOne(m.id)}
-                    />
-                  </td>
+                <tr key={m.id} className={m.status === 'sterile' ? 'sterile' : ''}>
                   <td className="ctr" title={SPECIES[m.species].label}>
                     {SPECIES[m.species].icon}
                   </td>
                   <td className="herd-name">
-                    <input
-                      type="text"
-                      value={m.name}
-                      onChange={(e) => patch(m.id, { name: e.target.value })}
-                    />
+                    {m.name}
                     {m.gone && (
                       <span
                         className="gone-badge"
@@ -381,19 +218,7 @@ export function HerdTab({
                       </span>
                     )}
                   </td>
-                  <td>
-                    <select
-                      value={m.color}
-                      onChange={(e) => patch(m.id, { color: e.target.value })}
-                    >
-                      <option value="">—</option>
-                      {colorsOf(m.species).map((c) => (
-                        <option key={c.name} value={c.name}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
+                  <td>{m.color || '—'}</td>
                   <td
                     className="ctr"
                     style={{
@@ -403,63 +228,17 @@ export function HerdTab({
                   >
                     {m.color ? genOf(m.species, m.color) : '—'}
                   </td>
-                  <td>
-                    <select
-                      value={m.sex}
-                      onChange={(e) => patch(m.id, { sex: e.target.value as Sex })}
-                    >
-                      <option value="F">♀</option>
-                      <option value="M">♂</option>
-                    </select>
-                  </td>
-                  <td>
-                    <select
-                      value={m.status}
-                      onChange={(e) => patch(m.id, { status: e.target.value as ReproStatus })}
-                    >
-                      {STATUS.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
+                  <td>{m.sex === 'F' ? '♀' : '♂'}</td>
+                  <td>{STATUS.find((x) => x.value === m.status)?.label ?? m.status}</td>
                   <td className="ctr">
                     <input
                       type="checkbox"
                       checked={m.keeper}
-                      onChange={(e) => patch(m.id, { keeper: e.target.checked })}
+                      disabled={busy}
+                      onChange={(e) => setKeeper(m.id, e.target.checked)}
                     />
                   </td>
-                  <td>
-                    <select
-                      value={m.enclosId ?? ''}
-                      onChange={(e) =>
-                        move(m.id, e.target.value === '' ? null : Number(e.target.value))
-                      }
-                    >
-                      <option value="">🏠 Étable</option>
-                      {enclos.map((e) => (
-                        <option
-                          key={e.id}
-                          value={e.id}
-                          disabled={m.enclosId !== e.id && e.mounts.length >= 10}
-                        >
-                          {e.name}
-                          {e.mounts.length >= 10 ? ' (plein)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="ctr">
-                    <button
-                      className="mini ghost"
-                      disabled={busy}
-                      onClick={() => run(api.removeDragodinde(m.id))}
-                    >
-                      ✕
-                    </button>
-                  </td>
+                  <td>{m.enclosName}</td>
                 </tr>
               ))}
             </tbody>
@@ -468,10 +247,8 @@ export function HerdTab({
       )}
 
       <p className="plan-note muted">
-        L'<b>étable</b> stocke toute ta collection. Importe tes montures par leur nom, puis
-        envoie-les dans un <b>enclos</b> (colonne Lieu, ou onglet Enclos en glisser-déposer) pour
-        monter leurs jauges jusqu'à <b>féconde</b>. Marque <b>keeper</b> l'exemplaire à ne jamais
-        reproduire.
+        Le troupeau tel que le jeu le montre : le compagnon le lit, déplace les montures et règle
+        les jauges. Seul <b>keeper</b> se règle ici : l'exemplaire que le moteur ne reproduit jamais.
       </p>
     </div>
   )

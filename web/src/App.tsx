@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { api, type Me, setUnauthorizedHandler } from './api'
-import { AssistantTab } from './components/AssistantTab'
 import { BreedingTree } from './components/BreedingTree'
 import { EnclosWorkspace } from './components/EnclosWorkspace'
 import { HerdTab } from './components/HerdTab'
 import { LiveBar } from './components/LiveBar'
 import { NamingTab } from './components/NamingTab'
 import { OddsCalculator } from './components/OddsCalculator'
-import { OnboardingWizard } from './components/OnboardingWizard'
 import { SettingsDialog } from './components/SettingsDialog'
 import { LiveTab } from './components/LiveTab'
-import { PipelineTab } from './components/PipelineTab'
 import { SuccesTab } from './components/SuccesTab'
-import type { AppState, DragoPatch, EnclosPatch, Species } from './types'
+import type { AppState, Species } from './types'
 
-type SettingsSection = 'webhook' | 'ai' | 'species' | 'live'
+type SettingsSection = 'webhook' | 'species' | 'live'
 
 // Each tab is a real route, so a refresh / deep link lands back on the same tab. Paths are the
 // source of truth for "which tab is active"; per-page filters live in the query string (see the
@@ -23,8 +20,6 @@ type SettingsSection = 'webhook' | 'ai' | 'species' | 'live'
 const TABS = [
   { path: '/enclos', label: 'Enclos' },
   { path: '/etable', label: 'Étable' },
-  { path: '/assistant', label: 'Assistant' },
-  { path: '/elevage', label: 'Élevage auto' },
   { path: '/succes', label: 'Succès' },
   { path: '/planificateur', label: 'Planificateur' },
   { path: '/probabilites', label: 'Probabilités' },
@@ -53,10 +48,8 @@ export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined) // undefined = checking
   const [activeId, setActiveId] = useState<number | null>(null)
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
-  const [wizardOpen, setWizardOpen] = useState(false)
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const onboardChecked = useRef(false)
   // The globally-selected species drives the per-species reference tabs (Succès/Naming/Roster/Odds/
   // Tree). The herd/enclos + assistant stay cross-species. Persisted across reloads.
   const [species, setSpecies] = useState<Species>(
@@ -104,62 +97,6 @@ export default function App() {
     if (state && !state.settings.speciesConfig[species]?.enabled) setSpecies('dragodinde')
   }, [state, species])
 
-  // First-run: auto-open onboarding once, when an empty stock meets a not-yet-dismissed user.
-  useEffect(() => {
-    if (!state || onboardChecked.current) return
-    const empty = state.stable.length === 0 && state.enclos.every((e) => e.mounts.length === 0)
-    if (empty && !localStorage.getItem('dd-onboarded')) {
-      onboardChecked.current = true
-      setWizardOpen(true)
-    }
-  }, [state])
-  const closeWizard = () => {
-    localStorage.setItem('dd-onboarded', '1')
-    setWizardOpen(false)
-  }
-
-  const onEnclosPatch = useCallback(
-    async (id: number, body: EnclosPatch) => {
-      await api.patchEnclos(id, body)
-      refresh()
-    },
-    [refresh]
-  )
-  const onDragoPatch = useCallback(
-    async (id: number, body: DragoPatch) => {
-      await api.patchDragodinde(id, body)
-      refresh()
-    },
-    [refresh]
-  )
-  const onEnclosAdd = useCallback(async () => {
-    const created = await api.addEnclos()
-    if ('id' in created) setActiveId(created.id)
-    refresh()
-  }, [refresh])
-  const onEnclosDelete = useCallback(
-    async (id: number) => {
-      await api.removeEnclos(id)
-      setActiveId(null)
-      refresh()
-    },
-    [refresh]
-  )
-  const onDragoMove = useCallback(
-    async (id: number, enclosId: number | null) => {
-      await api.moveDragodinde(id, enclosId)
-      refresh()
-    },
-    [refresh]
-  )
-  const onDragoDelete = useCallback(
-    async (id: number) => {
-      await api.removeDragodinde(id)
-      refresh()
-    },
-    [refresh]
-  )
-
   if (me === undefined) return <div className="loading">Loading…</div>
   if (me === null) return <LoginWall />
   if (!state) return <div className="loading">Loading…</div>
@@ -201,10 +138,7 @@ export default function App() {
           ))}
         </nav>
         <div className="settings">
-          <LiveBar mounts={allMounts} enclos={enclos} onChanged={refresh} />
-          <button className="ghost" title="Tutoriel" onClick={() => setWizardOpen(true)}>
-            ?
-          </button>
+          <LiveBar />
           <button
             className="ghost"
             title="Agent live (dofus)"
@@ -221,9 +155,6 @@ export default function App() {
             onClick={() => setSettingsSection('webhook')}
           >
             🔔 Webhook {settings.webhookConfigured && <span className="cfg-check">✓</span>}
-          </button>
-          <button className="ghost" title="Clé IA (BYOK)" onClick={() => setSettingsSection('ai')}>
-            🤖 IA {settings.aiConfigured && <span className="cfg-check">✓</span>}
           </button>
           {me && <span className="pill">{me.name ?? 'connecté'}</span>}
           <button className="ghost" onClick={() => api.signOut()}>
@@ -242,12 +173,6 @@ export default function App() {
               activeId={activeId}
               meta={meta}
               onSelect={setActiveId}
-              onEnclosPatch={onEnclosPatch}
-              onEnclosAdd={onEnclosAdd}
-              onEnclosDelete={onEnclosDelete}
-              onDragoPatch={onDragoPatch}
-              onDragoMove={onDragoMove}
-              onDragoDelete={onDragoDelete}
             />
           }
         />
@@ -256,27 +181,6 @@ export default function App() {
           element={
             <div className="split">
               <HerdTab enclos={enclos} stable={stable} onChanged={refresh} />
-            </div>
-          }
-        />
-        <Route
-          path="/assistant"
-          element={
-            <div className="split">
-              <AssistantTab
-                enclos={enclos}
-                stable={stable}
-                speciesConfig={settings.speciesConfig}
-                onChanged={refresh}
-              />
-            </div>
-          }
-        />
-        <Route
-          path="/elevage"
-          element={
-            <div className="split">
-              <PipelineTab species={species} mounts={allMounts} />
             </div>
           }
         />
@@ -332,21 +236,9 @@ export default function App() {
         section={settingsSection ?? 'webhook'}
         onClose={() => setSettingsSection(null)}
         onConfigured={() => refresh()}
-        aiConfigured={settings.aiConfigured}
         webhookUrl={settings.webhookUrl}
         speciesConfig={settings.speciesConfig}
         speciesMeta={meta.species}
-      />
-
-      <OnboardingWizard
-        open={wizardOpen}
-        onClose={closeWizard}
-        species={species}
-        enclos={enclos}
-        onImported={() => {
-          refresh()
-          setWizardOpen(false)
-        }}
       />
     </>
   )

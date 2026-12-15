@@ -3,7 +3,6 @@
 import type { BridgeState } from '@dd/core'
 
 export interface Backend {
-  upload(frames: ReadonlyArray<{ frame: string; enclosIndex?: number }>): Promise<IngestResult>
   lease(limit: number): Promise<LeasedCommand[]>
   /** `result`: what the game gave back (a breeding's children), stored with the command. */
   ack(id: number, ok: boolean, error?: string, result?: unknown): Promise<void>
@@ -41,10 +40,6 @@ export const createBackend = (base: string, token: string): Backend => {
     return res
   }
   return {
-    async upload(frames) {
-      const res = await call('/api/live/events', { method: 'POST', body: JSON.stringify({ frames }) })
-      return (await res.json()) as IngestResult
-    },
     async lease(limit) {
       const res = await call('/api/live/commands/lease', {
         method: 'POST',

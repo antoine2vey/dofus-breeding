@@ -2,23 +2,21 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Species, SpeciesConfig, SpeciesMeta } from '../types'
 
-/** One dialog, one section at a time — opened from the dedicated header buttons (Webhook / IA /
+/** One dialog, one section at a time — opened from the dedicated header buttons (Webhook / Live /
  *  Espèces). */
 export function SettingsDialog({
   open,
   section,
   onClose,
   onConfigured,
-  aiConfigured,
   webhookUrl,
   speciesConfig,
   speciesMeta
 }: {
   open: boolean
-  section: 'webhook' | 'ai' | 'species' | 'live'
+  section: 'webhook' | 'species' | 'live'
   onClose: () => void
   onConfigured: (configured: boolean) => void
-  aiConfigured?: boolean
   webhookUrl?: string
   speciesConfig: SpeciesConfig
   speciesMeta: SpeciesMeta[]
@@ -26,8 +24,6 @@ export function SettingsDialog({
   const ref = useRef<HTMLDialogElement>(null)
   const [url, setUrl] = useState('')
   const [msg, setMsg] = useState('')
-  const [aiKey, setAiKey] = useState('')
-  const [aiMsg, setAiMsg] = useState('')
   // Local, editable copy of the per-species config so number/checkbox edits feel instant; saved on
   // each change (the parent refresh via onConfigured re-seeds it when the dialog re-opens).
   const [cfg, setCfg] = useState<SpeciesConfig>(speciesConfig)
@@ -66,18 +62,6 @@ export function SettingsDialog({
     const r = await api.testNotify()
     setMsg(r.ok ? '✓ Message sent to Discord.' : '✗ Failed: ' + (r.reason ?? 'unknown'))
   }
-  const saveAiKey = async () => {
-    const r = await api.setAiKey(aiKey.trim())
-    setAiKey('')
-    setAiMsg(r.aiConfigured ? '✓ Clé OpenAI enregistrée.' : 'Clé supprimée.')
-    onConfigured(r.webhookConfigured) // triggers a refresh so aiConfigured updates
-  }
-  const deleteAiKey = async () => {
-    const r = await api.setAiKey('')
-    setAiMsg('Clé supprimée — saisis-en une nouvelle.')
-    onConfigured(r.webhookConfigured)
-  }
-
   // Patch one species' settings in the local copy and persist the whole config immediately.
   const patchSpecies = async (
     sp: Species,
@@ -115,48 +99,6 @@ export function SettingsDialog({
             </button>
           </div>
           {msg && <p className="hint">{msg}</p>}
-        </>
-      )}
-      {section === 'ai' && (
-        <>
-          <h2>Assistant IA (BYOK)</h2>
-          <p className="hint">
-            Colle ta propre clé OpenAI pour activer le chat de l'assistant. Le planificateur
-            déterministe (feuille de route, prochaines actions) fonctionne sans clé.
-          </p>
-          {aiConfigured ? (
-            <>
-              <input type="text" value="sk-••••••••••••••••" disabled />
-              <div className="row">
-                <button onClick={deleteAiKey}>Supprimer la clé</button>
-                <button className="ghost" onClick={onClose}>
-                  Close
-                </button>
-              </div>
-              <p className="hint">
-                Clé enregistrée (masquée). Supprime-la pour en saisir une autre.
-              </p>
-            </>
-          ) : (
-            <>
-              <input
-                type="password"
-                placeholder="sk-..."
-                value={aiKey}
-                onChange={(e) => setAiKey(e.target.value)}
-                autoComplete="off"
-              />
-              <div className="row">
-                <button onClick={saveAiKey} disabled={!aiKey.trim()}>
-                  Enregistrer la clé
-                </button>
-                <button className="ghost" onClick={onClose}>
-                  Close
-                </button>
-              </div>
-            </>
-          )}
-          {aiMsg && <p className="hint">{aiMsg}</p>}
         </>
       )}
       {section === 'live' && (

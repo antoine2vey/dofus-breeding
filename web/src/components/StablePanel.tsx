@@ -1,5 +1,4 @@
 import { genColorOf, genOf, SPECIES } from '@dd/core'
-import { useDraggable, useDroppable } from '@dnd-kit/core'
 import { useState } from 'react'
 import type { Dragodinde, ReproStatus } from '../types'
 
@@ -9,24 +8,11 @@ const STATUS_LABEL: Record<ReproStatus, string> = {
   sterile: 'Stérile'
 }
 
-/** A stable mount, draggable onto an enclos. Cross-species: colour/gen lookups are scoped to
- *  the mount's own species and a species badge prefixes the name. */
+/** A stable mount. Cross-species: colour/gen lookups are scoped to the mount's own species and a
+ *  species badge prefixes the name. */
 function StableChip({ m }: { m: Dragodinde }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: `mount-${m.id}` })
   return (
-    <div
-      ref={setNodeRef}
-      {...listeners}
-      {...attributes}
-      className={
-        'stable-chip' +
-        (isDragging ? ' dragging' : '') +
-        (m.keeper ? ' keeper' : '') +
-        (m.gone ? ' gone' : '')
-      }
-      style={{ opacity: isDragging ? 0.35 : 1 }}
-      title="Glisse vers un enclos"
-    >
+    <div className={'stable-chip' + (m.keeper ? ' keeper' : '') + (m.gone ? ' gone' : '')}>
       <b className="sc-name" style={{ color: genColorOf(m.species)[genOf(m.species, m.color)] }}>
         <span className="sc-species" title={SPECIES[m.species].label}>
           {SPECIES[m.species].icon}
@@ -50,7 +36,6 @@ function StableChip({ m }: { m: Dragodinde }) {
 }
 
 export function StablePanel({ stable }: { stable: Dragodinde[] }) {
-  const { isOver, setNodeRef } = useDroppable({ id: 'stable' })
   const [q, setQ] = useState('')
   const needle = q.trim().toLowerCase()
   const filtered = needle
@@ -63,7 +48,7 @@ export function StablePanel({ stable }: { stable: Dragodinde[] }) {
     : stable
   const feconde = stable.filter((m) => m.status === 'feconde').length
   return (
-    <section ref={setNodeRef} className={'pane stable-pane' + (isOver ? ' drop-over' : '')}>
+    <section className="pane stable-pane">
       <div className="pane-head">
         <h2>🏠 Étable</h2>
         <span className="muted">
@@ -85,7 +70,6 @@ export function StablePanel({ stable }: { stable: Dragodinde[] }) {
           filtered.map((m) => <StableChip key={m.id} m={m} />)
         )}
       </div>
-      {isOver && <div className="stable-drophint">Relâcher pour renvoyer à l'étable</div>}
     </section>
   )
 }

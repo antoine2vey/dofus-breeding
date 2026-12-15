@@ -5,8 +5,7 @@
   "type": "module",
   "bin": { "dd-live": "./dist/cli.js" },
   "dependencies": {
-    "@dd/core": "*",
-    "@dd/protocol": "*"
+    "@dd/core": "*"
   },
   "scripts": {
     "build": "tsc -b",

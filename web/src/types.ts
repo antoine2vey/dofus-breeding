@@ -87,7 +87,6 @@ export interface AppState {
   achievements: Record<Species, string[]>
   settings: {
     webhookConfigured: boolean
-    aiConfigured: boolean
     webhookUrl: string
     /** An agent token exists, i.e. live sync is set up for this user. */
     liveConfigured: boolean
@@ -96,48 +95,7 @@ export interface AppState {
   meta: Meta
 }
 
-export interface EnclosPatch {
-  name?: string
-  fuel?: Partial<Record<FuelKey, number>>
-  focus?: FocusKey[]
-}
-
+/** The only mount field set from the app: the keeper flag (every other fact comes from the game). */
 export interface DragoPatch {
-  name?: string
-  stats?: Partial<Record<StatKey, number>>
-  color?: string
-  sex?: Sex
-  status?: ReproStatus
   keeper?: boolean
-  grandparents?: string[]
-}
-
-export interface ImportRow {
-  name?: string
-  color: string
-  sex: Sex
-  status?: ReproStatus
-  keeper?: boolean
-  grandparents?: string[]
-}
-
-export interface SeedInput {
-  species?: Species
-  color?: string
-  sex?: Sex
-  status?: ReproStatus
-  name?: string
-}
-
-export interface CrossInput {
-  parentAId: number
-  parentBId: number
-  color: string
-  sex: Sex
-  name?: string
-}
-
-export interface CloneInput {
-  survivorId: number // the mount kept (refreshed to fertile, keeps its sex/colour/lineage)
-  consumedId: number // the mount destroyed by the clonage
 }

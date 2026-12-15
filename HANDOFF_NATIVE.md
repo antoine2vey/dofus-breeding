@@ -361,8 +361,8 @@ Facts established on the way:
 
 ### 4f. Raising pipeline and sync fixes (2026-12-15)
 
-- **Waves** (`packages/core/src/pipeline.ts`, backend `src/Pipeline.ts`, web « Élevage auto »).
-  `POST /api/pipeline {action:'start'}` takes the planner's raise picks, planned as if the bound
+- **Waves** (`packages/core/src/pipeline.ts`, backend `src/Pipeline.ts`). The autopilot
+  (`src/Cycle.ts` → `startWave`) takes the planner's raise picks, planned as if the bound
   enclos were empty, up to 40. The wave runs four phases, and every member finishes a phase
   before the next one starts:
   1. **calm:** serenity into [−1500, −100]. Mounts above −100 get the Slapper; mounts below −1500
@@ -592,6 +592,17 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   deleted by the first auto-purge, then restored from that backup (with their children's links)
   once the certificate gap was seen; they wait for the user. Row 154 already pointed at a missing #73.
 
+### 4m. Manual UI removed (2026-12-15)
+
+Everything is automated, so the manual paths are gone: the Assistant tab and the AI chat (with
+the AI key, `src/Ai.ts`, `src/crypto.ts`, the `ai`/`@ai-sdk/openai`/`zod` deps), « Élevage auto »,
+onboarding/roster/import, drag-and-drop and edits in Enclos/Étable (read-only now; only the keeper
+checkbox, `PATCH /api/dragodinde/:id {keeper}`, remains), the routes that recorded births/clones or
+moved/edited/deleted rows by hand, manual linking and enclos binding, the LiveBar sync button, and
+the packet transport (companion `--proxy`/`--dir`, `proxy.ts`/`replay.ts`/`execute.ts`,
+`POST /api/live/events`). Enclos are created and bound from reads only. The core planner
+(`assistantPlan`, `recommend`) stays: the autopilot uses it.
+
 ### 4l. Live feed page (2026-12-15)
 
 - `GET /api/live/feed?species=` (`src/LiveFeed.ts`): one read-only snapshot. It holds the last
@@ -613,10 +624,10 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   succès auto-unlock, parent inference on births, gone-after-2-snapshots) and `expectations`
   (completion predicates, TTL, destructive flags). 22 tests.
 - Backend — `mount.game_uuid`, `enclos.game_id`, hashed agent token, observation ingest with
-  server-side decoding, reconciliation, command queue, unmatched list, live status. Web — live pill,
-  enclos binding, unmatched panel, "to do in game" list.
-- `packages/live` — companion with replay mode and a proxy-tap mode: uploads observations, leases
-  commands, encodes, writes, verifies, acks. Its `execute.ts` maps command → bytes/to-be-called.
+  bridge ingest, reconciliation, command queue, live status. Web — live pill, live feed page,
+  read-only Enclos/Étable (only the keeper flag is editable), naming, settings.
+- `packages/live` — companion, bridge transport only (`--bridge`): reads, leases commands, calls
+  the client's methods, verifies, acks.
 
 `npm test` is the gate (129 tests). Typecheck is clean. Nothing in the app knows about the module yet.
 

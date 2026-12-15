@@ -9,7 +9,6 @@ import {
   validateInGame
 } from '@dd/core'
 import { useMemo, useState } from 'react'
-import { RosterBuilder } from './RosterBuilder'
 
 export function NamingTab({ species }: { species: Species }) {
   // Decoder / validator
@@ -35,15 +34,8 @@ export function NamingTab({ species }: { species: Species }) {
         <span className="muted">code couleur · sexe · numéro — triable et sans accent</span>
       </div>
 
-      {/* Roster builder */}
-      <div className="policy-head">
-        <span>Constructeur de noms</span>
-        <span className="muted">ajoute tes montures par lot → noms à coller en jeu</span>
-      </div>
-      <RosterBuilder species={species} />
-
       {/* Decoder / validator */}
-      <div className="policy-head" style={{ marginTop: 18 }}>
+      <div className="policy-head">
         <span>Décodeur / validateur</span>
         <span className="muted">colle un nom pour le vérifier et le décoder</span>
       </div>
