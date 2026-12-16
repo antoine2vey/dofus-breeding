@@ -1472,6 +1472,8 @@ export interface RefuelOutcome {
   readonly short: Readonly<Record<number, number>>
   /** The inventory panel listed no extract at all: a panel we could not read, not an empty stock. */
   readonly unreadable?: boolean
+  /** The open paddock's bars read before a fill that failed, by bar kind (for the log). */
+  readonly before?: Readonly<Record<number, number>>
   readonly calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>
 }
 
@@ -1510,7 +1512,7 @@ export async function refuelPaddock(
     for (const pass of plan.passes) {
       const out = await fillPaddock(client, paddock, pass, stock)
       calls.push(...out.calls)
-      if (!out.ok) return done({ ok: false, error: out.error, filled: [], short: plan.short })
+      if (!out.ok) return done({ ok: false, error: out.error, filled: [], short: plan.short, ...('before' in out && out.before ? { before: out.before } : {}) })
       stock = await readExtracts(client)
     }
     state = await readBridgeState(client)

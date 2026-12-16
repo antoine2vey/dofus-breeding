@@ -327,8 +327,11 @@ const runBridge = async () => {
     calm && barSurveyMs > 0 && Date.now() - Math.max(lastBarSurvey, lastSurvey) >= barSurveyMs
 
   // Refuel: one paddock at a time, never with an action in flight. After an attempt the paddock rests
-  // (10 min; 60 min when the stock could not cover it; 3 min when the panel could not be read) so a bar
-  // we cannot fill is not retried every tick. A game restart clears it.
+  // (10 min; 60 min when the stock could not cover it; 5 min after a failed fill; 3 min when the panel
+  // could not be read) so a bar we cannot fill is not retried every tick. A failed fill retries soon:
+  // a 60-min rest let a bar drain from 140000 to 132720. The retry re-reads the bars first and only
+  // fills those still at or below the threshold, so a fill that did land is never paid twice. A game
+  // restart clears the rests.
   const refuelRest = new Map<number, number>()
   const refuelDue = (state: ReadState): number | undefined => {
     if (!execute || !refuel || dryRun || inFlight || keep?.dead) return undefined
@@ -343,9 +346,11 @@ const runBridge = async () => {
     const out = await refuelPaddock(client, paddock, { to: refuelTo, at: refuelAt })
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
-    refuelRest.set(paddock, Date.now() + (out.unreadable ? 3 : shortBars.length || !out.ok ? 60 : 10) * 60_000)
+    const restMin = out.unreadable ? 3 : shortBars.length ? 60 : !out.ok ? 5 : 10
+    refuelRest.set(paddock, Date.now() + restMin * 60_000)
     if (!out.ok) {
-      console.warn(`✗ refuel enclos ${paddock}: ${out.error}`)
+      const before = out.before ? ` · bars before ${JSON.stringify(out.before)}` : ''
+      console.warn(`✗ refuel enclos ${paddock}: ${out.error}${before} · retry in ${restMin} min`)
       for (const c of out.calls.slice(-6)) console.warn(`  call ${c.what} → ${JSON.stringify(c.result)}`)
       return
     }
