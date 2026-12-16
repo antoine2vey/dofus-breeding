@@ -4,6 +4,7 @@
 // /api/recommend endpoint, the cross-species arbiter, and exposed as a tool to the AI agent.
 
 import { type Cheptel, cheptelAccounting } from './cheptel.js'
+import { maxWeightMatching } from './matching.js'
 import { crossOdds } from './odds.js'
 import type { Sex } from './naming.js'
 import { childSexFor } from './sex.js'
@@ -46,6 +47,10 @@ export interface RecommendInput {
    *  mounts + achievements; assistantPlan passes the one it already computed so the plan isn't
    *  derived twice. */
   readonly accounting?: Cheptel
+  /** Fallback for a stalled herd: accept a cross whose aimed colour is not the most probable
+   *  outcome, or not of the cross's target generation (a lineage-polluted pair). assistantPlan sets
+   *  it only when nothing else (cross, clone, raise, capture) is left. */
+  readonly relaxTop?: boolean
 }
 
 export interface BreedAction {
@@ -67,6 +72,8 @@ export interface BreedAction {
 export interface CaptureAction {
   readonly color: string
   readonly count: number
+  /** The sex wanted for one of them: its stock is all of the other sex (cheptel `sexNeed`). */
+  readonly sex?: Sex
   readonly reason: string
 }
 export interface RecycleAction {
@@ -97,7 +104,7 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
 
   // The stock sets + plan come from one cheptel accounting (built here when called standalone, or
   // reused from assistantPlan). `obtained` = own OR succès; `plan.demand` = what's still needed.
-  const { obtained, plan, usableStock } =
+  const { obtained, plan, usableStock, sexNeed } =
     input.accounting ??
     cheptelAccounting(species, {
       mounts,
@@ -134,8 +141,10 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       .filter((o) => o.prob > 0.02)
       .sort((a, b) => b.prob * value(b.race) - a.prob * value(a.race))[0]
 
-  // ── Breed: only FÉCONDE mounts can pair now. Score every opposite-sex pair, greedily
-  //    pick non-overlapping best. (Merely-fertile mounts are future capacity, not pairable.) ──
+  // ── Breed: only FÉCONDE mounts can pair now. Score every opposite-sex pair, then choose the set
+  //    of non-overlapping pairs with the highest total score (a max-weight matching, not best-first:
+  //    best-first leaves the polluted leftovers to the last pairs). Merely-fertile mounts are future
+  //    capacity, not pairable. ──
   const feconde = mounts.filter((m) => m.status === 'feconde' && m.color && !m.keeper)
   const males = feconde.filter((m) => m.sex === 'M')
   const females = feconde.filter((m) => m.sex === 'F')
@@ -175,23 +184,34 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       // just remake a parent/junk — still a bad bet).
       const driver = driverOf(r.outcomes)
       if (!driver) continue
+      // The aimed colour must be of the cross's target generation. Aiming below it (a parent is
+      // already of a higher generation) leaves the aimed colour in the leftover share: the
+      // target-generation odds go to copies of that parent and its cousins instead.
+      if (!input.relaxTop && driver.gen !== r.targetGen) continue
       const parentVal = Math.max(value(m.color), value(f.color))
       const probMax = r.outcomes.reduce((best, o) => (o.prob > best.prob ? o : best))
       const topOutcomes = r.outcomes.filter((o) => o.prob >= probMax.prob)
-      if (!topOutcomes.some((o) => o.race === driver.race)) continue
-      if (topOutcomes.some((o) => value(o.race) <= parentVal)) continue
+      if (!input.relaxTop) {
+        if (!topOutcomes.some((o) => o.race === driver.race)) continue
+        if (topOutcomes.some((o) => value(o.race) <= parentVal)) continue
+      }
       scored.push({ m, f, score, r })
     }
   }
-  scored.sort((a, b) => b.score - a.score)
+  const mi = new Map(males.map((m, i) => [m.id, i]))
+  const fi = new Map(females.map((f, j) => [f.id, j]))
+  const chosen = maxWeightMatching(
+    males.length,
+    females.length,
+    scored.map((s) => ({ i: mi.get(s.m.id)!, j: fi.get(s.f.id)!, w: s.score }))
+  )
+  const picked = scored
+    .filter((s) => chosen.get(mi.get(s.m.id)!) === fi.get(s.f.id))
+    .sort((a, b) => b.score - a.score)
 
-  const used = new Set<number>()
   const breed: BreedAction[] = []
-  for (const s of scored) {
+  for (const s of picked) {
     if (breed.length >= Math.max(1, freeSlots)) break
-    if (used.has(s.m.id) || used.has(s.f.id)) continue
-    used.add(s.m.id)
-    used.add(s.f.id)
     // The outcome list stays sorted by probability (honest odds). But the RATIONALE must name the
     // outcome that actually EARNED the cross its score (max prob × value), not the most likely one.
     const top = s.r.outcomes
@@ -229,7 +249,15 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
   const capture: CaptureAction[] = []
   for (const c of baseColorsOf(species)) {
     const n = Math.round(plan.baseCaptures[c] ?? 0)
-    if (n > 0) capture.push({ color: c, count: n, reason: capReason })
+    if (n > 0)
+      capture.push({
+        color: c,
+        count: n,
+        ...(sexNeed[c] ? { sex: sexNeed[c] } : {}),
+        reason: sexNeed[c]
+          ? `${capReason} — au moins un${sexNeed[c] === 'F' ? 'e ♀' : ' ♂'} (le stock n'a que l'autre sexe)`
+          : capReason
+      })
   }
 
   // ── Recycle: clone same-colour sterile pairs; extract dead-weight steriles ──

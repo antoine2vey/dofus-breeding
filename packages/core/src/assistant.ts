@@ -85,6 +85,8 @@ export interface CloneAction {
 export interface CaptureNeed {
   readonly color: string
   readonly count: number
+  /** The sex wanted for one of them (its stock is all of the other sex). */
+  readonly sex?: 'M' | 'F'
 }
 export interface NextStep {
   readonly raise: ReadonlyArray<RaiseAction>
@@ -190,10 +192,40 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // Raise candidates: STABLE, fertile, non-keeper, of a colour the plan still consumes as a parent.
   // Grouped by colour so we can fill capacity round-robin (a spread of colours), bottom-up.
   const byColor = new Map<string, AssistMount[]>()
+  // A colour held back for its sex (cheptel `sexNeed`: its recipe partner is all of the same sex)
+  // is raised for that sex even when the colour count says enough are ripening.
+  const sexNeed = acc.sexNeed
   for (const m of mounts)
-    if (m.enclosId === null && m.status === 'fertile' && !m.keeper && m.color && want(m.color) > 0)
+    if (
+      m.enclosId === null &&
+      m.status === 'fertile' &&
+      !m.keeper &&
+      m.color &&
+      (want(m.color) > 0 || sexNeed[m.color])
+    )
       (byColor.get(m.color) ?? byColor.set(m.color, []).get(m.color)!).push(m)
   const colorsByGen = [...byColor.keys()].sort((a, b) => gen(a) - gen(b))
+
+  // The sex a colour's ripening partner lacks: for each recipe the plan still has to cross with
+  // this colour as a parent, if the other parent's ripening mounts are all ♂ (or all ♀), only a ♀
+  // (or a ♂) of this colour can be crossed with them. A féconde Prune ♂ does not cover a cross
+  // with the two féconde Emeraude ♂: the Prune ♀ in the étable has to be raised.
+  const partnerOf = new Map<string, string[]>()
+  for (const c of colorsOf(species))
+    if (c.parents && (plan.demand[c.name] ?? 0) > 0) {
+      const [x, y] = c.parents
+      ;(partnerOf.get(x) ?? partnerOf.set(x, []).get(x)!).push(y)
+      ;(partnerOf.get(y) ?? partnerOf.set(y, []).get(y)!).push(x)
+    }
+  const partnerLacks = (color: string): 'M' | 'F' | undefined => {
+    for (const p of partnerOf.get(color) ?? []) {
+      const pr = ripening[p]
+      if (!pr) continue
+      if (pr.M > 0 && pr.F === 0) return 'F'
+      if (pr.F > 0 && pr.M === 0) return 'M'
+    }
+    return undefined
+  }
 
   const freeByEnclos = enclos
     .map((e) => ({
@@ -218,8 +250,14 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       const list = byColor.get(color)!
       if (!list.length) continue
       const r = (ripening[color] ??= { M: 0, F: 0 })
-      if (r.M + r.F >= want(color)) continue // enough of this colour already ripening/on hand
-      let idx = list.findIndex((mt) => (r.M <= r.F ? mt.sex === 'M' : mt.sex === 'F'))
+      const need = sexNeed[color] ?? partnerLacks(color)
+      const sexShort = !!need && r[need] === 0 && list.some((mt) => mt.sex === need)
+      // Enough of this colour already ripening/on hand, unless none of them is of the sex needed
+      // (by the stock, or by the partner colour's ripening mounts).
+      if (r.M + r.F >= want(color) && !sexShort) continue
+      let idx = sexShort
+        ? list.findIndex((mt) => mt.sex === need)
+        : list.findIndex((mt) => (r.M <= r.F ? mt.sex === 'M' : mt.sex === 'F'))
       if (idx < 0) idx = 0 // only one sex left — take it
       const cand = list.splice(idx, 1)[0]
       r[cand.sex]++
@@ -287,8 +325,34 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
     .filter((r) => r.kind === 'clone' && r.ids.length >= 2)
     .map((r) => ({ aId: r.ids[0], bId: r.ids[1], color: r.color, reason: r.reason }))
 
+  // Stalled herd: no cross passes the "aimed colour on top" test and nothing is left to clone, raise
+  // or capture, so nothing would ever change again (a lineage-polluted pair gives "Ivoire 29% ·
+  // Ivoire et Turquoise 21%" forever). Fall back to the best crosses without that test nor the
+  // target-generation one: still a step up, just not the most probable outcome.
+  let breedList = rec.breed
+  if (
+    !reached &&
+    !breedList.length &&
+    !raise.length &&
+    !clone.length &&
+    !rec.capture.length &&
+    !fillCaptures.length
+  ) {
+    breedList = recommend(species, {
+      mounts,
+      targetGen,
+      freeSlots: 999,
+      level,
+      optimakina,
+      ...(input.animakina ? { animakina: true } : {}),
+      achievements: input.achievements,
+      accounting: acc,
+      relaxTop: true
+    }).breed.map((b) => ({ ...b, rationale: `${b.rationale} (repli : troupeau bloqué)` }))
+  }
+
   const summaryParts: string[] = []
-  if (rec.breed.length) summaryParts.push(`${rec.breed.length} croisement(s)`)
+  if (breedList.length) summaryParts.push(`${breedList.length} croisement(s)`)
   if (raise.length)
     summaryParts.push(`${raise.reduce((n, r) => n + r.mountIds.length, 0)} à élever`)
   if (clone.length) summaryParts.push(`${clone.length} clonage(s)`)
@@ -311,7 +375,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       }
     : {
         raise,
-        breed: rec.breed,
+        breed: breedList,
         clone,
         capture: rec.capture,
         fillCaptures,

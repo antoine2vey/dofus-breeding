@@ -617,6 +617,29 @@ crosses use `crossOdds` (parents' parents = recipe parents) at the autopilot's l
 optimakina; misses and clonage (`freshForUses`) are counted; bought mounts get the sex that pairs
 them with their partner. Display only: nothing is bought from code.
 
+### 4o. Planner: sex-aware stock, stall fallback, matched pairs (2026-12-16)
+
+Found with a wave-level Monte Carlo from the live herd to gen 10 complete: the real
+`assistantPlan` used for raising, captures and cloning; crosses drawn from `crossOdds` at parent
+level 39; one wave ≈ 5 h. With the old planner, 143 of 200 runs froze for good before gen 10.
+- `cheptelAccounting` counts stock per sex (`StockMount.sex`). When a recipe the plan still has to
+  cross has both parent colours in stock but all of one sex, it holds back copies of the cheaper
+  parent until the plan really makes a fresh one (cloning included), and sets
+  `sexNeed[colour] = sex`. `usableStock` is the adjusted supply. The required capture carries
+  `sex` (shown in 🛒).
+- `assistantPlan` raise: a colour gets one mount of the needed sex even when the colour count says
+  enough are ripening. The needed sex comes from `sexNeed`, or from the recipe partner's ripening
+  mounts being all of one sex (a féconde Prune ♂ does not cover a cross with two Emeraude ♂).
+- `recommend`: the aimed colour must be of the cross's target generation. Pairs are chosen with
+  a max-weight matching (`matching.ts`, Hungarian) instead of best-first.
+- Stall fallback: when no cross passes and nothing is left to clone, raise or capture,
+  `assistantPlan` reruns `recommend` with `relaxTop`. That drops the "aimed colour on top" and
+  target-generation tests (rationale suffix "(repli : troupeau bloqué)").
+- Simulation result, median waves from the herd of 2026-12-16 (29/66), old pairing → new pairing
+  (both with the sex and stall fixes): gen 9 complete 31 → 22, gen 10 complete 97 → 63. 199 of
+  200 runs finish gen 10. The one left: every remaining pair has bad lineage (Pourpre 1%). The cycle
+  then stops with "nothing left", visible in the feed.
+
 ### 4l. Live feed page (2026-12-15)
 
 - `GET /api/live/feed?species=` (`src/LiveFeed.ts`): one read-only snapshot. It holds the last

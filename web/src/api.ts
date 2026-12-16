@@ -89,7 +89,7 @@ export interface PurchasePlan {
     capacity: number
     raised: number
     idleSlots: number
-    required: { color: string; count: number }[]
+    required: { color: string; count: number; sex?: 'M' | 'F' }[]
     fill: { color: string; count: number }[]
     where: { label: string; location: string; item: string }
   }

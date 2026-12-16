@@ -96,4 +96,15 @@ describe('recommend', () => {
     for (let i = 1; i < rec.breed.length; i++)
       expect(rec.breed[i - 1].score).toBeGreaterThanOrEqual(rec.breed[i].score)
   })
+
+  it("never aims below the cross's target generation (a gen-6 parent aimed at gen-5 Pourpre)", () => {
+    const rec = recommend('dragodinde', {
+      ...base,
+      mounts: [
+        mount({ id: 1, color: 'Indigo et Pourpre', sex: 'M', grandparents: ['Indigo', 'Pourpre'] }),
+        mount({ id: 2, color: 'Amande et Rousse', sex: 'F', grandparents: ['Amande', 'Rousse'] })
+      ]
+    })
+    for (const b of rec.breed) expect(COLORS.find((c) => c.name === b.intended)!.gen).toBe(b.targetGen)
+  })
 })

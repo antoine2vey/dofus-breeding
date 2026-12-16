@@ -43,7 +43,10 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
               <span>
                 <b>{c.count}×</b> {c.color} <span className="muted small">gen 1</span>
               </span>
-              <span className="small">requis par le plan</span>
+              <span className="small">
+                requis par le plan
+                {c.sex && ` · dont au moins un${c.sex === 'F' ? 'e ♀' : ' ♂'} (le stock n'a que l'autre sexe)`}
+              </span>
             </div>
           ))}
           {fill.fill.map((c) => (

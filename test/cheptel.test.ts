@@ -46,4 +46,26 @@ describe('cheptelAccounting', () => {
     expect(without.plan.totalCaptures).toBeGreaterThan(0) // nothing owned → must build everything
     expect(withSucces.plan.totalCaptures).toBe(0) // every sink ≤ gen 2 already satisfied
   })
+
+  it('a recipe whose two parent colours are all of one sex asks for the cheaper one of the other sex', () => {
+    const herd = (aeRSex: 'M' | 'F') =>
+      cheptelAccounting('dragodinde', {
+        mounts: [
+          { color: 'Ebène et Indigo', sex: 'M', status: 'feconde', keeper: false },
+          { color: 'Ebène et Indigo', sex: 'M', status: 'feconde', keeper: false },
+          { color: 'Amande et Rousse', sex: 'M', status: 'feconde', keeper: false },
+          { color: 'Amande et Rousse', sex: aeRSex, status: 'feconde', keeper: false }
+        ],
+        targetGen: 5,
+        level: 60,
+        optima: false
+      })
+    // Pourpre = Ebène et Indigo × Amande et Rousse: four ♂, no cross possible.
+    const blocked = herd('M')
+    expect(blocked.sexNeed['Amande et Rousse']).toBe('F') // gen 2: cheaper than Ebène et Indigo (gen 4)
+    expect(blocked.usableStock['Amande et Rousse']).toBe(1) // one copy held back: the plan makes another
+    expect(blocked.plan.demand['Amande et Rousse'] ?? 0).toBeGreaterThan(herd('F').plan.demand['Amande et Rousse'] ?? 0)
+    // One ♀ among them: the cross can be made, nothing is held back.
+    expect(herd('F').sexNeed).toEqual({})
+  })
 })
