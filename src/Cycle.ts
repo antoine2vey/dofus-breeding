@@ -111,13 +111,15 @@ export const runCycle = (species: Species, openCommands: number) =>
       const bp = choice.pick
       const cp = clone.pick
       const withdraw = decision.step === 'breed' ? choice.withdraw : clone.withdraw
+      const nameOf = new Map(herd.map((m) => [m.id, m.name]))
+      const name = (id: number) => nameOf.get(id) ?? `#${id}`
       const what =
         decision.step === 'breed' && bp
-          ? `${bp.a} × ${bp.b} → ${bp.intended}${bp.sex ? ` (${bp.sex === 'F' ? '♀' : '♂'})` : ''}`
+          ? `${name(bp.aId)} × ${name(bp.bId)} → ${bp.intended}${bp.sex ? ` (${bp.sex === 'F' ? '♀' : '♂'})` : ''}`
           : decision.step === 'clone' && cp
-            ? `${cp.a} + ${cp.b} → ${cp.color}`
+            ? `${name(cp.aId)} + ${name(cp.bId)} → ${cp.color}`
             : withdraw
-              ? `take back ${withdraw.join(', ')} first`
+              ? `take back ${withdraw.map(name).join(', ')} first`
               : '—'
       const why = `held: would start the ${decision.step === 'breed' ? 'breeding' : 'cloning'} run, first ${what}`
       if (state.message !== why || last !== state.last) {
