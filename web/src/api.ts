@@ -95,6 +95,8 @@ export interface PurchasePlan {
   }
 }
 
+export type CycleStep = 'breed' | 'clone' | 'raise'
+
 export interface LiveFeed {
   now: number
   species: string
@@ -111,7 +113,17 @@ export interface LiveFeed {
     }
   } | null
   reads: { at: number; rides?: number; complete?: boolean; open?: number | null; events?: string[] }[]
-  cycle: { on: boolean; startedAt: number; message: string; rounds: number; last?: { step: string; at: number; productive?: boolean } } | null
+  cycle: {
+    on: boolean
+    startedAt: number
+    message: string
+    rounds: number
+    last?: { step: string; at: number; productive?: boolean }
+    /** Steps the autopilot does not start until released. */
+    holdSteps?: CycleStep[]
+    /** Older form of holdSteps: breeding and cloning. */
+    hold?: boolean
+  } | null
   wave: {
     wave: { phase: string; mountIds: number[]; startedAt: number; phaseAt: number } | null
     progress: { id: number; needs: boolean; fresh: boolean }[]
@@ -207,6 +219,13 @@ export const api = {
   // ── live agent (read-only until the write path lands) ────────────────────
   purchase: (species: Species) =>
     fetch(`/api/purchase?species=${encodeURIComponent(species)}`).then((r) => json<PurchasePlan>(r)),
+  /** Autopilot: start / stop it, or hold it before the given steps (none: release). */
+  cycle: (species: Species, action: 'start' | 'stop' | 'hold' | 'release', steps?: CycleStep[]) =>
+    fetch('/api/cycle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ species, action, ...(steps ? { steps } : {}) })
+    }).then((r) => json<{ cycle: LiveFeed['cycle'] }>(r)),
   liveFeed: (species: Species) =>
     fetch(`/api/live/feed?species=${encodeURIComponent(species)}`).then((r) => json<LiveFeed>(r)),
   liveToken: () =>

@@ -840,3 +840,11 @@ main.single > .pane {
 .buy-sex {
   margin-left: 8px;
 }
+
+/* Autopilot pause toggles (Live › Pilote auto) */
+.lv-hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type FeedBars, type FeedMount, type LiveFeed } from '../api'
+import { api, type CycleStep, type FeedBars, type FeedMount, type LiveFeed } from '../api'
 import type { Species } from '../types'
 
 // Live: everything moving between the game and the app, refreshed every 2 s from /api/live/feed.
@@ -103,6 +103,13 @@ function EnclosCard({
   )
 }
 
+/** The autopilot steps that can be paused, in the cycle's order. */
+const HOLD_STEPS: ReadonlyArray<readonly [CycleStep, string]> = [
+  ['breed', '❤ accouplement'],
+  ['clone', '⧉ clonage'],
+  ['raise', '🌱 nouvelle vague']
+]
+
 export function LiveTab({ species }: { species: Species }) {
   const [feed, setFeed] = useState<LiveFeed | null>(null)
   const [error, setError] = useState('')
@@ -112,6 +119,7 @@ export function LiveTab({ species }: { species: Species }) {
   const [logTab, setLogTab] = useState<'companion' | 'errors' | 'backend'>('companion')
   const [rideFilter, setRideFilter] = useState('')
   const [, setTick] = useState(0)
+  const [busy, setBusy] = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -158,6 +166,24 @@ export function LiveTab({ species }: { species: Species }) {
   const finished = feed.commands.filter((c) => c.state === 'done' || c.state === 'failed')
   const failedHour = finished.filter((c) => c.state === 'failed' && c.createdAt > now - 3600_000).length
   const wave = feed.wave.wave
+  // Autopilot pause: the steps it will not start until released (the older flag = breed + clone).
+  const held: CycleStep[] = feed.cycle?.holdSteps ?? (feed.cycle?.hold ? ['breed', 'clone'] : [])
+  const cycle = async (action: 'start' | 'stop' | 'hold' | 'release', steps?: CycleStep[]) => {
+    setBusy(true)
+    try {
+      const r = await api.cycle(species, action, steps)
+      setFeed((f) => (f ? { ...f, cycle: r.cycle } : f))
+      setError('')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const toggleHold = (step: CycleStep) => {
+    const next = held.includes(step) ? held.filter((s) => s !== step) : [...held, step]
+    return next.length ? cycle('hold', next) : cycle('release')
+  }
   const members = wave ? wave.mountIds.map((id) => byId.get(id)).filter((m): m is FeedMount => !!m) : []
   const gameBars = new Map<number, FeedBars>()
   for (const p of st?.surveyed ?? []) gameBars.set(p.index, p)
@@ -205,10 +231,31 @@ export function LiveTab({ species }: { species: Species }) {
         </div>
         <div className="card">
           <div className="card-label">Pilote auto</div>
-          <div className="card-value lv-small">{feed.cycle?.on ? '● actif' : '○ arrêté'}</div>
+          <div className="card-value lv-small">
+            {feed.cycle?.on ? (held.length ? '⏸ en pause avant…' : '● actif') : '○ arrêté'}{' '}
+            <button className="ghost mini" disabled={busy} onClick={() => cycle(feed.cycle?.on ? 'stop' : 'start')}>
+              {feed.cycle?.on ? '■ Arrêter' : '▶ Démarrer'}
+            </button>
+          </div>
           <div className="card-sub">
             <span>{feed.cycle?.message ?? '—'}</span>
             {feed.cycle && <span>tour <b>{feed.cycle.rounds}</b></span>}
+            {feed.cycle && (
+              <span className="lv-hold">
+                pause avant :
+                {HOLD_STEPS.map(([step, label]) => (
+                  <button
+                    key={step}
+                    className={`mini ${held.includes(step) ? '' : 'ghost'}`}
+                    disabled={busy}
+                    title={held.includes(step) ? 'en pause avant cette étape — cliquer pour la laisser démarrer' : 'cliquer pour mettre en pause avant cette étape'}
+                    onClick={() => toggleHold(step)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </span>
+            )}
           </div>
         </div>
         <div className="card">
