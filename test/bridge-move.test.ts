@@ -5,7 +5,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer, Option } from 'effect'
 import { describe } from 'vitest'
-import { focusIsAt, planFocus, planMove, rideIsAt } from '../packages/live/src/bridge.js'
+import { focusIsAt, LAYOUT, locate, planFocus, planMove, rideIsAt } from '../packages/live/src/bridge.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -166,3 +166,31 @@ it.effect('renaming a linked mount in the app queues the game rename; unlinked o
     })
   )
 )
+
+describe('locate', () => {
+  // A fake client over a mutable address → object map: the paddock line lists ride objects.
+  const fake = (objects: Record<string, Record<string, unknown>>) =>
+    ({
+      liveInstance: async () => '0xui',
+      dump: async ({ addr }: { addr: string }) => objects[addr],
+      rpc: async () => ({ ok: true })
+    }) as unknown as Parameters<typeof locate>[0]
+  const line = (addrs: string[]) => ({ [LAYOUT.line.list]: { _size: addrs.length, _items: { items: addrs.map((a) => ({ $addr: a })) } } })
+  const ui = { [LAYOUT.ui.stable]: { $addr: '0xstable' }, [LAYOUT.ui.paddock]: { $addr: '0xpaddock' } }
+  const ride = (uuid: string) => ({ [LAYOUT.ride.uuid]: uuid })
+
+  it('finds a ride whose object took an address cached for another ride', async () => {
+    const objects: Record<string, Record<string, unknown>> = {
+      '0xui': ui,
+      '0xstable': line([]),
+      '0xpaddock': line(['0xa']),
+      '0xa': ride('old-ride')
+    }
+    const client = fake(objects)
+    expect((await locate(client, 'old-ride')).where.inOpenPaddock).toBe(true) // caches 0xa → old-ride
+    objects['0xa'] = ride('new-ride') // the old ride left; the client reused its address
+    const found = await locate(client, 'new-ride')
+    expect(found.where.inOpenPaddock).toBe(true)
+    expect(found.ride?.addr).toBe('0xa')
+  })
+})

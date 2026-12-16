@@ -489,7 +489,7 @@ interface Located {
 const uuidAt = new Map<string, string>()
 
 /** Find one ride (by uuid) in the stable line and the open paddock's line. */
-async function locate(client: BridgeClient, uuid: string): Promise<Located> {
+export async function locate(client: BridgeClient, uuid: string): Promise<Located> {
   const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   const stableLine = addrOf(ui[LAYOUT.ui.stable])
   if (!stableLine) throw layoutChanged(`${LAYOUT.ui.stable} missing on PaddockUi`)
@@ -517,6 +517,18 @@ async function locate(client: BridgeClient, uuid: string): Promise<Located> {
       const o = await client.dump({ addr: a }, 1)
       const u = o[LAYOUT.ride.uuid]
       if (typeof u === 'string') uuidAt.set(a, u)
+      if (u === uuid) return a
+    }
+    // Not found: an address cached for another ride may hold this one now (objects are reused
+    // after a collection — 2026-12-16, a ride in the open paddock was never found and its move
+    // failed until restart). Read the cached ones again before giving up.
+    for (const a of addrs) {
+      const cached = uuidAt.get(a)
+      if (cached === undefined || cached === uuid) continue
+      const o = await client.dump({ addr: a }, 1)
+      const u = o[LAYOUT.ride.uuid]
+      if (typeof u === 'string') uuidAt.set(a, u)
+      else uuidAt.delete(a)
       if (u === uuid) return a
     }
     return undefined

@@ -238,3 +238,7 @@ disappeared almost always means a bad `null`, not a bad name.
   rested 60 min on a false shortage. Zero extract stacks now means unreadable (retry in 3 min), and
   a game restart clears the rest timers. Read-only probes of that panel ran just before the freeze:
   do not probe the inventory panel (StorageUI and its dictionaries) by hand.
+- **The companion's ride lookup caches object address → uuid** (`locate`, packages/live/src/bridge.ts).
+  The client reuses addresses after a collection, so a stale entry hid a ride sitting in the open
+  paddock and its move failed "not in the stable nor the open paddock" until restart (2026-12-16,
+  p-m-i-p). Cached addresses are now re-read before giving up.
