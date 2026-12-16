@@ -9,6 +9,7 @@ import {
   type LiveCalibration,
   type LiveEvent,
   normalizeSpecies,
+  purchasePlan,
   reconcile,
   SPECIES,
   SPECIES_LIST,
@@ -583,6 +584,24 @@ const router4 = router3.pipe(
       const req = yield* HttpServerRequest.HttpServerRequest
       const species = normalizeSpecies(new URL(req.url, 'http://x').searchParams.get('species') ?? undefined)
       return HttpServerResponse.unsafeJson(yield* liveFeed(species))
+    })
+  ),
+  // What to buy to finish the current succès step faster: the pure purchase planner over the herd
+  // still in the game, planned at the autopilot's assumptions (parents level 60, no optimakina).
+  HttpRouter.get(
+    '/api/purchase',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const req = yield* HttpServerRequest.HttpServerRequest
+      const species = normalizeSpecies(new URL(req.url, 'http://x').searchParams.get('species') ?? undefined)
+      const herd = (yield* repo.herd).filter((m) => m.species === species)
+      const plan = purchasePlan(species, {
+        mounts: herd.map((m) => ({ color: m.color, sex: m.sex, status: m.status, keeper: m.keeper })),
+        achievements: yield* repo.getAchievements(species),
+        level: 60,
+        optimakina: false
+      })
+      return HttpServerResponse.unsafeJson({ species, level: 60, optimakina: false, ...plan })
     })
   ),
   // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false;

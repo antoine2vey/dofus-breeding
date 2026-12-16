@@ -57,6 +57,35 @@ export interface FeedMount {
   xp: number | null
   gameUuid: string | null
 }
+/** GET /api/purchase — what to buy to finish the current succès step (core purchasePlan). */
+export interface PurchaseCount {
+  color: string
+  gen: number
+  qty: number
+  male: number
+  female: number
+  either: number
+}
+export interface PurchaseOption {
+  depth: number | null
+  buys: PurchaseCount[]
+  captures: PurchaseCount[]
+  crosses: { color: string; gen: number; parents: [string, string]; chance: number; expected: number }[]
+  bought: number
+  expectedCrosses: number
+  fromStock: Record<string, number>
+}
+export interface PurchasePlan {
+  species: Species
+  level: number
+  optimakina: boolean
+  gen: number | null
+  done: number
+  total: number
+  missing: string[]
+  options: PurchaseOption[]
+}
+
 export interface LiveFeed {
   now: number
   species: string
@@ -167,6 +196,8 @@ export const api = {
     ),
 
   // ── live agent (read-only until the write path lands) ────────────────────
+  purchase: (species: Species) =>
+    fetch(`/api/purchase?species=${encodeURIComponent(species)}`).then((r) => json<PurchasePlan>(r)),
   liveFeed: (species: Species) =>
     fetch(`/api/live/feed?species=${encodeURIComponent(species)}`).then((r) => json<LiveFeed>(r)),
   liveToken: () =>

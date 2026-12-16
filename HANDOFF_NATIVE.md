@@ -607,6 +607,16 @@ Then the web app became one page: the live feed, the herd table folded below it 
 and the succès in a popup (🏆 in the header). Enclos, Étable, Planificateur, Probabilités, Nommage
 and the LiveBar pill are gone. The header's settings button for the agent token is « 🔌 Agent ».
 
+### 4n. Purchase planner (2026-12-16)
+
+`packages/core/src/purchase.ts` (`purchasePlan`), `GET /api/purchase`, header 🛒 Acheter popup.
+Plans only the current step: the lowest gen with a colour neither owned nor succès-unlocked. Each
+option cuts the recipe tree at a depth (0 = buy the colour, 1 = its parents, … , "sans achat");
+above the cut it breeds, at the cut it buys, gen-1 bases are captured. Usable stock goes first;
+crosses use `crossOdds` (parents' parents = recipe parents) at the autopilot's level 60 without
+optimakina; misses and clonage (`freshForUses`) are counted; bought mounts get the sex that pairs
+them with their partner. Display only: nothing is bought from code.
+
 ### 4l. Live feed page (2026-12-15)
 
 - `GET /api/live/feed?species=` (`src/LiveFeed.ts`): one read-only snapshot. It holds the last

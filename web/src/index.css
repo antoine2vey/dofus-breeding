@@ -813,3 +813,30 @@ main.single > .pane {
   justify-content: flex-end;
   margin: -10px -8px 0 0;
 }
+
+/* ── Purchase planner popup ── */
+.buy-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 10px;
+}
+.buy-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.buy-sec {
+  margin-top: 8px;
+}
+.buy-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+.buy-sex {
+  margin-left: 8px;
+}

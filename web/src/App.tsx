@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Me, setUnauthorizedHandler } from './api'
 import { HerdTab } from './components/HerdTab'
+import { PurchasePanel } from './components/PurchasePanel'
 import { SettingsDialog } from './components/SettingsDialog'
 import { LiveTab } from './components/LiveTab'
 import { SuccesTab } from './components/SuccesTab'
@@ -29,6 +30,7 @@ export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined) // undefined = checking
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
   const [succesOpen, setSuccesOpen] = useState(false)
+  const [buyOpen, setBuyOpen] = useState(false)
   // The selected species drives the live feed and the succès popup. Persisted across reloads.
   const [species, setSpecies] = useState<Species>(
     () => (localStorage.getItem('dd-species') as Species) || 'dragodinde'
@@ -105,6 +107,9 @@ export default function App() {
           <button className="ghost" title="Succès débloqués en jeu" onClick={() => setSuccesOpen(true)}>
             🏆 Succès <span className="muted">{done}</span>
           </button>
+          <button className="ghost" title="Quoi acheter pour finir l'étape plus vite" onClick={() => setBuyOpen(true)}>
+            🛒 Acheter
+          </button>
           <button
             className="ghost"
             title="Agent live (dofus)"
@@ -142,6 +147,10 @@ export default function App() {
 
       <Modal open={succesOpen} onClose={() => setSuccesOpen(false)}>
         <SuccesTab species={species} achievements={achievements[species] ?? []} onChanged={refresh} />
+      </Modal>
+
+      <Modal open={buyOpen} onClose={() => setBuyOpen(false)}>
+        <PurchasePanel species={species} open={buyOpen} />
       </Modal>
 
       <SettingsDialog
