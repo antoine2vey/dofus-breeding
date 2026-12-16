@@ -324,15 +324,24 @@ const router3 = router2.pipe(
   HttpRouter.post(
     '/api/cycle',
     Effect.gen(function* () {
-      const body = (yield* readBody) as { species?: string; action?: string }
+      const body = (yield* readBody) as { species?: string; action?: string; steps?: unknown }
       const species = normalizeSpecies(body.species)
       if (body.action === 'start') return HttpServerResponse.unsafeJson({ cycle: yield* startCycle(species) })
       if (body.action === 'stop') {
         yield* stopCycle(species)
         return HttpServerResponse.unsafeJson({ cycle: yield* cycleStatus(species) })
       }
-      if (body.action === 'hold' || body.action === 'release')
-        return HttpServerResponse.unsafeJson({ cycle: yield* holdCycle(species, body.action === 'hold') })
+      // hold: before the given steps (default breeding and cloning); release: before none.
+      if (body.action === 'hold' || body.action === 'release') {
+        const all = ['breed', 'clone', 'raise'] as const
+        const steps =
+          body.action === 'release'
+            ? []
+            : Array.isArray(body.steps)
+              ? all.filter((s) => (body.steps as unknown[]).includes(s))
+              : (['breed', 'clone'] as const)
+        return HttpServerResponse.unsafeJson({ cycle: yield* holdCycle(species, steps) })
+      }
       return HttpServerResponse.unsafeJson({ error: 'action must be start, stop, hold or release' }, { status: 400 })
     })
   ),

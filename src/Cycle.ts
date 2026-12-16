@@ -17,10 +17,15 @@ export interface CycleState {
   readonly last?: { readonly step: CycleStep; readonly productive?: boolean; readonly at: number }
   /** Steps started so far, for the app. */
   readonly rounds: number
-  /** Hold before breeding and cloning: the wave still runs, but a breeding or cloning run is not
-   *  started (its parents are not withdrawn either) until released, so its picks can be checked. */
+  /** The steps not to start until released: what runs keeps running (a wave, a breeding run), but a
+   *  held step is not started (a breeding's parents are not withdrawn either), so it can be checked. */
+  readonly holdSteps?: ReadonlyArray<CycleStep>
+  /** Older form of holdSteps: breeding and cloning. */
   readonly hold?: boolean
 }
+
+const heldSteps = (s: CycleState): ReadonlyArray<CycleStep> => s.holdSteps ?? (s.hold ? ['breed', 'clone'] : [])
+const STEP_NAME: Record<CycleStep, string> = { breed: 'breeding run', clone: 'cloning run', raise: 'raising wave' }
 
 export const startCycle = (species: Species) =>
   Effect.gen(function* () {
@@ -37,13 +42,18 @@ export const stopCycle = (species: Species) =>
     if (prev) yield* repo.setCycle(species, { ...prev, on: false, message: 'stopped' })
   })
 
-/** Hold (or release) the autopilot before its next breeding or cloning run. */
-export const holdCycle = (species: Species, hold: boolean) =>
+/** Hold the autopilot before the given steps (none: release it). */
+export const holdCycle = (species: Species, steps: ReadonlyArray<CycleStep>) =>
   Effect.gen(function* () {
     const repo = yield* Repo
     const prev = (yield* repo.getCycle(species)) as CycleState | null
     if (!prev) return null
-    const next: CycleState = { ...prev, hold, message: hold ? 'hold before breeding and cloning' : 'released' }
+    const { hold: _old, ...rest } = prev
+    const next: CycleState = {
+      ...rest,
+      holdSteps: steps,
+      message: steps.length ? `hold before: ${steps.map((s) => STEP_NAME[s]).join(', ')}` : 'released'
+    }
     yield* repo.setCycle(species, next)
     return next
   })
@@ -107,7 +117,7 @@ export const runCycle = (species: Species, openCommands: number) =>
       yield* Effect.logInfo(`cycle ${species}: over after ${state.rounds} step(s): ${decision.why}`)
       return decision
     }
-    if (state.hold && (decision.step === 'breed' || decision.step === 'clone')) {
+    if (heldSteps(state).includes(decision.step)) {
       const bp = choice.pick
       const cp = clone.pick
       const withdraw = decision.step === 'breed' ? choice.withdraw : clone.withdraw
@@ -118,10 +128,12 @@ export const runCycle = (species: Species, openCommands: number) =>
           ? `${name(bp.aId)} × ${name(bp.bId)} → ${bp.intended}${bp.sex ? ` (${bp.sex === 'F' ? '♀' : '♂'})` : ''}`
           : decision.step === 'clone' && cp
             ? `${name(cp.aId)} + ${name(cp.bId)} → ${cp.color}`
-            : withdraw
-              ? `take back ${withdraw.map(name).join(', ')} first`
-              : '—'
-      const why = `held: would start the ${decision.step === 'breed' ? 'breeding' : 'cloning'} run, first ${what}`
+            : decision.step === 'raise'
+              ? `${toRaise} mount(s) to raise`
+              : withdraw
+                ? `take back ${withdraw.map(name).join(', ')} first`
+                : '—'
+      const why = `held: would start the ${STEP_NAME[decision.step]}, first ${what}`
       if (state.message !== why || last !== state.last) {
         yield* save({ ...state, ...(last ? { last } : {}), message: why })
         yield* Effect.logInfo(`cycle ${species}: ${why}`)
