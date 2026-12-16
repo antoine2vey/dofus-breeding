@@ -280,7 +280,40 @@ const readRide = async (
  * Read the whole breeding picture once. Throws when the paddock UI object is absent (the client
  * only builds it once the breeding window has been opened this session) or the layout moved.
  */
+/** Which paddock is open and which ride objects its list holds: read again after a whole read to
+ *  tell whether the open paddock changed while the rides were being read. */
+async function openFingerprint(client: BridgeClient): Promise<string> {
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
+  const serviceAddr = addrOf(ui[LAYOUT.ui.service])
+  const service = serviceAddr ? await client.dump({ addr: serviceAddr }, 1) : undefined
+  const lineAddr = addrOf(ui[LAYOUT.ui.paddock])
+  const line = lineAddr ? await client.dump({ addr: lineAddr }, 3) : undefined
+  return `${String(service?.[LAYOUT.service.openPaddock])}|${listItems(line?.[LAYOUT.line.list]).map(addrOf).join(',')}`
+}
+
+/**
+ * One read of the game, checked against a paddock switch in the middle of it (the player browsing
+ * the enclos, or the client still swapping the list in): the open paddock and its list are read
+ * again at the end, and a read where they changed is done again. Torn twice, the open paddock's
+ * rides are left out (as if it were closed) rather than filed under the wrong enclos — a torn read
+ * once filed enclos 2's ten mounts under enclos 3, and the wave then switched enclos 2's bars off.
+ */
 export async function readBridgeState(client: BridgeClient): Promise<BridgeState> {
+  for (let attempt = 0; ; attempt++) {
+    const read = await readBridgeStateOnce(client)
+    if (read.fingerprint === (await openFingerprint(client))) return read.state
+    if (attempt >= 1) {
+      const open = new Set(read.openUuids)
+      // A ride the stable line lists too is in the stable (its own line flag said so): kept.
+      const rides = read.state.rides.filter((r) => !(open.has(r.uuid) && r.location.kind === 'paddock'))
+      return { ...read.state, rides, openPaddock: null }
+    }
+  }
+}
+
+async function readBridgeStateOnce(
+  client: BridgeClient
+): Promise<{ state: BridgeState; fingerprint: string; openUuids: string[] }> {
   const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   const U = LAYOUT.ui
 
@@ -312,6 +345,7 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
   const paddockLineAddr = addrOf(ui[U.paddock])
   const paddockLine = paddockLineAddr ? await client.dump({ addr: paddockLineAddr }, 3) : undefined
   const openRideRefs = listItems(paddockLine?.[LAYOUT.line.list])
+  const fingerprint = `${String(service?.[LAYOUT.service.openPaddock])}|${openRideRefs.map(addrOf).join(',')}`
   {
     for (const r of openRideRefs) {
       const a = addrOf(r)
@@ -340,11 +374,15 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
     if (!seen.has(uuid)) rides.push(await readRide(client, a, () => true, openIndex, false))
 
   return {
-    rides,
-    openPaddock,
-    paddocks,
-    ...(paddockCounts ? { paddockCounts } : {}),
-    readAt: Date.now()
+    state: {
+      rides,
+      openPaddock,
+      paddocks,
+      ...(paddockCounts ? { paddockCounts } : {}),
+      readAt: Date.now()
+    },
+    fingerprint,
+    openUuids: [...openUuids.keys()]
   }
 }
 
@@ -715,7 +753,10 @@ export async function setFocus(
   const isOn = new Set((state.openPaddock?.checked ?? []).map((k) => k + 1))
   const ordered = [...clicks.filter((c) => isOn.has(c)), ...clicks.filter((c) => !isOn.has(c))]
   for (const gauge of ordered) {
-    const before = JSON.stringify((await readOpenBars(client))?.checked ?? [])
+    const now0 = await readOpenBars(client)
+    // Another paddock opened since (the player browsing the enclos): the click would land there.
+    if (now0?.index !== paddock) return { ok: false, error: `paddock ${paddock} no longer open (open: ${now0?.index})`, calls }
+    const before = JSON.stringify(now0.checked)
     const r = await client.rpc({
       cmd: 'call',
       klass: g.klass,

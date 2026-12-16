@@ -5,7 +5,7 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer, Option } from 'effect'
 import { describe } from 'vitest'
-import { focusIsAt, LAYOUT, locate, planFocus, planMove, rideIsAt } from '../packages/live/src/bridge.js'
+import { focusIsAt, LAYOUT, locate, planFocus, planMove, readBridgeState, rideIsAt } from '../packages/live/src/bridge.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -192,5 +192,41 @@ describe('locate', () => {
     const found = await locate(client, 'new-ride')
     expect(found.where.inOpenPaddock).toBe(true)
     expect(found.ride?.addr).toBe('0xa')
+  })
+})
+
+describe('readBridgeState', () => {
+  // The player switches paddock while the rides are read: the open index the read started with no
+  // longer matches the end of the read.
+  const U = '11111111-2222-3333-4444-555555555555'
+  const S = '66666666-7777-8888-9999-000000000000'
+  const line = (addrs: string[]) => ({ [LAYOUT.line.list]: { _size: addrs.length, _items: { items: addrs.map((a) => ({ $addr: a })) } } })
+  const ride = (uuid: string, flag: number) => ({ [LAYOUT.ride.uuid]: uuid, [LAYOUT.ride.name]: 'x', [LAYOUT.ride.fertile]: true, [LAYOUT.ride.line]: flag })
+  const fake = (openSeq: number[]) => {
+    let n = 0
+    const objects: Record<string, Record<string, unknown>> = {
+      '0xui': { [LAYOUT.ui.stable]: { $addr: '0xstable' }, [LAYOUT.ui.paddock]: { $addr: '0xpaddock' }, [LAYOUT.ui.service]: { $addr: '0xsvc' } },
+      '0xstable': line(['0xs']),
+      '0xpaddock': line(['0xa']),
+      '0xa': ride(U, 1),
+      '0xs': ride(S, 0)
+    }
+    return {
+      liveInstance: async () => '0xui',
+      dump: async ({ addr }: { addr: string }) =>
+        addr === '0xsvc' ? { [LAYOUT.service.openPaddock]: openSeq[Math.min(n++, openSeq.length - 1)] } : objects[addr],
+      rpc: async () => ({ ok: true })
+    } as unknown as Parameters<typeof readBridgeState>[0]
+  }
+
+  it('reads again when the open paddock changed during the read', async () => {
+    const state = await readBridgeState(fake([2, 3, 3, 3]))
+    expect(state.rides.find((r) => r.uuid === U)?.location).toEqual({ kind: 'paddock', index: 3 })
+  })
+
+  it('leaves the open paddock out rather than file its rides under the wrong enclos', async () => {
+    const state = await readBridgeState(fake([2, 3, 2, 3]))
+    expect(state.rides.map((r) => r.uuid)).toEqual([S])
+    expect(state.openPaddock).toBeNull()
   })
 })
