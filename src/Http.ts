@@ -11,6 +11,8 @@ import {
   normalizeSpecies,
   purchasePlan,
   reconcile,
+  resolveColorOf,
+  rideOfSpecies,
   SPECIES,
   SPECIES_LIST,
   type Species,
@@ -257,13 +259,33 @@ const router2 = router1.pipe(
   )
 )
 
+
+/**
+ * Colour ids missing from the static table (a colour bred for the first time: its newborn has no
+ * name to decode yet), named from the game's family label ("Dragodinde Turquoise") when that label
+ * is exactly one known colour of the species. Without it the first Turquoise stayed unmatched and
+ * the breeding run waited on it for good.
+ */
+const learnColourIds = (species: Species, state: BridgeState): ReadonlyMap<number, string> => {
+  const label = SPECIES[species].label
+  const out = new Map<number, string>()
+  for (const r of state.rides) {
+    if (colourIdToName(species, r.colourId) !== undefined || !rideOfSpecies(r, label)) continue
+    const name = resolveColorOf(species, r.family.slice(label.length).trim())
+    if (name) out.set(r.colourId, name)
+  }
+  return out
+}
+
 /** Fold reconcile events into the store one at a time, refreshing the live state after every
  *  event that changed something (later events must see rows earlier ones created). Shared by the
  *  packet ingest and the bridge ingest so there is exactly one reconcile path. */
 const reconcileEvents = (
   species: Species,
   events: ReadonlyArray<LiveEvent>,
-  calibration?: LiveCalibration
+  calibration?: LiveCalibration,
+  /** Colour ids the static table lacks, named from the game's own family label this read. */
+  learned?: ReadonlyMap<number, string>
 ) =>
   Effect.gen(function* () {
     const repo = yield* Repo
@@ -276,7 +298,7 @@ const reconcileEvents = (
     const unmapped: unknown[] = []
     const applied = { patches: 0, created: 0, sterilised: 0 }
     for (const event of events) {
-      const res = reconcile(state, species, event, Date.now(), (id) => colourIdToName(species, id))
+      const res = reconcile(state, species, event, Date.now(), (id) => colourIdToName(species, id) ?? (id === undefined ? undefined : learned?.get(id)))
       unmatched.push(...res.unmatched)
       deviations.push(...res.deviations)
       unmapped.push(...res.unmapped)
@@ -408,7 +430,7 @@ const router3 = router2.pipe(
         barsOf,
         renaming
       })
-      const result = yield* reconcileEvents(species, events, BRIDGE_CALIBRATION)
+      const result = yield* reconcileEvents(species, events, BRIDGE_CALIBRATION, learnColourIds(species, state))
       // A name off the convention is renamed back in the game. The expected name is rebuilt from
       // the facts just stored (the game's own colour, sex and parent colours, plus the app's
       // keeper flag), so a stale row never pushes a wrong name. One rename at a time per mount,

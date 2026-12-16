@@ -10,6 +10,7 @@ import type { Species } from '@dd/core'
 export const DRAGODINDE_COLOUR_IDS: Readonly<Record<number, string>> = {
   3: 'Ebène',
   10: 'Rousse',
+  15: 'Turquoise', // 2026-12-16: first Turquoise bred (family "Dragodinde Turquoise", parents 53 × 76)
   16: 'Ivoire',
   17: 'Indigo',
   18: 'Dorée',
