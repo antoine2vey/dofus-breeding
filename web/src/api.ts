@@ -124,6 +124,8 @@ export interface LiveFeed {
     /** Older form of holdSteps: breeding and cloning. */
     hold?: boolean
   } | null
+  /** The naming convention: whether the loop renames mounts, and each base colour's letter. */
+  naming?: { rename: boolean; letters: Record<string, string> }
   wave: {
     wave: { phase: string; mountIds: number[]; startedAt: number; phaseAt: number } | null
     progress: { id: number; needs: boolean; fresh: boolean }[]
@@ -226,6 +228,13 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ species, action, ...(steps ? { steps } : {}) })
     }).then((r) => json<{ cycle: LiveFeed['cycle'] }>(r)),
+  /** Turn renaming to the naming convention on or off for a species. */
+  setRename: (species: Species, rename: boolean) =>
+    fetch('/api/naming', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ species, rename })
+    }).then((r) => json<{ rename: boolean }>(r)),
   liveFeed: (species: Species) =>
     fetch(`/api/live/feed?species=${encodeURIComponent(species)}`).then((r) => json<LiveFeed>(r)),
   liveToken: () =>

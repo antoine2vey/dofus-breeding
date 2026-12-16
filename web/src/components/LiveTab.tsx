@@ -180,6 +180,18 @@ export function LiveTab({ species }: { species: Species }) {
       setBusy(false)
     }
   }
+  const setRename = async (rename: boolean) => {
+    setBusy(true)
+    try {
+      const r = await api.setRename(species, rename)
+      setFeed((f) => (f && f.naming ? { ...f, naming: { ...f.naming, rename: r.rename } } : f))
+      setError('')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
   const toggleHold = (step: CycleStep) => {
     const next = held.includes(step) ? held.filter((s) => s !== step) : [...held, step]
     return next.length ? cycle('hold', next) : cycle('release')
@@ -258,6 +270,32 @@ export function LiveTab({ species }: { species: Species }) {
             )}
           </div>
         </div>
+        {feed.naming && (
+          <div className="card">
+            <div className="card-label">Noms</div>
+            <div className="card-value lv-small">
+              {feed.naming.rename ? '● renommage auto' : '○ renommage coupé'}{' '}
+              <button className="ghost mini" disabled={busy} onClick={() => setRename(!feed.naming!.rename)}>
+                {feed.naming.rename ? 'Couper' : 'Activer'}
+              </button>
+            </div>
+            <div className="card-sub">
+              <span title="La boucle identifie les montures par leur uuid et lit couleur, sexe et parents dans le jeu : les noms ne servent qu'à les lire en jeu.">
+                format <b>couleur-[K-]sexe-gp1-gp2</b> · K = à garder · f/m
+              </span>
+              <span className="lv-legend">
+                {Object.entries(feed.naming.letters)
+                  .sort(([, a], [, b]) => a.localeCompare(b))
+                  .map(([colour, letter]) => (
+                    <span key={letter}>
+                      <b>{letter}</b> {colour}
+                    </span>
+                  ))}
+              </span>
+              <span className="muted">bicolore = 2 lettres dans l'ordre du nom (ip = Indigo et Pourpre)</span>
+            </div>
+          </div>
+        )}
         <div className="card">
           <div className="card-label">Vague</div>
           <div className="card-value lv-small">{wave ? PHASE_LABEL[wave.phase] ?? wave.phase : 'aucune'}</div>

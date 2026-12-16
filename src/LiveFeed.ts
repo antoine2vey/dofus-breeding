@@ -8,7 +8,7 @@
 //   herd     enclos (bars, focus, occupants) and every mount still in the game
 //   logs     the tails of the companion and backend logs (DD_LIVE_LOG_DIR, set by live-stack.ps1)
 
-import type { BridgeState, Species } from '@dd/core'
+import { type BridgeState, lettersOf, type Species } from '@dd/core'
 import { Effect } from 'effect'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -121,6 +121,8 @@ export const liveFeed = (species: Species) =>
       bridge: lastBridge.get(`${uid}:${species}`) ?? null,
       reads,
       cycle: yield* cycleStatus(species),
+      // The naming convention: whether the loop renames mounts, and the colour letters to read them.
+      naming: { rename: (yield* repo.getSpeciesConfig)[species].rename, letters: lettersOf(species) },
       wave: yield* waveStatus(species),
       breeding: yield* breedingStatus(species),
       cloning: yield* cloningStatus(species),

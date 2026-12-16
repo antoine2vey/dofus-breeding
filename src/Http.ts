@@ -368,6 +368,20 @@ const router3 = router2.pipe(
       return HttpServerResponse.unsafeJson({ error: 'action must be start, stop, hold or release' }, { status: 400 })
     })
   ),
+  // Renaming to the naming convention: on or off for a species.
+  HttpRouter.post(
+    '/api/naming',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const body = (yield* readBody) as { species?: string; rename?: unknown }
+      const species = normalizeSpecies(body.species)
+      if (typeof body.rename !== 'boolean')
+        return HttpServerResponse.unsafeJson({ error: 'rename must be true or false' }, { status: 400 })
+      const cfg = yield* repo.getSpeciesConfig
+      yield* repo.setSpeciesConfig({ ...cfg, [species]: { ...cfg[species], rename: body.rename } })
+      return HttpServerResponse.unsafeJson({ rename: (yield* repo.getSpeciesConfig)[species].rename })
+    })
+  ),
   HttpRouter.get(
     '/api/breeding',
     Effect.gen(function* () {
@@ -435,8 +449,9 @@ const router3 = router2.pipe(
       // the facts just stored (the game's own colour, sex and parent colours, plus the app's
       // keeper flag), so a stale row never pushes a wrong name. One rename at a time per mount,
       // and none again for 10 minutes after one failed.
+      // Only while renaming is on for the species (the loop itself never needs the names).
       const named = result.deviations.filter((d) => d.field === 'name')
-      if (named.length) {
+      if (named.length && (yield* repo.getSpeciesConfig)[species].rename) {
         const fresh = (yield* repo.liveStateFor(species)).expectedNames
         const busy = new Set(
           open.filter((c) => c.kind === 'rename').map((c) => (JSON.parse(c.payload) as { uuid?: string }).uuid)

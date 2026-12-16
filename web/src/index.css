@@ -848,3 +848,10 @@ main.single > .pane {
   align-items: center;
   gap: 4px;
 }
+
+/* Naming legend (Live › Noms) */
+.lv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
