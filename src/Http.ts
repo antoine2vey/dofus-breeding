@@ -43,7 +43,7 @@ import {
 import { type DragoPatch, Repo } from './Repo.js'
 import { breedingStatus, runBreeding, startBreeding, stopBreeding } from './Breeding.js'
 import { cloningStatus, runCloning, startCloning, stopCloning } from './Cloning.js'
-import { cycleStatus, runCycle, startCycle, stopCycle } from './Cycle.js'
+import { cycleStatus, holdCycle, runCycle, startCycle, stopCycle } from './Cycle.js'
 import { observeRides, runWave, wavePlan } from './Pipeline.js'
 import { liveFeed, rememberBridge } from './LiveFeed.js'
 import { requireUserId, withUser } from './tenant.js'
@@ -331,7 +331,9 @@ const router3 = router2.pipe(
         yield* stopCycle(species)
         return HttpServerResponse.unsafeJson({ cycle: yield* cycleStatus(species) })
       }
-      return HttpServerResponse.unsafeJson({ error: 'action must be start or stop' }, { status: 400 })
+      if (body.action === 'hold' || body.action === 'release')
+        return HttpServerResponse.unsafeJson({ cycle: yield* holdCycle(species, body.action === 'hold') })
+      return HttpServerResponse.unsafeJson({ error: 'action must be start, stop, hold or release' }, { status: 400 })
     })
   ),
   HttpRouter.get(

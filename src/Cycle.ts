@@ -17,6 +17,9 @@ export interface CycleState {
   readonly last?: { readonly step: CycleStep; readonly productive?: boolean; readonly at: number }
   /** Steps started so far, for the app. */
   readonly rounds: number
+  /** Hold before breeding and cloning: the wave still runs, but a breeding or cloning run is not
+   *  started (its parents are not withdrawn either) until released, so its picks can be checked. */
+  readonly hold?: boolean
 }
 
 export const startCycle = (species: Species) =>
@@ -32,6 +35,17 @@ export const stopCycle = (species: Species) =>
     const repo = yield* Repo
     const prev = (yield* repo.getCycle(species)) as CycleState | null
     if (prev) yield* repo.setCycle(species, { ...prev, on: false, message: 'stopped' })
+  })
+
+/** Hold (or release) the autopilot before its next breeding or cloning run. */
+export const holdCycle = (species: Species, hold: boolean) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const prev = (yield* repo.getCycle(species)) as CycleState | null
+    if (!prev) return null
+    const next: CycleState = { ...prev, hold, message: hold ? 'hold before breeding and cloning' : 'released' }
+    yield* repo.setCycle(species, next)
+    return next
   })
 
 export const cycleStatus = (species: Species) =>
@@ -92,6 +106,25 @@ export const runCycle = (species: Species, openCommands: number) =>
       yield* save({ ...state, ...(last ? { last } : {}), on: false, message: `cycle over: ${decision.why}` })
       yield* Effect.logInfo(`cycle ${species}: over after ${state.rounds} step(s): ${decision.why}`)
       return decision
+    }
+    if (state.hold && (decision.step === 'breed' || decision.step === 'clone')) {
+      const bp = choice.pick
+      const cp = clone.pick
+      const withdraw = decision.step === 'breed' ? choice.withdraw : clone.withdraw
+      const what =
+        decision.step === 'breed' && bp
+          ? `${bp.a} × ${bp.b} → ${bp.intended}${bp.sex ? ` (${bp.sex === 'F' ? '♀' : '♂'})` : ''}`
+          : decision.step === 'clone' && cp
+            ? `${cp.a} + ${cp.b} → ${cp.color}`
+            : withdraw
+              ? `take back ${withdraw.join(', ')} first`
+              : '—'
+      const why = `held: would start the ${decision.step === 'breed' ? 'breeding' : 'cloning'} run, first ${what}`
+      if (state.message !== why || last !== state.last) {
+        yield* save({ ...state, ...(last ? { last } : {}), message: why })
+        yield* Effect.logInfo(`cycle ${species}: ${why}`)
+      }
+      return null
     }
     const now = Date.now()
     if (decision.step === 'breed') {

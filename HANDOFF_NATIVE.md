@@ -553,6 +553,10 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
 - **Autopilot** (`src/Cycle.ts`, `cycleNext` in core, `POST/GET /api/cycle`, stored in
   `pipeline_cycle`): raise wave → (wave done, members out) breeding run → cloning run → new raise
   wave (calm/serenity− first) → … A step that achieved nothing is not restarted straight away.
+  `POST /api/cycle {"action":"hold"}` (or `"release"`): the wave still runs, but the autopilot
+  does not start a breeding or cloning run (nor withdraw its parents); the cycle message shows
+  `held: would start the breeding run, first A × B → C (♀)` so the picks can be checked first.
+  A failed refuel retries after 1 min (the retry re-reads the bars, so it never pays twice).
 
 ### 4j. Inactivity ("Vous êtes en état inactif") — keep-alive (2026-12-15)
 
