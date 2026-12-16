@@ -22,7 +22,7 @@ import {
   waveStep
 } from '@dd/core'
 import { Effect } from 'effect'
-import type { Mount } from './domain.js'
+import { type Mount, PARENT_LEVEL } from './domain.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -111,7 +111,7 @@ export const wavePlan = (species: Species, opts: { targetGen?: number; level?: n
         count: Number(e.gameId) > 0 ? 0 : e.mounts.length
       })),
       targetGen: opts.targetGen ?? 10,
-      level: opts.level ?? 60,
+      level: opts.level ?? PARENT_LEVEL,
       optimakina: false,
       achievements: yield* repo.getAchievements(species)
     })

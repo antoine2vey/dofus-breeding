@@ -35,6 +35,7 @@ import {
   MAX_DRAGODINDES,
   MAX_ENCLOS,
   MAX_FOCUS,
+  PARENT_LEVEL,
   SERENITY_GOAL,
   SERENITY_MAX,
   SERENITY_MIN,
@@ -609,7 +610,7 @@ const router4 = router3.pipe(
       const plan = purchasePlan(species, {
         mounts: herd.map((m) => ({ color: m.color, sex: m.sex, status: m.status, keeper: m.keeper })),
         achievements: yield* repo.getAchievements(species),
-        level: 60,
+        level: PARENT_LEVEL,
         optimakina: false
       })
       // Gen-1 captures, as the next wave sees the enclos (bound ones empty): the plan's required
@@ -625,7 +626,7 @@ const router4 = router3.pipe(
         fill: wave.nextStep.fillCaptures,
         where: SPECIES[species].capture
       }
-      return HttpServerResponse.unsafeJson({ species, level: 60, optimakina: false, ...plan, enclosFill: fill })
+      return HttpServerResponse.unsafeJson({ species, level: PARENT_LEVEL, optimakina: false, ...plan, enclosFill: fill })
     })
   ),
   // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false;

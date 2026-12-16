@@ -618,7 +618,7 @@ and the LiveBar pill are gone. The header's settings button for the agent token 
 Plans only the current step: the lowest gen with a colour neither owned nor succès-unlocked. Each
 option cuts the recipe tree at a depth (0 = buy the colour, 1 = its parents, … , "sans achat");
 above the cut it breeds, at the cut it buys, gen-1 bases are captured. Usable stock goes first;
-crosses use `crossOdds` (parents' parents = recipe parents) at the autopilot's level 60 without
+crosses use `crossOdds` (parents' parents = recipe parents) at the autopilot's parent level (`PARENT_LEVEL` = 39, src/domain.ts: the herd breeds at ~39) without
 optimakina; misses and clonage (`freshForUses`) are counted; bought mounts get the sex that pairs
 them with their partner. Display only: nothing is bought from code.
 

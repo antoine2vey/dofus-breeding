@@ -4,6 +4,10 @@ import { type ReproStatus, SPECIES, type Species } from '@dd/core'
 
 export type { ReproStatus, Species }
 
+/** The parents' level the engine plans with: the herd breeds at about level 39 (the cross's
+ *  target-gen chance grows with the parents' levels), not the 60 it assumed before. */
+export const PARENT_LEVEL = 39
+
 export const STAT_MAX = 20000 // endurance / maturite / amour cap
 export const SERENITY_MIN = -5000 // serenity scale / clamp range
 export const SERENITY_MAX = 5000

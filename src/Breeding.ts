@@ -9,7 +9,7 @@
 
 import { assistantPlan, breedPairKey, type BreedMount, pickBreed, pickClone, type Species } from '@dd/core'
 import { Effect } from 'effect'
-import type { Mount } from './domain.js'
+import { type Mount, PARENT_LEVEL } from './domain.js'
 import { seenAt } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
@@ -83,7 +83,7 @@ export const planNow = (
       })),
       enclos: enclos.map((e) => ({ id: e.id, name: e.name, focus: [...e.focus], count: e.mounts.length })),
       targetGen: 10,
-      level: 60,
+      level: PARENT_LEVEL,
       optimakina: false,
       // An Animakina on every cross: the planner picks each child's sex (the companion falls back
       // to a random sex when the game has none to use or refuses it for that cross).
