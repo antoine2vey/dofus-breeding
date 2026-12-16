@@ -197,9 +197,12 @@ export const waveStatus = (species: Species) =>
     const uid = yield* requireUserId
     const wave = yield* repo.getWave(species)
     const step = lastStep.get(`${uid}:${species}`)
+    // The step is only recomputed when no game command is in flight, so while a wave's moves run
+    // its enclosIds are the ones from before them: take each member's place from the database.
+    const placeOf = new Map((yield* repo.herd).map((m) => [m.id, m.enclosId]))
     return {
       wave,
-      progress: step?.progress ?? [],
+      progress: (step?.progress ?? []).map((p) => ({ ...p, enclosId: placeOf.get(p.id) ?? null })),
       waiting:
         step?.waiting ??
         (wave && wave.phase !== 'done' && !step
