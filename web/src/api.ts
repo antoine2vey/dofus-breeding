@@ -84,6 +84,15 @@ export interface PurchasePlan {
   total: number
   missing: string[]
   options: PurchaseOption[]
+  /** Gen-1 captures to fill the enclos for the next wave (core assistantPlan nextStep). */
+  enclosFill: {
+    capacity: number
+    raised: number
+    idleSlots: number
+    required: { color: string; count: number }[]
+    fill: { color: string; count: number }[]
+    where: { label: string; location: string; item: string }
+  }
 }
 
 export interface LiveFeed {

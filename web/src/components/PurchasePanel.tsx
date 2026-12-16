@@ -20,10 +20,55 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
 
   if (error) return <div className="pane">Erreur : {error}</div>
   if (!plan) return <div className="pane">Calcul…</div>
+  const fill = plan.enclosFill
+  const caught = [...fill.required, ...fill.fill]
+  const nCaught = caught.reduce((n, c) => n + c.count, 0)
+  const capturesCard = (
+    <div className="card buy-card" style={{ marginBottom: 12 }}>
+      <div className="buy-head">
+        <b>🪤 Gen 1 à capturer pour remplir les enclos</b>
+        <span className="muted small">
+          {fill.raised}/{fill.capacity} places prises par ton stock · {fill.idleSlots} libre
+          {fill.idleSlots > 1 ? 's' : ''}
+        </span>
+      </div>
+      {caught.length === 0 ? (
+        <div className="muted small">
+          {fill.idleSlots === 0 ? 'Les enclos sont pleins avec ton stock : aucune capture.' : 'Aucune capture utile au plan.'}
+        </div>
+      ) : (
+        <>
+          {fill.required.map((c) => (
+            <div key={'r' + c.color} className="buy-row">
+              <span>
+                <b>{c.count}×</b> {c.color} <span className="muted small">gen 1</span>
+              </span>
+              <span className="small">requis par le plan</span>
+            </div>
+          ))}
+          {fill.fill.map((c) => (
+            <div key={'f' + c.color} className="buy-row">
+              <span>
+                <b>{c.count}×</b> {c.color} <span className="muted small">gen 1</span>
+              </span>
+              <span className="muted small">remplissage</span>
+            </div>
+          ))}
+          <div className="muted small" style={{ marginTop: 6 }}>
+            {fill.where.label} · {fill.where.location} · {fill.where.item}
+            {fill.idleSlots - nCaught > 0 &&
+              ` · ${fill.idleSlots - nCaught} place(s) resteront vides : le plan ne peut pas utiliser plus de captures`}
+          </div>
+        </>
+      )}
+    </div>
+  )
+
   if (plan.gen === null)
     return (
       <div className="pane planner">
         <h2>🛒 Acheter</h2>
+        {capturesCard}
         <p>Toutes les couleurs sont obtenues : rien à acheter.</p>
       </div>
     )
@@ -37,8 +82,9 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
           manque <b>{plan.missing.join(', ')}</b>
         </span>
       </div>
+      {capturesCard}
       <p className="plan-note muted" style={{ marginTop: 0 }}>
-        Seule l'étape en cours est calculée. Chaque option coupe l'arbre à une profondeur : au-dessus
+        Achats — seule l'étape en cours est calculée. Chaque option coupe l'arbre à une profondeur : au-dessus
         on fait reproduire, à la coupe on achète, les gen 1 se capturent. Ton stock utilisable (ni
         stérile ni keeper) passe en premier. Croisements comptés au niveau {plan.level} des parents
         {plan.optimakina ? ' avec optimakina' : ', sans optimakina'} (comme le pilote auto), échecs

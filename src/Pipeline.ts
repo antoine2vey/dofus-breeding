@@ -85,12 +85,13 @@ const context = (species: Species) =>
     return { repo, uid, enclos, herd, waveEnclos, mounts: toWaveMounts(uid, herd) }
   })
 
-/** Start a wave with the planner's picks (its next step's raise list, in its order). */
-export const startWave = (species: Species, opts: { targetGen?: number; level?: number } = {}) =>
+/** The planner as the next wave sees it: the bound enclos empty, everything in them back in the
+ *  étable, so its raise list (and the captures that fill what that list leaves) cover every slot. */
+export const wavePlan = (species: Species, opts: { targetGen?: number; level?: number } = {}) =>
   Effect.gen(function* () {
-    const { repo, uid, enclos, herd, waveEnclos, mounts } = yield* context(species)
+    const { repo, enclos, herd } = yield* context(species)
     const bound = new Set(enclos.filter((e) => Number(e.gameId) > 0).map((e) => e.id))
-    const plan = assistantPlan(species, {
+    return assistantPlan(species, {
       mounts: herd.map((m) => ({
         id: m.id,
         name: m.name,
@@ -114,6 +115,13 @@ export const startWave = (species: Species, opts: { targetGen?: number; level?: 
       optimakina: false,
       achievements: yield* repo.getAchievements(species)
     })
+  })
+
+/** Start a wave with the planner's picks (its next step's raise list, in its order). */
+export const startWave = (species: Species, opts: { targetGen?: number; level?: number } = {}) =>
+  Effect.gen(function* () {
+    const { repo, uid, waveEnclos, mounts } = yield* context(species)
+    const plan = yield* wavePlan(species, opts)
     const pickIds = plan.nextStep.raise.flatMap((r) => r.mountIds)
     const byId = new Map(mounts.map((m) => [m.id, m]))
     const picks = pickIds.map((id) => byId.get(id)).filter((m): m is WaveMount => !!m)

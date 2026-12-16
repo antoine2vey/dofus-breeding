@@ -44,7 +44,7 @@ import { type DragoPatch, Repo } from './Repo.js'
 import { breedingStatus, runBreeding, startBreeding, stopBreeding } from './Breeding.js'
 import { cloningStatus, runCloning, startCloning, stopCloning } from './Cloning.js'
 import { cycleStatus, runCycle, startCycle, stopCycle } from './Cycle.js'
-import { observeRides, runWave } from './Pipeline.js'
+import { observeRides, runWave, wavePlan } from './Pipeline.js'
 import { liveFeed, rememberBridge } from './LiveFeed.js'
 import { requireUserId, withUser } from './tenant.js'
 
@@ -601,7 +601,20 @@ const router4 = router3.pipe(
         level: 60,
         optimakina: false
       })
-      return HttpServerResponse.unsafeJson({ species, level: 60, optimakina: false, ...plan })
+      // Gen-1 captures, as the next wave sees the enclos (bound ones empty): the plan's required
+      // captures, then the ones that fill the slots its raise list leaves (core nextStep).
+      const wave = yield* wavePlan(species)
+      const enclos = (yield* repo.all).filter((e) => Number(e.gameId) > 0)
+      const raised = wave.nextStep.raise.reduce((n, r) => n + r.mountIds.length, 0)
+      const fill = {
+        capacity: enclos.length * 10,
+        raised,
+        idleSlots: wave.nextStep.idleSlots,
+        required: wave.nextStep.capture,
+        fill: wave.nextStep.fillCaptures,
+        where: SPECIES[species].capture
+      }
+      return HttpServerResponse.unsafeJson({ species, level: 60, optimakina: false, ...plan, enclosFill: fill })
     })
   ),
   // Delete the "gone" rows the game has proven are no longer in it (dry run unless dryRun: false;
