@@ -135,15 +135,20 @@ export const runBreeding = (
     if (q.waveRunning) return hold('a raising wave is running: waiting')
     if (q.open.length) return hold(`${q.open.length} game command(s) still running: waiting`)
 
-    // Count this run's results; a failed pair is not asked again in it.
-    const skip = new Set(run.skip)
+    // Count this run's results; a pair that failed twice is not asked again in it. Once is not
+    // enough: the first cross after a run of moves was refused (the window stayed empty, state 0)
+    // with both parents ready, and the pair — a gen-7 recipe — was lost for the whole run.
+    const failures = new Map<string, number>()
     let bred = 0
     for (const c of q.recent) {
       const p = JSON.parse(c.payload) as { aId?: number; bId?: number }
       if (c.state === 'done') bred++
-      else if (c.state === 'failed' && !c.last_error?.startsWith('expired') && typeof p.aId === 'number' && typeof p.bId === 'number')
-        skip.add(breedPairKey(p.aId, p.bId))
+      else if (c.state === 'failed' && !c.last_error?.startsWith('expired') && typeof p.aId === 'number' && typeof p.bId === 'number') {
+        const k = breedPairKey(p.aId, p.bId)
+        failures.set(k, (failures.get(k) ?? 0) + 1)
+      }
     }
+    const skip = new Set([...failures].filter(([, n]) => n >= 2).map(([k]) => k))
     const last = q.recent[0]
     // An Animakina cross must give the sex asked; otherwise the switch mapping is wrong and every
     // later child would be the wrong sex: stop the run and say so.
