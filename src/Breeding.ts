@@ -153,8 +153,11 @@ export const runBreeding = (
     // An Animakina cross must give the sex asked; otherwise the switch mapping is wrong and every
     // later child would be the wrong sex: stop the run and say so.
     if (last?.state === 'done' && last.result) {
-      const r = JSON.parse(last.result) as { asked?: string; makina?: { sex?: string } | null; sexes?: unknown[] }
-      if (r.asked && r.makina?.sex && Array.isArray(r.sexes) && r.sexes.length && r.sexes[0] !== r.asked) {
+      const r = JSON.parse(last.result) as { asked?: string; makina?: unknown; sexes?: unknown[] }
+      // The makina note is one object, or a list when an Optimakina was refused before the Animakina.
+      const notes = (Array.isArray(r.makina) ? r.makina : [r.makina]) as Array<{ sex?: string } | null>
+      const sexSet = notes.some((n) => typeof n?.sex === 'string')
+      if (r.asked && sexSet && Array.isArray(r.sexes) && r.sexes.length && r.sexes[0] !== r.asked) {
         const why = `animakina: asked ${r.asked}, the game gave ${String(r.sexes[0])} — sex switch mapping is wrong, run stopped`
         runs.set(key, { ...run, on: false, bred, skip: [...skip], message: why, halted: why })
         yield* Effect.logError(`breeding ${species}: animakina sex mismatch (asked ${r.asked}, got ${String(r.sexes[0])}): run stopped`)

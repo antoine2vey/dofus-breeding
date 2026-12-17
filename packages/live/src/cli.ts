@@ -13,6 +13,9 @@
 //   --bridge --execute --refuel     also refuel: a bar read at or below --refuel-at (140000) is filled
 //                                   back to --refuel-to (180000) with the extracts carried, cheapest
 //                                   cap first. Spends items. Closed paddocks are seen through --survey.
+//   --bridge --execute --optimakina  put an Optimakina (+20% target generation) on every cross while
+//                                   the inventory has one the game accepts; the Animakina (sex) after.
+//                                   Spends items.
 
 import { type FuelKey, readIsComplete } from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
@@ -64,6 +67,8 @@ const surveyMs = Number(opt('survey', '600000'))
 const barSurveyMs = Number(opt('bar-survey', '60000'))
 const execute = flag('execute')
 const refuel = flag('refuel')
+// An Optimakina on every cross while the inventory has one the game accepts (else the Animakina).
+const optimakina = flag('optimakina')
 const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
 const refuelTo = Number(opt('refuel-to', String(REFUEL_TO)))
 const injectWith = opt('inject', process.env.DD_BRIDGE_HOST ?? '')
@@ -109,7 +114,8 @@ const runBridge = async () => {
   console.log(
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
       (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only') +
-      (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '')
+      (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '') +
+      (execute && optimakina ? ' · Optimakina on every cross' : '')
   )
   // Whatever is queued was planned before this companion could see the game: expire it, and let
   // the wave re-plan from the first read. Same again each time the bridge comes back.
@@ -187,10 +193,10 @@ const runBridge = async () => {
         run: async () => {
           try {
             before = new Set((await readBridgeState(client)).rides.map((r) => r.uuid))
-            const out = await breedRides(client, a, b, { dryRun, ...(sex ? { sex } : {}) })
+            const out = await breedRides(client, a, b, { dryRun, optimakina, ...(sex ? { sex } : {}) })
             makina = out.makina
             if (out.result) console.log(`  mating result: ${JSON.stringify(out.result)}`)
-            if (out.makina !== undefined) console.log(`  animakina: ${JSON.stringify(out.makina)}`)
+            if (out.makina !== undefined) console.log(`  makina: ${JSON.stringify(out.makina)}`)
             return out
           } catch (err) {
             return { ok: false, error: (err as Error).message, calls: [] }

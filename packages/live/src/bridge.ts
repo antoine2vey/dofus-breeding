@@ -1058,6 +1058,8 @@ type LabCall = (act: Act, self: string, args: unknown[]) => Promise<boolean>
 type LabPrepare = (ctx: {
   readonly client: BridgeClient
   readonly self: string
+  /** Empty the slots and put the two rides back (a fresh preview, no makina). False if refused. */
+  readonly replace: () => Promise<boolean>
   readonly call: LabCall
   readonly read: (addr: string) => Promise<Json>
 }) => Promise<{ readonly ok: boolean; readonly note?: unknown }>
@@ -1091,11 +1093,33 @@ export const ANIMAKINA = {
  *  right (checked = knob right). So checked = male. */
 export const SWITCH_CHECKED_IS: 'M' | 'F' = 'M'
 
-/** The breeding inventory's Animakina stacks (makina items with the choose-the-sex effect). */
-export async function readAnimakinas(client: BridgeClient): Promise<Array<{ entry: string; id: number; qty: number }>> {
+/**
+ * The Optimakina: the other makina kind (type 323 without effect 4069). Effect 3838 is the bonus on
+ * the target generation (value 20 = +20%, matched against the mating window on 2026-12-17: every
+ * outcome of a Dorée × Rousse L39 cross agreed with crossOdds to 0.01%). Effect 3837 is a
+ * generation number the item carries (seen 6 and 7 on Optimakinas, 8 on Animakinas); a gen-6
+ * Optimakina was taken for a gen-2 cross, so it is not an exact match. The game decides: the
+ * window's `m_isPreviewObjectUsefull` turns true once the server accepts the makina for the pair.
+ */
+export const OPTIMAKINA = { bonusEffect: 3838, genEffect: 3837 } as const
+
+export interface MakinaStack {
+  readonly entry: string
+  readonly id: number
+  readonly qty: number
+  /** Effect 3837's value (a generation), or null. */
+  readonly gen: number | null
+  /** Carries effect 4069: an Animakina. */
+  readonly sexChoice: boolean
+  /** Effect 3838's value (target-generation bonus, %), or null. */
+  readonly bonus: number | null
+}
+
+/** Every makina stack in the breeding inventory (Animakinas and Optimakinas). */
+export async function readMakinas(client: BridgeClient): Promise<MakinaStack[]> {
   const F = LAYOUT.fill
   const { list } = await breedingStorage(client)
-  const out: Array<{ entry: string; id: number; qty: number }> = []
+  const out: MakinaStack[] = []
   for (const it of listItems(await client.dump({ addr: list }, 2, 256))) {
     const entry = addrOf(it)
     if (!entry) continue
@@ -1107,11 +1131,64 @@ export async function readAnimakinas(client: BridgeClient): Promise<Array<{ entr
     const effects = addrOf(data?.[F.effects])
     if (!effects) continue
     const list8 = listItems(await client.dump({ addr: effects }, 3, 8)) as Json[]
-    if (!list8.some((e) => enumV(e?.actionId) === ANIMAKINA.chooseSexEffect)) continue
+    const value = (id: number) => {
+      const e = list8.find((x) => enumV(x?.actionId) === id)
+      return e && typeof e.value === 'number' ? e.value : null
+    }
     const qty = Number(o[F.qty]) || 0
-    if (qty > 0) out.push({ entry, id: Number(tpl.id), qty })
+    if (qty > 0)
+      out.push({
+        entry,
+        id: Number(tpl.id),
+        qty,
+        gen: value(OPTIMAKINA.genEffect),
+        sexChoice: list8.some((e) => enumV(e?.actionId) === ANIMAKINA.chooseSexEffect),
+        bonus: value(OPTIMAKINA.bonusEffect)
+      })
   }
   return out
+}
+
+/** The breeding inventory's Animakina stacks (makina items with the choose-the-sex effect). */
+export async function readAnimakinas(client: BridgeClient): Promise<Array<{ entry: string; id: number; qty: number }>> {
+  return (await readMakinas(client)).filter((m) => m.sexChoice).map(({ entry, id, qty }) => ({ entry, id, qty }))
+}
+
+/** The breeding inventory's Optimakina stacks, lowest generation first (spent first). */
+export async function readOptimakinas(client: BridgeClient): Promise<MakinaStack[]> {
+  return (await readMakinas(client))
+    .filter((m) => !m.sexChoice && (m.bonus ?? 0) > 0)
+    .sort((a, b) => (a.gen ?? 99) - (b.gen ?? 99) || a.id - b.id)
+}
+
+/**
+ * The prepare step that equips an Optimakina (+20% on the target generation; the child's sex is
+ * left to chance). Each stack is tried, lowest generation first, until the game calls one useful
+ * for this pair; between tries the slots are emptied and the rides put back, so a refused makina
+ * never stays in the slot. The usefulness flag is read only after a fresh preview showed it false.
+ */
+const optimakinaStep: LabPrepare = async ({ client, self, call, read, replace }) => {
+  const stacks = await readOptimakinas(client)
+  if (!stacks.length) return { ok: false, note: { optimakina: 'none in the inventory' } }
+  const tried: unknown[] = []
+  for (const [i, stack] of stacks.entries()) {
+    if (i > 0 && !(await replace())) return { ok: false, note: { optimakina: 'pair refused after a try', tried } }
+    let o = await read(self)
+    for (let t = 0; t < 10 && o[ANIMAKINA.useful] !== false; t++) {
+      await sleep(300)
+      o = await read(self)
+    }
+    if (o[ANIMAKINA.useful] !== false) return { ok: false, note: { optimakina: 'preview not fresh', tried } }
+    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return { ok: false, note: { optimakina: 'equip failed', tried } }
+    for (let t = 0; t < 12; t++) {
+      await sleep(500)
+      o = await read(self)
+      if (o[ANIMAKINA.useful] === true) break
+    }
+    if (o[ANIMAKINA.useful] === true) return { ok: true, note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried } }
+    tried.push({ id: stack.id, gen: stack.gen })
+  }
+  return { ok: false, note: { optimakina: 'refused by the game for this cross', tried } }
 }
 
 /** The prepare step that equips an Animakina and sets the child's sex. */
@@ -1159,7 +1236,7 @@ async function labRun(
   tab: LabTab,
   a: string,
   b: string,
-  opts: { dryRun?: boolean; waitMs?: number; prepare?: LabPrepare }
+  opts: { dryRun?: boolean; waitMs?: number; prepare?: LabPrepare | ReadonlyArray<LabPrepare> }
 ): Promise<MoveOutcome & { result?: unknown; prepared?: unknown }> {
   const calls: Array<{ what: string; result: unknown }> = []
   if (a === b) return { ok: false, error: 'same ride twice', calls }
@@ -1240,27 +1317,36 @@ async function labRun(
       return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls }
     }
 
-    // Optional step before Validate (an Animakina and the child's sex). Refused by the game: the
-    // slots are reset and the two rides put back, so the cross goes on without it.
-    let prepared: unknown
-    if (opts.prepare) {
-      const pr = await opts.prepare({ client, self, call, read })
-      prepared = pr.note
-      if (!pr.ok) {
-        if (!(await call(tab.reset, self, [null]))) return { ok: false, error: `${tab.name} reset failed`, calls, prepared }
-        await sleep(500)
-        if (!(await call(tab.setRide, self, [{ obj: la.ride.addr }]))) return { ok: false, error: 'first ride refused', calls, prepared }
-        await sleep(400)
-        if (!(await call(tab.setRide, self, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls, prepared }
-        await sleep(600)
-        o = await read(self)
-        const again = await slotRides(client, o)
-        if (stateOf(o) !== PREVIEW || !again.includes(la.ride.addr) || !again.includes(lb.ride.addr)) {
-          await call(tab.reset, self, [null])
-          return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls, prepared }
-        }
+    // Optional steps before Validate (a makina, the child's sex), tried in order until one takes.
+    // A step the game refuses: the slots are reset and the two rides put back, so the next step —
+    // or the cross itself, without a makina — starts from a clean preview.
+    const at = self
+    let replaceError: string | undefined
+    const replace = async (): Promise<boolean> => {
+      if (!(await call(tab.reset, at, [null]))) return (replaceError = `${tab.name} reset failed`), false
+      await sleep(500)
+      if (!(await call(tab.setRide, at, [{ obj: aAddr }]))) return (replaceError = 'first ride refused'), false
+      await sleep(400)
+      if (!(await call(tab.setRide, at, [{ obj: bAddr }]))) return (replaceError = 'second ride refused'), false
+      await sleep(600)
+      o = await read(at)
+      const again = await slotRides(client, o)
+      if (stateOf(o) !== PREVIEW || !again.includes(aAddr) || !again.includes(bAddr)) {
+        await call(tab.reset, at, [null])
+        replaceError = `the game refused the pair (state ${stateOf(o)})`
+        return false
       }
+      return true
     }
+    const steps = opts.prepare ? (Array.isArray(opts.prepare) ? opts.prepare : [opts.prepare as LabPrepare]) : []
+    const notes: unknown[] = []
+    for (const step of steps) {
+      const pr = await step({ client, self: at, call, read, replace })
+      notes.push(pr.note)
+      if (pr.ok) break
+      if (!(await replace())) return { ok: false, error: replaceError ?? 'replace failed', calls, prepared: notes }
+    }
+    const prepared: unknown = steps.length === 0 ? undefined : notes.length === 1 ? notes[0] : notes
 
     if (!(await call(tab.action, self, []))) return { ok: false, error: 'validate failed', calls }
     const deadline = Date.now() + (opts.waitMs ?? 30_000)
@@ -1290,12 +1376,15 @@ export async function breedRides(
   client: BridgeClient,
   a: string,
   b: string,
-  opts: { dryRun?: boolean; waitMs?: number; sex?: 'M' | 'F' } = {}
+  opts: { dryRun?: boolean; waitMs?: number; sex?: 'M' | 'F'; optimakina?: boolean } = {}
 ): Promise<BreedOutcome> {
+  // An Optimakina first when allowed (only one makina per cross: +20% on the target generation
+  // beats picking the sex); the Animakina when none is left or the game refuses them all.
+  const prepare: LabPrepare[] = [...(opts.optimakina ? [optimakinaStep] : []), ...(opts.sex ? [animakinaStep(opts.sex)] : [])]
   const r = await labRun(client, MATING_TAB, a, b, {
     ...(opts.dryRun ? { dryRun: true } : {}),
     ...(opts.waitMs ? { waitMs: opts.waitMs } : {}),
-    ...(opts.sex ? { prepare: animakinaStep(opts.sex) } : {})
+    ...(prepare.length ? { prepare } : {})
   })
   return {
     ok: r.ok,
