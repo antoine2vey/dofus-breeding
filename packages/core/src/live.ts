@@ -342,6 +342,10 @@ export function reconcile(
    *   XP never goes down, so an old row pairs only with a new one at or above it;
    * - in a partial read a candidate may just sit in a paddock we did not see: an unknown uuid that
    *   still has one is held back (unmatched) until a whole-herd read settles it.
+   * - twins (same name, colour, sex, level and XP: fresh unnamed captures) pair by their gauges:
+   *   endurance, maturité and amour do not move while the game is closed, so a raised mount is
+   *   never swapped with an unraised twin (2026-12-17: five built captures were swapped with five
+   *   from the étable after a restart, and the wave pulled them out of their enclos).
    * Only an unknown uuid with no candidate left is inserted.
    */
   const relinkPlan = new Map<string, LiveMount>()
@@ -369,6 +373,15 @@ export function reconcile(
     const known = (n: number | null | undefined): n is number => typeof n === 'number'
     const rank = (a: { level?: number | null; xp?: number | null }) =>
       (known(a.level) ? a.level : -1) * 1e12 + (known(a.xp) ? a.xp : -1)
+    // How far a row's last gauges are from what the game shows now (lower = likelier the same).
+    const gaugeGap = (m: ObservedMount, o: LiveMount) => {
+      const now = statsFrom(o.stats, m.gauges, m.serenity, calib).stats
+      return (
+        Math.abs(now.endurance - o.stats.endurance) +
+        Math.abs(now.maturite - o.stats.maturite) +
+        Math.abs(now.amour - o.stats.amour)
+      )
+    }
     for (const [key, news] of fresh) {
       let left = olds.get(key) ?? []
       if (!left.length) continue
@@ -377,28 +390,36 @@ export function reconcile(
         const same = left.filter(
           (o) => known(m.level) && known(m.xp) && o.level === m.level && o.xp === m.xp
         )
-        if (same.length === 1) {
-          relinkPlan.set(m.uuid, same[0])
-          left = left.filter((o) => o !== same[0])
+        // Twins: the one whose gauges match, when exactly one does.
+        const twin = same.length > 1 ? same.filter((o) => gaugeGap(m, o) === 0) : same
+        if (twin.length === 1) {
+          relinkPlan.set(m.uuid, twin[0])
+          left = left.filter((o) => o !== twin[0])
         } else rest.push(m)
       }
       if (complete) {
-        rest = [...rest].sort((a, b) => rank(a) - rank(b))
-        const unpaired: ObservedMount[] = []
-        for (const m of rest) {
-          const fits = left
-            .filter((o) =>
+        // Every allowed pair (XP never goes down), closest gauges first, then the lowest rank.
+        const lone = left.length === 1 && rest.length === 1
+        const pairs: Array<{ m: ObservedMount; o: LiveMount; gap: number }> = []
+        for (const m of rest)
+          for (const o of left)
+            if (
               known(m.level) && known(m.xp) && known(o.level) && known(o.xp)
                 ? o.level <= m.level && o.xp <= m.xp
-                : left.length === 1 && rest.length === 1
+                : lone
             )
-            .sort((a, b) => rank(a) - rank(b))
-          if (fits[0]) {
-            relinkPlan.set(m.uuid, fits[0])
-            left = left.filter((o) => o !== fits[0])
-          } else unpaired.push(m)
+              pairs.push({ m, o, gap: gaugeGap(m, o) })
+        pairs.sort((a, b) => a.gap - b.gap || rank(a.m) - rank(b.m) || rank(a.o) - rank(b.o))
+        const usedM = new Set<ObservedMount>()
+        const usedO = new Set<LiveMount>()
+        for (const p of pairs) {
+          if (usedM.has(p.m) || usedO.has(p.o)) continue
+          usedM.add(p.m)
+          usedO.add(p.o)
+          relinkPlan.set(p.m.uuid, p.o)
         }
-        rest = unpaired
+        left = left.filter((o) => !usedO.has(o))
+        rest = rest.filter((m) => !usedM.has(m))
       } else if (left.length) {
         for (const m of rest) heldBack.add(m.uuid)
       }

@@ -422,6 +422,30 @@ describe('bridge ingest: a re-issued uuid never becomes a duplicate row', () => 
     )
   )
 
+  it.effect('unnamed twins re-issued together keep their own rows: paired by gauges', () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = ingestWith(repo)
+        // Two fresh captures alike in name, colour, sex, level and XP; one was raised in an enclos.
+        const raised = ride({ uuid: 'c1', name: '', level: 1, xp: 0, gauges: FULL })
+        const fresh = ride({ uuid: 'c2', name: '', level: 1, xp: 0 })
+        // (twice: the first read inserts the rows, the next one records their gauges)
+        for (let i = 0; i < 2; i++) yield* ingest(state({ rides: [raised, fresh], paddockCounts: empty }))
+        const before = yield* ids(repo)
+        // Game restarted: both re-issued, listed in the other order.
+        const again = [
+          { ...fresh, uuid: 'd2' },
+          { ...raised, uuid: 'd1' }
+        ]
+        yield* ingest(state({ rides: again, paddockCounts: empty }))
+        const after = yield* ids(repo)
+        expect(after.d1.id).toBe(before.c1.id)
+        expect(after.d2.id).toBe(before.c2.id)
+      })
+    )
+  )
+
   it.effect('a real newcomer (XP below every missing namesake) is still inserted', () =>
     provide(
       Effect.gen(function* () {
