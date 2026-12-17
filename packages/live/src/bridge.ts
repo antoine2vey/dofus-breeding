@@ -1201,23 +1201,37 @@ async function labRun(
 
     const aAddr = la.ride.addr
     const bAddr = lb.ride.addr
-    const place = async (): Promise<string | undefined> => {
-      if (!(await call(tab.setRide, self, [{ obj: aAddr }]))) return 'first ride refused'
+    const place = async (at: string): Promise<string | undefined> => {
+      if (!(await call(tab.setRide, at, [{ obj: aAddr }]))) return 'first ride refused'
       await sleep(400)
-      if (!(await call(tab.setRide, self, [{ obj: bAddr }]))) return 'second ride refused'
+      if (!(await call(tab.setRide, at, [{ obj: bAddr }]))) return 'second ride refused'
       await sleep(600)
-      o = await read(self)
+      o = await read(at)
       return undefined
     }
-    const refused = await place()
+    const refused = await place(self)
     if (refused) return { ok: false, error: refused, calls }
-    // The first cross after a wave's moves found the tab shown but not yet taking rides: both
-    // TrySetRide calls returned and the slots stayed empty (state 0), three runs in a row, while the
-    // very same calls on the same ride objects worked a few seconds later. Nothing is in the slots
-    // then, so placing them once more after a pause is safe.
+    // The first cross after a wave's moves finds the tab shown but not taking rides: both
+    // TrySetRide calls return and the slots stay empty (state 0) — four runs in a row. Placing them
+    // again after a pause did not help; what worked every time was the next attempt, which hands the
+    // window back to the paddock tab and opens this tab anew. So do that once, here. Nothing is in
+    // the slots, so it is safe.
     if (stateOf(o) === 0) {
-      await sleep(1500)
-      const again = await place()
+      await call(MATING.openPaddock, ui, [back])
+      for (let t = 0; t < 20; t++) {
+        if (await client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false)) break
+        await sleep(500)
+      }
+      if (!(await call(tab.open, ui, []))) return { ok: false, error: `${tab.name} tab did not reopen`, calls }
+      self = undefined
+      for (let t = 0; t < 20 && !self; t++) {
+        await sleep(500)
+        self = await labTabOf(client, tab.klass, ui)
+      }
+      if (!self) return { ok: false, error: `${tab.name} tab did not show again`, calls }
+      o = await read(self)
+      if (stateOf(o) !== 0) return { ok: false, error: `${tab.name} window not empty after reopening (state ${stateOf(o)})`, calls }
+      const again = await place(self)
       if (again) return { ok: false, error: again, calls }
     }
     const inSlots = await slotRides(client, o)
