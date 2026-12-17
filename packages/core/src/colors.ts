@@ -3,6 +3,7 @@
 // ColorDef shape + the pure planner. The drago-named exports below are back-compat aliases (= the
 // dragodinde species) for code not yet threaded with an explicit species.
 import { DRAGODINDE_COLORS } from './colors.dragodinde.js'
+import { OPTIMAKINA_BONUS } from './odds.js'
 import {
   baseColorsOf,
   byNameOf,
@@ -52,17 +53,17 @@ export const resolveColor = resolveColorOf
 /** Per-generation breeding policy: the level BOTH parents are raised to + optimakina. */
 export interface GenPolicy {
   readonly level: number // 1..200, assumed for both parents of this cross
-  readonly optima: boolean // optimakina (+10%)
+  readonly optima: boolean // optimakina (+OPTIMAKINA_BONUS)
 }
 
 /**
  * Target-generation success rate for a single cross.
- * Base 30% + 0.15%/level per parent (both at `level` => +0.30%×level) + 10% optimakina,
+ * Base 30% + 0.15%/level per parent (both at `level` => +0.30%×level) + OPTIMAKINA_BONUS optimakina,
  * capped at 100%. Source: guide-de-l-eleveur, section "Génération cible".
  */
 export function successForLevel(level: number, optima: boolean): number {
   const lvl = Math.min(200, Math.max(1, Math.round(level)))
-  const raw = 0.3 + 0.0015 * (2 * lvl) + (optima ? 0.1 : 0)
+  const raw = 0.3 + 0.0015 * (2 * lvl) + (optima ? OPTIMAKINA_BONUS : 0)
   return Math.min(1, Math.round(raw * 1e6) / 1e6) // round away float noise (0.3+0.6+0.1 != 1)
 }
 

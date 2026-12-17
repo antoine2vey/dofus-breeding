@@ -10,7 +10,7 @@
 // ×0.6). A couple = one race from each parent's tree; its weight = product of the two race
 // weights. A race's total weight = Σ couples it is a member of (with multiplicity) + Σ couples
 // whose recipe-product is that race. The highest generation present is the "target": it gets
-// p = 0.3 + 0.0015·(ΣparentLevels) + 0.1·(optimakina), and the rest share (1−p) by weight.
+// p = 0.3 + 0.0015·(ΣparentLevels) + OPTIMAKINA_BONUS·(optimakina), and the rest share (1−p) by weight.
 
 import { genOf, pairKey, recipeOf, type Species, speciesDef } from './species.js'
 
@@ -48,9 +48,13 @@ export interface CrossResult {
   readonly outcomes: ReadonlyArray<OutcomeOdds> // sorted desc by prob
 }
 
+/** What an Optimakina adds to the target-generation odds. The in-game tooltip says +20% (seen
+ *  2026-12-17); older guides say +10%. */
+export const OPTIMAKINA_BONUS = 0.2
+
 /** Target-generation hit probability for a cross. */
 export const pTargetFor = (sumParentLevels: number, optimakina: boolean): number =>
-  Math.min(1, 0.3 + 0.0015 * sumParentLevels + (optimakina ? 0.1 : 0))
+  Math.min(1, 0.3 + 0.0015 * sumParentLevels + (optimakina ? OPTIMAKINA_BONUS : 0))
 
 /**
  * Full outcome distribution for crossing two mounts of `species`.
