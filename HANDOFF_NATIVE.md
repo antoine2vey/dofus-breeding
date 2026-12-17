@@ -728,3 +728,16 @@ level 39; one wave ≈ 5 h. With the old planner, 143 of 200 runs froze for good
 - The client picks a **new server IP every login**; anything pinned to an address breaks on relog.
 - A move lands in the *enclosure that is open*, and the panel does not repaint after a call: switch
   the tab or reopen it to see the effect.
+
+## 4f. Optimakina + XP during calm/warm, 2026-12-17
+
+- Odds verified in the mating window (Dorée × Rousse, L39+L39): all six outcomes matched
+  `crossOdds` to 0.01%, without and with an Optimakina (+20% → 41.7% → 61.7% target gen).
+- `--optimakina` (companion): every cross tries the Optimakinas in the inventory (type 323 without
+  effect 4069; effect 3838 = bonus, 3837 = a generation, lowest spent first) until the game flags
+  one useful (`m_isPreviewObjectUsefull`); slots are reset between tries; then the Animakina.
+  The Optimakina leaves the sex to chance. Untested live until the next breeding run.
+- Wave: a lone serenity bar now runs with XP (`DOWN`/`UP` in pipeline.ts): free levels in calm/warm.
+- Sim (150 runs, from the live herd, waves to gen 10, median): L39 no makina 82; L45 0/25/50/100/
+  150/200/300 Optimakinas → 68/65/67/58/57/55/47. Sweet spot ~100; 300 is the fastest. Spending
+  them early beats saving them for gen 9–10 (few crosses there; the bottleneck is mid-tree).
