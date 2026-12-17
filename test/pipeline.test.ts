@@ -53,13 +53,13 @@ describe('pipeline — a wave', () => {
     expect(to[1]).toBe(to[3])
     expect(to[2]).not.toBe(to[1])
     const barsOf = Object.fromEntries(r.focus.map((f) => [f.enclosId, f.bars]))
-    expect(barsOf[to[1] as number]).toEqual(['serenityMinus'])
-    expect(barsOf[to[2] as number]).toEqual(['serenityPlus'])
+    expect(barsOf[to[1] as number]).toEqual(['serenityMinus', 'xp'])
+    expect(barsOf[to[2] as number]).toEqual(['serenityPlus', 'xp'])
   })
 
   it('withdraws a mount once it reached the phase, and waits for the others', () => {
     const ms = [mount(1, { serenity: -150 }, 1), mount(2, { serenity: 40 }, 1)]
-    const r = waveStep(wave('calm', [1, 2]), ms, pens(4, ['serenityMinus']), NOW)
+    const r = waveStep(wave('calm', [1, 2]), ms, pens(4, ['serenityMinus', 'xp']), NOW)
     expect(r.moves).toEqual([{ id: 1, to: null, why: 'calm reached' }])
     expect(r.wave.phase).toBe('calm')
     expect(r.waiting).toMatch(/1 mount/)
@@ -67,7 +67,7 @@ describe('pipeline — a wave', () => {
 
   it('never withdraws on a stale read', () => {
     const ms = [mount(1, { serenity: -150 }, 1, { syncedAt: NOW - 10 * 60_000 })]
-    const r = waveStep(wave('calm', [1]), ms, pens(4, ['serenityMinus']), NOW)
+    const r = waveStep(wave('calm', [1]), ms, pens(4, ['serenityMinus', 'xp']), NOW)
     expect(r.moves).toEqual([])
     expect(r.wave.phase).toBe('calm')
   })
@@ -84,7 +84,7 @@ describe('pipeline — a wave', () => {
     const ms = [mount(1, { endurance: M, maturite: M, serenity: -500 })]
     const r = waveStep(wave('calm', [1]), ms, pens(), NOW)
     expect(r.wave.phase).toBe('warm')
-    expect(r.focus.find((f) => f.enclosId === 1)?.bars).toEqual(['serenityPlus'])
+    expect(r.focus.find((f) => f.enclosId === 1)?.bars).toEqual(['serenityPlus', 'xp'])
   })
 
   it('love: amour + XP; a full mount waits in place, and everyone comes out when the wave is done', () => {
@@ -118,9 +118,9 @@ describe('pipeline — a wave', () => {
     const w = waveStep(wave('build', [1, 2]), [maxed(1, -400), maxed(2, -400)], pens(1, ['endurance', 'maturite']), NOW)
     expect(w.wave.phase).toBe('warm')
     expect(w.moves).toEqual([])
-    expect(w.focus).toEqual([{ enclosId: 1, bars: ['serenityPlus'] }])
+    expect(w.focus).toEqual([{ enclosId: 1, bars: ['serenityPlus', 'xp'] }])
     // Both warm: love, same enclos, amour + XP.
-    const l = waveStep(w.wave, [maxed(1, 300), maxed(2, 150)], pens(1, ['serenityPlus']), NOW)
+    const l = waveStep(w.wave, [maxed(1, 300), maxed(2, 150)], pens(1, ['serenityPlus', 'xp']), NOW)
     expect(l.wave.phase).toBe('love')
     expect(l.moves).toEqual([])
     expect(l.focus).toEqual([{ enclosId: 1, bars: ['amour', 'xp'] }])
@@ -140,10 +140,10 @@ describe('pipeline — a wave', () => {
   })
 
   it('build: a mount whose serenity sits outside its window gets the bar that brings it back', () => {
-    expect(barsFor('build', { endurance: 140, maturite: 60, amour: 0, serenity: -2000 })).toEqual(['serenityPlus'])
-    expect(barsFor('build', { endurance: 500, maturite: 500, amour: 0, serenity: 40 })).toEqual(['serenityMinus'])
+    expect(barsFor('build', { endurance: 140, maturite: 60, amour: 0, serenity: -2000 })).toEqual(['serenityPlus', 'xp'])
+    expect(barsFor('build', { endurance: 500, maturite: 500, amour: 0, serenity: 40 })).toEqual(['serenityMinus', 'xp'])
     expect(barsFor('build', { endurance: 20000, maturite: 500, amour: 0, serenity: 40 })).toEqual(['endurance', 'maturite'])
-    expect(barsFor('love', { endurance: 20000, maturite: 20000, amour: 0, serenity: -5 })).toEqual(['serenityPlus'])
+    expect(barsFor('love', { endurance: 20000, maturite: 20000, amour: 0, serenity: -5 })).toEqual(['serenityPlus', 'xp'])
 
     // In an enclos of build mounts it comes out, then takes a free enclos with the Patter.
     const stuck = mount(1, { endurance: 140, maturite: 60, serenity: -2000 }, 1)
@@ -152,6 +152,6 @@ describe('pipeline — a wave', () => {
     expect(r.moves).toEqual([{ id: 1, to: null, why: 'wrong bars for it' }])
     const next = waveStep(wave('build', [1, 2, 3]), [{ ...stuck, enclosId: null }, ...others], pens(2, ['endurance', 'maturite']), NOW)
     expect(next.moves).toEqual([{ id: 1, to: 2, why: 'build' }])
-    expect(next.focus).toContainEqual({ enclosId: 2, bars: ['serenityPlus'] })
+    expect(next.focus).toContainEqual({ enclosId: 2, bars: ['serenityPlus', 'xp'] })
   })
 })

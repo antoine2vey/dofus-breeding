@@ -118,8 +118,11 @@ export function needsPhase(phase: WavePhase, s: WaveStats): boolean {
   }
 }
 
-const DOWN: ReadonlyArray<FuelKey> = ['serenityMinus']
-const UP: ReadonlyArray<FuelKey> = ['serenityPlus']
+// A serenity bar runs alone, and an enclos takes two bars: the second slot carries XP, so the
+// parents gain levels (better odds) during calm and warm at no extra time. No level target: the
+// XP is a free bonus, the phases end on the serenity/gauge thresholds as before.
+const DOWN: ReadonlyArray<FuelKey> = ['serenityMinus', 'xp']
+const UP: ReadonlyArray<FuelKey> = ['serenityPlus', 'xp']
 
 /**
  * The bars a member needs right now in this phase. A serenity outside the window of the stats it
