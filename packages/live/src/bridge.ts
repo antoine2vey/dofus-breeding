@@ -1199,11 +1199,27 @@ async function labRun(
       if (stateOf(o) !== 0) return { ok: false, error: `${tab.name} window not empty (state ${stateOf(o)})`, calls }
     }
 
-    if (!(await call(tab.setRide, self, [{ obj: la.ride.addr }]))) return { ok: false, error: 'first ride refused', calls }
-    await sleep(400)
-    if (!(await call(tab.setRide, self, [{ obj: lb.ride.addr }]))) return { ok: false, error: 'second ride refused', calls }
-    await sleep(600)
-    o = await read(self)
+    const aAddr = la.ride.addr
+    const bAddr = lb.ride.addr
+    const place = async (): Promise<string | undefined> => {
+      if (!(await call(tab.setRide, self, [{ obj: aAddr }]))) return 'first ride refused'
+      await sleep(400)
+      if (!(await call(tab.setRide, self, [{ obj: bAddr }]))) return 'second ride refused'
+      await sleep(600)
+      o = await read(self)
+      return undefined
+    }
+    const refused = await place()
+    if (refused) return { ok: false, error: refused, calls }
+    // The first cross after a wave's moves found the tab shown but not yet taking rides: both
+    // TrySetRide calls returned and the slots stayed empty (state 0), three runs in a row, while the
+    // very same calls on the same ride objects worked a few seconds later. Nothing is in the slots
+    // then, so placing them once more after a pause is safe.
+    if (stateOf(o) === 0) {
+      await sleep(1500)
+      const again = await place()
+      if (again) return { ok: false, error: again, calls }
+    }
     const inSlots = await slotRides(client, o)
     if (stateOf(o) !== PREVIEW || !inSlots.includes(la.ride.addr) || !inSlots.includes(lb.ride.addr)) {
       await call(tab.reset, self, [null])
