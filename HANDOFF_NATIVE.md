@@ -657,6 +657,13 @@ level 39; one wave ≈ 5 h. With the old planner, 143 of 200 runs froze for good
   2 s. Bars come from the game read (open + surveyed enclos) when present, else the DB.
   Breeding and cloning runs are in memory, so they show nothing after a backend restart.
 
+## 4e. Engine changes, 2026-12-17
+
+- **Stalled-herd fallback** (`assistant.ts`): when no cross passes the strict "aimed colour on top" test, the relaxed cross list is used even if clones/raises/captures are pending (they only fill the next wave). Before, a pending clone blocked it and uncrossed féconde mounts held the enclos forever. Monte Carlo from the live herd, 60 runs, 120 waves: gen 10 done in 42/60 (was ~1/60), median 66 waves.
+- **`optimakinaWhenSexFree`** (opt-in, OFF live): Animakina only on crosses whose aimed colour is still needed as a parent; others get an Optimakina and no sex (`BreedAction.makina`). After the fallback fix the sim shows no gain (gen 10: 39/60, median 70), so it stays off; the companion has no Optimakina equip anyway.
+- Sim script: scratchpad `makinasim.ts` (drives the real assistantPlan: one breeding pass re-planned per cross, cloning, raise + captures into 40 slots; level 39).
+- Remaining slowness: endgame colours whose whole parent chain ended as sterile single copies (no clone pair), so the plan rebuilds gen 1 → 9. Not fixed yet.
+
 ## 5. What the app already does (do not re-derive)
 
 - `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /
