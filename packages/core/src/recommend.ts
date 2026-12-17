@@ -39,6 +39,11 @@ export interface RecommendInput {
   readonly optimakina: boolean
   /** An Animakina is used on each cross: the child's sex is chosen (each BreedAction gets `sex`). */
   readonly animakina?: boolean
+  /** With `animakina`: the Animakina only goes on a cross whose aimed colour is still needed as a
+   *  parent (more consumed by the plan than usable in stock) — the child's sex then matters. Every
+   *  other cross aims at a colour needed once (its succès), so its sex is irrelevant: it gets an
+   *  Optimakina instead (+10% on the target generation) and no sex. */
+  readonly optimakinaWhenSexFree?: boolean
   /** Colours whose achievement is already unlocked (succès). They satisfy the GOAL (sink/
    *  coverage) even if no mount is owned — but NOT breeding supply, so a done colour that's a
    *  parent of the target is still produced. */
@@ -68,6 +73,8 @@ export interface BreedAction {
   /** With an Animakina: the sex to ask for the child (childSexFor), and why. */
   readonly sex?: Sex
   readonly sexWhy?: string
+  /** The makina to equip for this cross (only set with `animakina`). */
+  readonly makina?: 'animakina' | 'optimakina'
 }
 export interface CaptureAction {
   readonly color: string
@@ -134,6 +141,13 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
     return v
   }
 
+  // A colour still needed as a PARENT (its child's sex matters): the plan consumes more of it than the
+  // usable stock holds. Same test as the spine bonus in `value`.
+  const neededAsParent = (race: string) =>
+    (POTENTIAL[race] ?? gen(race)) >= targetGen &&
+    (plan.consumed[race] ?? 0) > (usableStock[race] ?? 0)
+  const split = !!input.animakina && !!input.optimakinaWhenSexFree
+
   // The outcome a cross is really FOR: the one contributing the most to its score (prob × value),
   // not necessarily the most probable. Reused for the self-cross filter and the rationale/label.
   const driverOf = (outcomes: ReturnType<typeof crossOdds>['outcomes']) =>
@@ -148,17 +162,35 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
   const feconde = mounts.filter((m) => m.status === 'feconde' && m.color && !m.keeper)
   const males = feconde.filter((m) => m.sex === 'M')
   const females = feconde.filter((m) => m.sex === 'F')
-  type Scored = { m: InvMount; f: InvMount; score: number; r: ReturnType<typeof crossOdds> }
+  type Scored = {
+    m: InvMount
+    f: InvMount
+    score: number
+    r: ReturnType<typeof crossOdds>
+    optima: boolean
+  }
   const scored: Scored[] = []
   for (const m of males) {
     for (const f of females) {
-      const r = crossOdds(
-        species,
-        { race: m.color, grandparents: m.grandparents },
-        { race: f.color, grandparents: f.grandparents },
-        2 * level,
-        optimakina
-      )
+      const odds = (optima: boolean) =>
+        crossOdds(
+          species,
+          { race: m.color, grandparents: m.grandparents },
+          { race: f.color, grandparents: f.grandparents },
+          2 * level,
+          optima
+        )
+      let r = odds(optimakina)
+      // Split makinas: a cross aimed at a colour not needed as a parent is scored (and played) with
+      // an Optimakina.
+      let optima = optimakina
+      if (split && !optimakina) {
+        const aim = driverOf(r.outcomes)
+        if (aim && !neededAsParent(aim.race)) {
+          r = odds(true)
+          optima = true
+        }
+      }
       let score = 0
       let maxOutVal = 0 // value of the best (most valuable) meaningfully-probable outcome
       for (const o of r.outcomes) {
@@ -195,7 +227,7 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
         if (!topOutcomes.some((o) => o.race === driver.race)) continue
         if (topOutcomes.some((o) => value(o.race) <= parentVal)) continue
       }
-      scored.push({ m, f, score, r })
+      scored.push({ m, f, score, r, optima })
     }
   }
   const mi = new Map(males.map((m, i) => [m.id, i]))
@@ -220,11 +252,15 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       .map((o) => ({ race: o.race, prob: o.prob, gen: o.gen }))
     const driver = driverOf(s.r.outcomes)
     const isNew = driver && !obtained.has(driver.race)
-    const sexed = input.animakina
-      ? childSexFor(species, s.r.outcomes, mounts, [s.m.id, s.f.id], (c) => value(c) >= 1)
-      : undefined
+    const sexed =
+      input.animakina && !(split && s.optima)
+        ? childSexFor(species, s.r.outcomes, mounts, [s.m.id, s.f.id], (c) => value(c) >= 1)
+        : undefined
     breed.push({
       ...(sexed ? { sex: sexed.sex, sexWhy: sexed.why } : {}),
+      ...(input.animakina
+        ? { makina: split && s.optima ? ('optimakina' as const) : ('animakina' as const) }
+        : {}),
       aId: s.m.id,
       bId: s.f.id,
       aLabel: label(s.m),

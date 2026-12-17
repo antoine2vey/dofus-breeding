@@ -39,6 +39,8 @@ export interface AssistantInput {
   readonly optimakina: boolean
   /** An Animakina is used on each cross: the planner picks each child's sex. */
   readonly animakina?: boolean
+  /** See RecommendInput.optimakinaWhenSexFree. */
+  readonly optimakinaWhenSexFree?: boolean
   /** Colours whose achievement (succès) is already unlocked — satisfy the goal even if not owned,
    *  but never breeding supply (a done colour that's a parent of the target is still produced). */
   readonly achievements?: ReadonlyArray<string>
@@ -172,6 +174,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
     level,
     optimakina,
     ...(input.animakina ? { animakina: true } : {}),
+    ...(input.optimakinaWhenSexFree ? { optimakinaWhenSexFree: true } : {}),
     achievements: input.achievements,
     accounting: acc // reuse the accounting already built — don't derive the plan a second time
   })
@@ -345,6 +348,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       level,
       optimakina,
       ...(input.animakina ? { animakina: true } : {}),
+      ...(input.optimakinaWhenSexFree ? { optimakinaWhenSexFree: true } : {}),
       achievements: input.achievements,
       accounting: acc,
       relaxTop: true
