@@ -328,19 +328,14 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
     .filter((r) => r.kind === 'clone' && r.ids.length >= 2)
     .map((r) => ({ aId: r.ids[0], bId: r.ids[1], color: r.color, reason: r.reason }))
 
-  // Stalled herd: no cross passes the "aimed colour on top" test and nothing is left to clone, raise
-  // or capture, so nothing would ever change again (a lineage-polluted pair gives "Ivoire 29% ·
-  // Ivoire et Turquoise 21%" forever). Fall back to the best crosses without that test nor the
-  // target-generation one: still a step up, just not the most probable outcome.
+  // Stalled herd: no cross passes the "aimed colour on top" test (a lineage-polluted pair gives
+  // "Ivoire 29% · Ivoire et Turquoise 21%" forever). Fall back to the best crosses without that test
+  // nor the target-generation one: still a step up, just not the most probable outcome. Clones,
+  // raises and captures do not wait for this: they only fill the NEXT wave, while the féconde mounts
+  // left uncrossed stay féconde, hold their enclos slots and block that wave (sim: 59/60 runs froze
+  // before gen 10 with ~35 idle féconde mounts and one clone always pending).
   let breedList = rec.breed
-  if (
-    !reached &&
-    !breedList.length &&
-    !raise.length &&
-    !clone.length &&
-    !rec.capture.length &&
-    !fillCaptures.length
-  ) {
+  if (!reached && !breedList.length) {
     breedList = recommend(species, {
       mounts,
       targetGen,

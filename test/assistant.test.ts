@@ -246,4 +246,23 @@ describe('assistantPlan', () => {
     expect(nextStep.breed[0].intended).toBe('Ivoire et Turquoise')
     expect(nextStep.breed[0].rationale).toContain('repli')
   })
+  it('stalled herd: falls back even with a clone pending (cloning only fills the next wave)', () => {
+    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map((c) => c.name)
+    const { nextStep } = assistantPlan('dragodinde', {
+      mounts: [
+        m({ id: 1, color: 'Ivoire', sex: 'M', status: 'feconde', grandparents: ['Orchidée', 'Indigo et Pourpre'] }),
+        m({ id: 2, color: 'Turquoise', sex: 'F', status: 'feconde', grandparents: ['Ivoire', 'Ivoire'] }),
+        m({ id: 3, color: 'Ivoire', sex: 'F', status: 'sterile' }),
+        m({ id: 4, color: 'Ivoire', sex: 'M', status: 'sterile' })
+      ],
+      enclos: baseEnclos,
+      targetGen: 8,
+      level: 60,
+      optimakina: false,
+      achievements
+    })
+    expect(nextStep.clone.length).toBeGreaterThan(0)
+    expect(nextStep.breed).toHaveLength(1)
+    expect(nextStep.breed[0].rationale).toContain('repli')
+  })
 })
