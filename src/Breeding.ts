@@ -7,7 +7,7 @@
 //
 // The run lives in memory: a backend restart stops it (start it again from the app).
 
-import { assistantPlan, breedPairKey, type BreedMount, pickBreed, pickClone, type Species } from '@dd/core'
+import { assistantPlan, breedPairKey, type BreedMount, optimakinaAsk, pickBreed, pickClone, type Species } from '@dd/core'
 import { Effect } from 'effect'
 import { type Mount, PARENT_LEVEL } from './domain.js'
 import { seenAt } from './Pipeline.js'
@@ -101,7 +101,16 @@ export const planNow = (
     const choice = pickBreed(plan.nextStep.breed, mounts, { now, skip })
     const clone = pickClone(plan.nextStep.clone, mounts, { now, skip: cloneSkip })
     const toRaise = plan.nextStep.raise.reduce((n, r) => n + r.mountIds.length, 0)
-    return { choice, clone, toRaise }
+    // The Optimakina goes to the highest target generation first (core optimakina.ts): what this
+    // cross asks of the stock, given the run's other crosses the game can make and what the roadmap
+    // still has to produce in each generation.
+    const passed = new Set(choice.passed.map((x) => breedPairKey(x.aId, x.bId)))
+    const needByGen: Record<number, number> = {}
+    for (const g of plan.roadmap.gens) needByGen[g.gen] = g.rows.reduce((n, r) => n + r.need, 0)
+    const optimakina = choice.pick
+      ? optimakinaAsk(plan.nextStep.breed.filter((b) => !passed.has(breedPairKey(b.aId, b.bId))), choice.pick, needByGen)
+      : false
+    return { choice, clone, toRaise, optimakina }
   })
 
 interface Cmd {
@@ -180,7 +189,7 @@ export const runBreeding = (
       }
     }
 
-    const { choice } = yield* planNow(species, herd, now, skip)
+    const { choice, optimakina } = yield* planNow(species, herd, now, skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
       runs.set(key, { ...run, bred, skip: [...skip], message: `taking ${choice.withdraw.length} parent(s) back to the étable` })
@@ -194,10 +203,13 @@ export const runBreeding = (
     }
     const { aId, bId, a, b, intended, sex, sexWhy } = choice.pick
     yield* repo.enqueueCommands(species, [
-      { kind: 'breed', payload: { a, b, aId, bId, intended, ...(sex ? { sex, sexWhy } : {}) } }
+      { kind: 'breed', payload: { a, b, aId, bId, intended, optimakina, ...(sex ? { sex, sexWhy } : {}) } }
     ])
     const sexed = sex ? ` as ${sex === 'M' ? '♂' : '♀'} (${sexWhy})` : ''
     runs.set(key, { ...run, bred, skip: [...skip], message: `crossing ${aId} × ${bId} for ${intended}${sexed}` })
-    yield* Effect.logInfo(`breeding ${species}: crossing ${aId} × ${bId} for ${intended}${sexed}`)
+    const opti = optimakina
+      ? ` · Optimakina (gen ${optimakina.targetGen}+) after ${optimakina.ahead.length} owed to higher crosses`
+      : ' · no Optimakina (fallback cross)'
+    yield* Effect.logInfo(`breeding ${species}: crossing ${aId} × ${bId} for ${intended}${sexed}${opti}`)
     return { pick: choice.pick }
   })

@@ -13,11 +13,13 @@
 //   --bridge --execute --refuel     also refuel: a bar read at or below --refuel-at (140000) is filled
 //                                   back to --refuel-to (180000) with the extracts carried, cheapest
 //                                   cap first. Spends items. Closed paddocks are seen through --survey.
-//   --bridge --execute --optimakina  put an Optimakina (+20% target generation) on every cross while
+//   --bridge --execute --optimakina  put an Optimakina (+20% target generation) on the crosses the
+//                                   backend ranks high enough for the stock (highest target
+//                                   generation first; every cross when the backend does not say) while
 //                                   the inventory has one the game accepts; the Animakina (sex) after.
 //                                   Spends items.
 
-import { type FuelKey, readIsComplete } from '@dd/core'
+import { type FuelKey, parseOptimakinaAsk, readIsComplete } from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
@@ -67,7 +69,8 @@ const surveyMs = Number(opt('survey', '600000'))
 const barSurveyMs = Number(opt('bar-survey', '60000'))
 const execute = flag('execute')
 const refuel = flag('refuel')
-// An Optimakina on every cross while the inventory has one the game accepts (else the Animakina).
+// Optimakinas may be used: on the crosses the backend's ranking leaves a stack for (highest target
+// generation first, core optimakina.ts), else the Animakina.
 const optimakina = flag('optimakina')
 const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
 const refuelTo = Number(opt('refuel-to', String(REFUEL_TO)))
@@ -115,7 +118,7 @@ const runBridge = async () => {
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
       (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only') +
       (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '') +
-      (execute && optimakina ? ' · Optimakina on every cross' : '')
+      (execute && optimakina ? ' · Optimakinas on the highest generations first' : '')
   )
   // Whatever is queued was planned before this companion could see the game: expire it, and let
   // the wave re-plan from the first read. Same again each time the bridge comes back.
@@ -185,6 +188,10 @@ const runBridge = async () => {
       const { a, b } = p as { a: string; b: string }
       // With an Animakina the engine asks for the child's sex.
       const sex = p.sex === 'M' || p.sex === 'F' ? p.sex : undefined
+      // The backend's ranking of this cross for the Optimakina stock; a backend that sends none
+      // (older) gets one tried on every cross, as before.
+      const ask = parseOptimakinaAsk(p.optimakina)
+      const opti = optimakina && ask !== false ? (ask ?? true) : false
       // The children are the rides the game lists after the breeding that it did not list before.
       let before: ReadonlySet<string> = new Set()
       let makina: unknown
@@ -193,7 +200,7 @@ const runBridge = async () => {
         run: async () => {
           try {
             before = new Set((await readBridgeState(client)).rides.map((r) => r.uuid))
-            const out = await breedRides(client, a, b, { dryRun, optimakina, ...(sex ? { sex } : {}) })
+            const out = await breedRides(client, a, b, { dryRun, optimakina: opti, ...(sex ? { sex } : {}) })
             makina = out.makina
             if (out.result) console.log(`  mating result: ${JSON.stringify(out.result)}`)
             if (out.makina !== undefined) console.log(`  makina: ${JSON.stringify(out.makina)}`)
@@ -207,7 +214,8 @@ const runBridge = async () => {
           const children = newRides(state, before)
           return {
             children,
-            ...(sex ? { asked: sex, makina: makina ?? null } : {}),
+            ...(sex ? { asked: sex } : {}),
+            ...(sex || makina !== undefined ? { makina: makina ?? null } : {}),
             sexes: children.map((u) => state.rides.find((r) => r.uuid === u)?.sex ?? null)
           }
         }

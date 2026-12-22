@@ -14,6 +14,8 @@ import {
   barOfAction,
   type Extract,
   type FuelKey,
+  type OptimakinaAsk,
+  optimakinaStacks,
   planRefuel,
   REFUEL_AT,
   REFUEL_TO
@@ -1166,30 +1168,47 @@ export async function readOptimakinas(client: BridgeClient): Promise<MakinaStack
  * left to chance). Each stack is tried, lowest generation first, until the game calls one useful
  * for this pair; between tries the slots are emptied and the rides put back, so a refused makina
  * never stays in the slot. The usefulness flag is read only after a fresh preview showed it false.
+ * With an `ask` (the backend's ranking of this cross, core optimakina.ts) only the stacks of the
+ * cross's generation or higher are tried, and none when the stock read now is owed to the crosses
+ * ranked before it.
  */
-const optimakinaStep: LabPrepare = async ({ client, self, call, read, replace }) => {
-  const stacks = await readOptimakinas(client)
-  if (!stacks.length) return { ok: false, note: { optimakina: 'none in the inventory' } }
-  const tried: unknown[] = []
-  for (const [i, stack] of stacks.entries()) {
-    if (i > 0 && !(await replace())) return { ok: false, note: { optimakina: 'pair refused after a try', tried } }
-    let o = await read(self)
-    for (let t = 0; t < 10 && o[ANIMAKINA.useful] !== false; t++) {
-      await sleep(300)
-      o = await read(self)
+const optimakinaStep =
+  (ask?: OptimakinaAsk): LabPrepare =>
+  async ({ client, self, call, read, replace }) => {
+    const all = await readOptimakinas(client)
+    if (!all.length) return { ok: false, note: { optimakina: 'none in the inventory' } }
+    const choice = ask ? optimakinaStacks(all, ask) : { use: all }
+    const stacks = choice.use
+    if (!stacks.length)
+      return {
+        ok: false,
+        note: {
+          optimakina: choice.why ?? 'none in the inventory',
+          targetGen: ask?.targetGen ?? null,
+          ahead: ask?.ahead.length ?? 0,
+          stock: all.map((s) => ({ gen: s.gen, qty: s.qty }))
+        }
+      }
+    const tried: unknown[] = []
+    for (const [i, stack] of stacks.entries()) {
+      if (i > 0 && !(await replace())) return { ok: false, note: { optimakina: 'pair refused after a try', tried } }
+      let o = await read(self)
+      for (let t = 0; t < 10 && o[ANIMAKINA.useful] !== false; t++) {
+        await sleep(300)
+        o = await read(self)
+      }
+      if (o[ANIMAKINA.useful] !== false) return { ok: false, note: { optimakina: 'preview not fresh', tried } }
+      if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return { ok: false, note: { optimakina: 'equip failed', tried } }
+      for (let t = 0; t < 12; t++) {
+        await sleep(500)
+        o = await read(self)
+        if (o[ANIMAKINA.useful] === true) break
+      }
+      if (o[ANIMAKINA.useful] === true) return { ok: true, note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried } }
+      tried.push({ id: stack.id, gen: stack.gen })
     }
-    if (o[ANIMAKINA.useful] !== false) return { ok: false, note: { optimakina: 'preview not fresh', tried } }
-    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return { ok: false, note: { optimakina: 'equip failed', tried } }
-    for (let t = 0; t < 12; t++) {
-      await sleep(500)
-      o = await read(self)
-      if (o[ANIMAKINA.useful] === true) break
-    }
-    if (o[ANIMAKINA.useful] === true) return { ok: true, note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried } }
-    tried.push({ id: stack.id, gen: stack.gen })
+    return { ok: false, note: { optimakina: 'refused by the game for this cross', tried } }
   }
-  return { ok: false, note: { optimakina: 'refused by the game for this cross', tried } }
-}
 
 /** The prepare step that equips an Animakina and sets the child's sex. */
 const animakinaStep =
@@ -1376,11 +1395,15 @@ export async function breedRides(
   client: BridgeClient,
   a: string,
   b: string,
-  opts: { dryRun?: boolean; waitMs?: number; sex?: 'M' | 'F'; optimakina?: boolean } = {}
+  opts: { dryRun?: boolean; waitMs?: number; sex?: 'M' | 'F'; optimakina?: boolean | OptimakinaAsk } = {}
 ): Promise<BreedOutcome> {
   // An Optimakina first when allowed (only one makina per cross: +20% on the target generation
-  // beats picking the sex); the Animakina when none is left or the game refuses them all.
-  const prepare: LabPrepare[] = [...(opts.optimakina ? [optimakinaStep] : []), ...(opts.sex ? [animakinaStep(opts.sex)] : [])]
+  // beats picking the sex); the Animakina when none is left, none is owed to this cross, or the
+  // game refuses them all. `optimakina: true` tries every stack whatever the cross.
+  const prepare: LabPrepare[] = [
+    ...(opts.optimakina ? [optimakinaStep(opts.optimakina === true ? undefined : opts.optimakina)] : []),
+    ...(opts.sex ? [animakinaStep(opts.sex)] : [])
+  ]
   const r = await labRun(client, MATING_TAB, a, b, {
     ...(opts.dryRun ? { dryRun: true } : {}),
     ...(opts.waitMs ? { waitMs: opts.waitMs } : {}),
