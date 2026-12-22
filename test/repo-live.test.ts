@@ -181,6 +181,15 @@ it.effect('commands: one lease is one job, in the order queued', () =>
         jobs.push(job.map((c) => c.payload.uuid ?? c.payload.a ?? c.kind).join(' '))
       }
       expect(jobs).toEqual(['m o', 'q', 'a b', 'c', 'focus', 'd e', 'f', 'g', 'h'])
+
+      // With no withdrawal ahead of it, a bar change does not wait for the crosses.
+      yield* repo.enqueueCommands('dragodinde', [
+        { kind: 'breed', payload: { a: 'm', b: 'n' } },
+        { kind: 'focus', payload: { paddock: 1, bars: [] } },
+        move('d', 1, 0)
+      ])
+      expect((yield* repo.leaseCommands(10)).map((c) => c.kind)).toEqual(['focus'])
+      expect((yield* repo.leaseCommands(10)).map((c) => c.kind)).toEqual(['breed'])
     })
   )
 )

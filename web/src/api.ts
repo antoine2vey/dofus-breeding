@@ -104,6 +104,14 @@ export interface PurchasePlan {
 
 export type CycleStep = 'breed' | 'clone' | 'raise'
 
+/** Time left in the phase, and until the mounts are féconde. `measured`: from the pace of this phase;
+ *  else how long it usually takes. */
+export interface WaveEta {
+  phaseMs: number
+  waveMs: number
+  measured: boolean
+}
+
 export interface LiveFeed {
   now: number
   species: string
@@ -138,12 +146,20 @@ export interface LiveFeed {
       mountIds: number[]
       startedAt: number
       phaseAt: number
-      /** Still taking the newborns and clones to come. */
-      open?: boolean
     } | null
     label: string | null
-    /** `measured`: from the pace of this phase; else how long it usually takes. */
-    eta: { phaseMs: number; waveMs: number; measured: boolean } | null
+    /** Of the last enclos of the wave. */
+    eta: WaveEta | null
+    /** Each enclos goes through the phases by itself. */
+    enclos: {
+      enclosId: number
+      phase: string
+      label: string
+      phaseAt: number
+      mounts: number
+      eta: WaveEta | null
+      waiting: string | null
+    }[]
     progress: { id: number; needs: boolean; fresh: boolean }[]
     waiting: string | null
     lastMoves: unknown[]

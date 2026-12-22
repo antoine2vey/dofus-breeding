@@ -177,7 +177,7 @@ export function HerdTab({
             </option>
           ))}
         </select>
-        <button className="mini ghost" onClick={clearFilters}>
+        <button type="button" className="mini ghost" onClick={clearFilters}>
           réinitialiser
         </button>
       </div>

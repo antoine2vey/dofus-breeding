@@ -35,7 +35,7 @@ function Processes({ status }: { status: DesktopStatus }) {
         <td>{s.crashes} arrêt(s) imprévu(s)</td>
         <td className="muted">{s.lastError ?? ''}</td>
         <td>
-          <button className="ghost mini" onClick={() => void desktop.restart(key)}>
+          <button type="button" className="ghost mini" onClick={() => void desktop.restart(key)}>
             Redémarrer
           </button>
         </td>
@@ -53,7 +53,7 @@ function Processes({ status }: { status: DesktopStatus }) {
       </table>
       <p className="muted">
         Base, copies et journaux : {status.dataDir}{' '}
-        <button className="ghost mini" onClick={() => void desktop.openDataDir()}>
+        <button type="button" className="ghost mini" onClick={() => void desktop.openDataDir()}>
           Ouvrir le dossier
         </button>
       </p>
@@ -131,6 +131,7 @@ export function DiagnosticTab({
         <span className="lv-tabs">
           {(['companion', 'errors', 'backend'] as const).map((t) => (
             <button
+              type="button"
               key={t}
               className={`ghost mini ${logTab === t ? 'lv-tab-on' : ''}`}
               onClick={() => setLogTab(t)}
@@ -172,6 +173,7 @@ export function DiagnosticTab({
           }}
         >
           {logLines.map((l, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lines repeat and hold no state
             <div key={i} className={logClass(l)}>
               {l}
             </div>
@@ -269,6 +271,7 @@ export function DiagnosticTab({
           </thead>
           <tbody>
             {(detail?.reads ?? []).map((r, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows hold no state
               <tr key={i}>
                 <td>{clock(r.at)}</td>
                 <td>{r.rides ?? '—'}</td>

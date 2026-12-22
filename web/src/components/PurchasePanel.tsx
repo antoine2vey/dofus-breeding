@@ -41,7 +41,7 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
       ) : (
         <>
           {fill.required.map((c) => (
-            <div key={'r' + c.color} className="buy-row">
+            <div key={`r${c.color}`} className="buy-row">
               <span>
                 <b>{c.count}×</b> {c.color} <span className="muted small">gen 1</span>
               </span>
@@ -53,7 +53,7 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
             </div>
           ))}
           {fill.fill.map((c) => (
-            <div key={'f' + c.color} className="buy-row">
+            <div key={`f${c.color}`} className="buy-row">
               <span>
                 <b>{c.count}×</b> {c.color} <span className="muted small">gen 1</span>
               </span>
@@ -99,6 +99,7 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
       </p>
       <div className="buy-options">
         {plan.options.map((o, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the options hold no state
           <OptionCard key={i} o={o} genColor={genColor} />
         ))}
       </div>

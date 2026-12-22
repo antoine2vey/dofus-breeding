@@ -660,6 +660,15 @@ dialog input:disabled {
 .lv-enclos .lv-row {
   margin-bottom: 8px;
 }
+.lv-phase {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+.lv-phase .lv-row {
+  margin-bottom: 0;
+}
 .lv-bar {
   display: grid;
   grid-template-columns: 92px 1fr 66px;

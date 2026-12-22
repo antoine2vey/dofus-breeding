@@ -2,7 +2,7 @@
 // /api/live/bridge). One read is reconciled into the store, then every part of the pipeline takes at
 // most one step, in this order:
 //
-//   reconcile → renames → wave (joins, then moves and bars) → breeding → cloning → autopilot
+//   reconcile → renames → wave (refill, then moves and bars) → breeding → cloning → autopilot
 //
 // A part that fails is logged and never stops the others, nor the read from being stored.
 
@@ -26,9 +26,9 @@ import { Effect } from 'effect'
 import { breedingStatus, runBreeding } from './Breeding.js'
 import { publish } from './Bus.js'
 import { cloningStatus, runCloning } from './Cloning.js'
-import { cycleStatus, runCycle } from './Cycle.js'
+import { cycleStatus, overlaps, runCycle } from './Cycle.js'
 import { rememberBridge } from './LiveFeed.js'
-import { joinWave, observeRides, runWave } from './Pipeline.js'
+import { besideWave, observeRides, refillWave, runWave } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -195,22 +195,26 @@ const stuckCommands = Effect.gen(function* () {
 
 /**
  * What a breeding or cloning run must wait for. Normally every command: one action at a time, judged
- * on a settled herd. While a wave is open its members' moves and the bars go on beside the run: they
- * are fertile mounts, never a parent or a cloning's stérile, so neither can disturb the other.
+ * on a settled herd; and a wave to its end. When the enclos go on beside the runs (`beside`), not the
+ * bars nor the moves of fertile mounts: those are never a parent or a cloning's stérile, so neither
+ * can disturb the other. The moves of féconde mounts still hold it: an enclos lets go of its mounts
+ * a while before the game has them all out, and a cross would find its parent still inside.
  */
-const blocking = (species: Species, open: ReadonlyArray<Command>) =>
+const blocking = (species: Species, open: ReadonlyArray<Command>, beside: boolean) =>
   Effect.gen(function* () {
     const repo = yield* Repo
     const wave = yield* repo.getWave(species)
-    const waveOpen = !!wave?.open && wave.phase === 'calm'
-    const waveRunning = !!wave && wave.phase !== 'done' && !waveOpen
-    if (!waveOpen) return { waveRunning, open }
-    const members = new Set(wave.mountIds)
-    const uuids = new Set(
-      (yield* repo.herd).filter((m) => members.has(m.id)).map((m) => m.gameUuid)
+    if (!wave || wave.phase === 'done') return { waveRunning: false, open }
+    if (!beside) return { waveRunning: true, open }
+    const fertile = new Set(
+      (yield* repo.herd).filter((m) => m.status === 'fertile').map((m) => m.gameUuid)
     )
-    const beside = (c: Command) => c.kind === 'focus' || (c.kind === 'move' && uuids.has(uuidOf(c)))
-    return { waveRunning, open: open.filter((c) => !beside(c)) }
+    return {
+      waveRunning: false,
+      open: open.filter(
+        (c) => !(c.kind === 'focus' || (c.kind === 'move' && fertile.has(uuidOf(c) ?? null)))
+      )
+    }
   })
 
 /** One read from the companion. `pipeline` in the answer: something is running, so the companion
@@ -243,26 +247,35 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
     const inFlight = open.filter((c) => c.kind === 'move' || c.kind === 'focus').length
     const stuck = yield* stuckCommands
     stuckBy.set(`${uid}:${species}`, stuck)
-    yield* guard('wave join', joinWave(species))
+    const beside = overlaps(yield* cycleStatus(species))
+    if (beside) yield* guard('wave refill', refillWave(species))
     yield* guard(
       'pipeline step',
-      runWave(species, { unsure: result.unmatched.length > 0, inFlight, stuck })
+      runWave(species, {
+        unsure: result.unmatched.length > 0,
+        inFlight,
+        stuck,
+        refill: beside
+      })
     )
 
     const breeding = yield* breedingStatus(species)
     if (breeding?.on) {
       const recent = yield* repo.breedCommandsSince(breeding.startedAt)
-      const wait = yield* blocking(species, yield* openCommands)
-      yield* guard('breeding step', runBreeding(species, { ...wait, recent }))
+      const wait = yield* besideWave(species, blocking(species, yield* openCommands, beside))
+      yield* guard('breeding step', besideWave(species, runBreeding(species, { ...wait, recent })))
     }
     const cloning = yield* cloningStatus(species)
     if (cloning?.on) {
       const recent = yield* repo.cloneCommandsSince(cloning.startedAt)
       const breedingOn = !!(yield* breedingStatus(species))?.on
-      const wait = yield* blocking(species, yield* openCommands)
-      yield* guard('cloning step', runCloning(species, { ...wait, recent, breedingOn }))
+      const wait = yield* besideWave(species, blocking(species, yield* openCommands, beside))
+      yield* guard(
+        'cloning step',
+        besideWave(species, runCloning(species, { ...wait, recent, breedingOn }))
+      )
     }
-    yield* guard('cycle step', runCycle(species, (yield* openCommands).length))
+    yield* guard('cycle step', besideWave(species, runCycle(species, (yield* openCommands).length)))
 
     const wave = yield* repo.getWave(species)
     // A cross or a cloning waits for the next read to go on: ask for it now, not in 5 s.

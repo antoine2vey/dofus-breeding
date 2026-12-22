@@ -1,9 +1,9 @@
 // Backend side of the autopilot (packages/core/src/cycle.ts): on every bridge read, after the wave
 // and the breeding and cloning runs have taken their step, decide whether the next step starts — a
-// breeding run once a wave is done and its mounts are out (amour and XP full), a cloning run once
-// no cross is left, a new raising wave once no cloning is left — and start it. Stored in the database, so a backend restart resumes it.
+// breeding run once raised mounts are out (amour and XP full), a cloning run once no cross is left, a
+// raising wave — and start it. Stored in the database, so a backend restart resumes it.
 
-import { type CycleStep, closeWave, cycleNext, type Species, WAVE_OPEN_MAX_MS } from '@dd/core'
+import { type CycleStep, cycleNext, type Species } from '@dd/core'
 import { Effect } from 'effect'
 import { breedingStatus, planNow, startBreeding } from './Breeding.js'
 import { cloningStatus, startCloning } from './Cloning.js'
@@ -73,6 +73,11 @@ export const cycleStatus = (species: Species) =>
     return (yield* repo.getCycle(species)) as CycleState | null
   })
 
+/** Do the enclos take new mounts as they finish, beside the crosses and clonings? Only under the
+ *  autopilot, and never while a step is held: then the wave ends, so that step can be checked. */
+export const overlaps = (state: CycleState | null): boolean =>
+  !!state?.on && heldSteps(state).length === 0
+
 /** One autopilot decision; `openCommands`: game commands not yet confirmed. */
 export const runCycle = (species: Species, openCommands: number) =>
   Effect.gen(function* () {
@@ -113,6 +118,8 @@ export const runCycle = (species: Species, openCommands: number) =>
       if (last.step === 'raise' && wave && wave.startedAt >= last.at)
         last = { ...last, productive: wave.mountIds.length > 0 }
     }
+    // An enclos finished since: its féconde mounts are new crosses to make.
+    const over = last && (wave?.releasedAt ?? 0) > last.at
 
     const { choice, clone, toRaise } = yield* planNow(species, herd)
     const decision = cycleNext({
@@ -124,9 +131,8 @@ export const runCycle = (species: Species, openCommands: number) =>
       canBreed: !!(choice.pick || choice.withdraw),
       canClone: !!(clone.pick || clone.withdraw),
       toRaise,
-      overlap: heldSteps(state).length === 0,
-      openTooLong: !!wave && Date.now() - wave.startedAt > WAVE_OPEN_MAX_MS,
-      ...(last && last.productive !== undefined
+      overlap: overlaps(state),
+      ...(last && last.productive !== undefined && !over
         ? { last: { step: last.step, productive: last.productive } }
         : {})
     })
@@ -136,16 +142,6 @@ export const runCycle = (species: Species, openCommands: number) =>
       if (state.message !== decision.why || last !== state.last)
         yield* save({ ...state, ...(last ? { last } : {}), message: decision.why })
       return null
-    }
-    if (decision.kind === 'close') {
-      if (wave) yield* repo.setWave(species, wave.mountIds.length ? closeWave(wave) : null)
-      // The step the cycle goes on from is the wave's, as when it starts with all its members.
-      const raised = { step: 'raise' as const, at: Date.now(), productive: !!wave?.mountIds.length }
-      yield* save({ ...state, last: raised, message: `vague complète : ${decision.why}` })
-      yield* Effect.logInfo(
-        `cycle ${species}: wave closed with ${wave?.mountIds.length ?? 0} mount(s): ${decision.why}`
-      )
-      return decision
     }
     if (decision.kind === 'complete') {
       yield* save({
@@ -202,23 +198,19 @@ export const runCycle = (species: Species, openCommands: number) =>
       })
       yield* Effect.logInfo(`cycle ${species}: no cross left, starting the cloning run`)
     } else {
-      const open = decision.open === true
-      const started = yield* startWave(species, { open })
-      // An open wave may start empty: its members are about to be born.
-      if (started.picked === 0 && !open) yield* repo.setWave(species, null)
+      const more =
+        overlaps(state) && !!(choice.pick || choice.withdraw || clone.pick || clone.withdraw)
+      const started = yield* startWave(species, { more })
+      if (started.picked === 0) yield* repo.setWave(species, null)
       yield* save({
         ...state,
         on: true,
         rounds: state.rounds + 1,
-        last: {
-          step: 'raise',
-          at: now,
-          ...(open ? { productive: true } : started.picked === 0 ? { productive: false } : {})
-        },
-        message: `vague démarrée avec ${started.picked} monture(s)${open ? ', ouverte aux naissances' : ''}`
+        last: { step: 'raise', at: now, ...(started.picked === 0 ? { productive: false } : {}) },
+        message: `vague démarrée avec ${started.picked} monture(s)`
       })
       yield* Effect.logInfo(
-        `cycle ${species}: starting ${open ? 'an open' : 'a'} raising wave with ${started.picked} mount(s)`
+        `cycle ${species}: starting a raising wave with ${started.picked} mount(s)`
       )
     }
     return decision

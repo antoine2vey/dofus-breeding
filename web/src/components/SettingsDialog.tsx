@@ -92,11 +92,13 @@ export function SettingsDialog({
             onChange={(e) => setUrl(e.target.value)}
           />
           <div className="row">
-            <button onClick={save}>Enregistrer</button>
-            <button className="ghost" onClick={test}>
+            <button type="button" onClick={save}>
+              Enregistrer
+            </button>
+            <button type="button" className="ghost" onClick={test}>
               Test
             </button>
-            <button className="ghost" onClick={onClose}>
+            <button type="button" className="ghost" onClick={onClose}>
               Fermer
             </button>
           </div>
@@ -128,6 +130,7 @@ export function SettingsDialog({
           )}
           <div className="row">
             <button
+              type="button"
               onClick={async () => {
                 const r = await api.liveToken()
                 setLiveToken(r.token)
@@ -138,6 +141,7 @@ export function SettingsDialog({
               {liveToken ? 'Régénérer' : 'Générer un jeton'}
             </button>
             <button
+              type="button"
               className="ghost"
               onClick={async () => {
                 await api.liveTokenRevoke()
@@ -148,7 +152,7 @@ export function SettingsDialog({
             >
               Révoquer
             </button>
-            <button className="ghost" onClick={onClose}>
+            <button type="button" className="ghost" onClick={onClose}>
               Fermer
             </button>
           </div>
@@ -238,7 +242,7 @@ export function SettingsDialog({
             })}
           </div>
           <div className="row">
-            <button className="ghost" onClick={onClose}>
+            <button type="button" className="ghost" onClick={onClose}>
               Fermer
             </button>
           </div>

@@ -28,7 +28,7 @@ function LoginWall() {
         Suis ta reproduction de montures (dragodinde · muldo · volkorne). Connecte-toi avec Discord
         pour commencer.
       </p>
-      <button className="discord-btn" onClick={() => api.signInDiscord()}>
+      <button type="button" className="discord-btn" onClick={() => api.signInDiscord()}>
         Se connecter avec Discord
       </button>
     </div>
@@ -178,6 +178,7 @@ export default function App() {
         <nav className="tabs">
           {TABS.map(([key, label]) => (
             <button
+              type="button"
               key={key}
               className={tab === key ? 'on' : ''}
               aria-current={tab === key ? 'page' : undefined}
@@ -188,22 +189,31 @@ export default function App() {
           ))}
         </nav>
         <div className="settings">
-          <button className="ghost" onClick={() => setSuccesOpen(true)}>
+          <button type="button" className="ghost" onClick={() => setSuccesOpen(true)}>
             Succès <span className="muted">{done}</span>
           </button>
-          <button className="ghost" onClick={() => setBuyOpen(true)}>
+          <button type="button" className="ghost" onClick={() => setBuyOpen(true)}>
             Acheter
           </button>
           <details className="menu">
             <summary>Réglages</summary>
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: only closes the menu after one of its buttons */}
+            {/* biome-ignore lint/a11y/useKeyWithClickEvents: a button pressed by key clicks too */}
             <div onClick={(e) => e.currentTarget.parentElement?.removeAttribute('open')}>
-              {isDesktop && <button onClick={() => setAutomateOpen(true)}>Automate</button>}
-              <button onClick={() => setSettingsSection('species')}>Espèces et objectifs</button>
-              <button onClick={() => setSettingsSection('webhook')}>
+              {isDesktop && (
+                <button type="button" onClick={() => setAutomateOpen(true)}>
+                  Automate
+                </button>
+              )}
+              <button type="button" onClick={() => setSettingsSection('species')}>
+                Espèces et objectifs
+              </button>
+              <button type="button" onClick={() => setSettingsSection('webhook')}>
                 Alertes Discord {settings.webhookConfigured ? '✓' : ''}
               </button>
               {feed?.naming && (
                 <button
+                  type="button"
                   title="La boucle reconnaît les montures sans leur nom : il ne sert qu’à les lire en jeu."
                   onClick={() =>
                     void api
@@ -221,10 +231,12 @@ export default function App() {
               )}
               {!isDesktop && (
                 <>
-                  <button onClick={() => setSettingsSection('live')}>
+                  <button type="button" onClick={() => setSettingsSection('live')}>
                     Agent {settings.liveConfigured ? '✓' : ''}
                   </button>
-                  <button onClick={() => api.signOut()}>Déconnexion</button>
+                  <button type="button" onClick={() => api.signOut()}>
+                    Déconnexion
+                  </button>
                 </>
               )}
             </div>
@@ -305,6 +317,7 @@ function Modal({
     if (!open && d.open) d.close()
   }, [open])
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: a click outside closes it; Escape already does
     <dialog
       ref={ref}
       className="wide"
@@ -312,7 +325,7 @@ function Modal({
       onClick={(e) => e.target === ref.current && onClose()}
     >
       <div className="modal-close">
-        <button className="ghost" onClick={onClose}>
+        <button type="button" className="ghost" onClick={onClose}>
           ✕
         </button>
       </div>

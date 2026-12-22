@@ -25,9 +25,9 @@ export function SuccesTab({
   // optimistic edit isn't clobbered by a stale poll mid-save. Resetting on `species` change too
   // (the parent already swaps in the new species' achievements).
   const sig = achievements.join(',')
+  // biome-ignore lint/correctness/useExhaustiveDependencies: by content (sig), a new array each read
   useEffect(() => {
     if (!busy) setDone(new Set(achievements))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig, busy, species])
 
   const byGen = useMemo(() => {
@@ -47,7 +47,7 @@ export function SuccesTab({
   }
   const setGen = (cols: string[], on: boolean) => {
     const next = new Set(done)
-    cols.forEach((c) => (on ? next.add(c) : next.delete(c)))
+    for (const c of cols) on ? next.add(c) : next.delete(c)
     save(next)
   }
 
@@ -75,6 +75,7 @@ export function SuccesTab({
                 {cols.filter((c) => done.has(c.name)).length}/{cols.length}
               </span>
               <button
+                type="button"
                 className="mini ghost"
                 disabled={busy}
                 onClick={() =>
@@ -89,7 +90,7 @@ export function SuccesTab({
             </div>
             <div className="succ-grid">
               {cols.map((c) => (
-                <label key={c.name} className={'succ-cell' + (done.has(c.name) ? ' on' : '')}>
+                <label key={c.name} className={`succ-cell${done.has(c.name) ? ' on' : ''}`}>
                   <input
                     type="checkbox"
                     checked={done.has(c.name)}

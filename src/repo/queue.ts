@@ -47,15 +47,23 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
     })
 
   /** Lease the next job for this agent (single writer per user): the first pending command and, up
-   *  to `limit`, those right after it that go with it (jobOf). A cross or cloning goes before the
-   *  moves of the open wave: the newborn or clone is one more mount to place. */
+   *  to `limit`, those right after it that go with it (jobOf). A cross or cloning goes before
+   *  the moves: the newborn or clone is one more mount to place. A bar change goes before both, an
+   *  enclos raises nothing until then, but never before the withdrawals queued ahead of it. */
   const leaseCommands = (limit: number) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
       const rows = yield* sql<{ id: number; species: string; kind: string; payload: string }>`
         SELECT id, species, kind, payload FROM live_command
         WHERE user_id = ${uid} AND state = 'pending'
-        ORDER BY CASE WHEN kind IN ('breed', 'clone') THEN 0 WHEN kind = 'rename' THEN 1 ELSE 2 END, id LIMIT ${Math.max(1, Math.min(limit, 20))}
+        ORDER BY CASE
+          WHEN kind = 'focus' AND NOT EXISTS (
+            SELECT 1 FROM live_command m
+            WHERE m.user_id = ${uid} AND m.state = 'pending' AND m.kind = 'move' AND m.id < live_command.id
+          ) THEN 0
+          WHEN kind IN ('breed', 'clone') THEN 1
+          WHEN kind = 'rename' THEN 2
+          ELSE 3 END, id LIMIT ${Math.max(1, Math.min(limit, 20))}
       `
       const next = rows.map((r) => ({
         id: r.id,

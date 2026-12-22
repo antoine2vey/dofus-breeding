@@ -34,7 +34,7 @@ export const rememberBridge = (species: Species, state: BridgeState) =>
     lastBridge.set(`${uid}:${species}`, { at: Date.now(), state })
   })
 
-// eslint-disable-next-line no-control-regex
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ESC is what starts a colour code
 const ANSI = /\u001b\[[0-9;]*m/g
 
 /** The last `lines` lines of a file, reading at most `maxBytes` from its end; [] if unreadable. */
@@ -113,7 +113,7 @@ export const liveFeed = (species: Species) =>
       result: parse<Record<string, unknown>>(c.result)
     }))
     const bridge = lastBridge.get(`${uid}:${species}`)
-    const backups = process.env['BACKUP_DIR'] ? listBackups(process.env['BACKUP_DIR']) : null
+    const backups = process.env.BACKUP_DIR ? listBackups(process.env.BACKUP_DIR) : null
 
     return {
       now: Date.now(),
@@ -165,7 +165,7 @@ export const liveDetail = (species: Species) =>
         e.body
       ) ?? {})
     }))
-    const dir = process.env['DD_LIVE_LOG_DIR']
+    const dir = process.env.DD_LIVE_LOG_DIR
     const logs = dir
       ? {
           companion: yield* tail(join(dir, 'companion.log'), 250),
