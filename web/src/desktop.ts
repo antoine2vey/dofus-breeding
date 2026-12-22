@@ -1,6 +1,8 @@
 // What the desktop app offers when the page runs inside it (packages/desktop). On the hosted version
 // there is no `__TAURI__`, and the page talks to the server it came from.
 
+import type { FuelStep } from '@dd/core'
+
 interface Tauri {
   core: { invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T> }
 }
@@ -15,6 +17,7 @@ export interface DesktopOptions {
   species: string
   automate: boolean
   refuel: boolean
+  fuelStep: FuelStep
   optimakina: boolean
   autoInject: boolean
 }

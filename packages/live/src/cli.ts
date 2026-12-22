@@ -11,16 +11,26 @@
 //                                   (add --dry-run to log the plan without calling anything)
 //   --bridge --inject <dofus-host.exe>  load the bridge into the game by itself whenever the game
 //                                   runs (90 s or more) and the bridge does not answer
-//   --bridge --execute --refuel     also refuel: a bar read at or below --refuel-at (140000) is filled
-//                                   back to --refuel-to (180000) with the extracts carried, cheapest
-//                                   cap first. Spends items. Closed paddocks are seen through --survey.
+//   --bridge --execute --refuel     also refuel, with the extracts carried, cheapest cap first. Spends
+//                                   items. Closed paddocks are seen through --survey.
+//                                   --fuel-step N is the step the bars run at (core FUEL_STEPS):
+//                                   1 = 40000 to 80000, 2 = 80000 to 140000, 3 (default) = 140000 to
+//                                   180000, 4 = 180000 to 200000
 //   --bridge --execute --optimakina  put an Optimakina (+20% target generation) on the crosses the
 //                                   backend ranks high enough for the stock (highest target
 //                                   generation first; every cross when the backend does not say) while
 //                                   the inventory has one the game accepts; the Animakina (sex) after.
 //                                   Spends items.
 
-import { type FuelKey, parseOptimakinaAsk, readIsComplete, wrongSex } from '@dd/core'
+import {
+  DEFAULT_FUEL_STEP,
+  FUEL_STEPS,
+  type FuelKey,
+  parseFuelStep,
+  parseOptimakinaAsk,
+  readIsComplete,
+  wrongSex
+} from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
 import {
   breedPairs,
@@ -37,8 +47,6 @@ import {
   type MoveAsk,
   moveRides,
   nameIsAt,
-  REFUEL_AT,
-  REFUEL_TO,
   readBridgeState,
   refuelPaddock,
   renameRide,
@@ -75,8 +83,18 @@ const refuel = flag('refuel')
 // Optimakinas may be used: on the crosses the backend's ranking leaves a stack for (highest target
 // generation first, core optimakina.ts), else the Animakina.
 const optimakina = flag('optimakina')
-const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
-const refuelTo = Number(opt('refuel-to', String(REFUEL_TO)))
+// The step decides which extracts are spent: anything unclear stops here rather than run at the
+// default (`--fuel-step=2` and a missing value included).
+const stepArg = args.findIndex((a) => a.startsWith('--fuel-step'))
+const fuelStep =
+  stepArg < 0
+    ? DEFAULT_FUEL_STEP
+    : parseFuelStep(args[stepArg] === '--fuel-step' ? args[stepArg + 1] : undefined)
+if (!fuelStep) {
+  console.error('--fuel-step takes 1, 2, 3 or 4, as in: --fuel-step 3')
+  process.exit(1)
+}
+const { at: refuelAt, to: refuelTo } = FUEL_STEPS[fuelStep]
 // Keep the mating or cloning tab open from one pair to the next (bridge.ts, LabOptions.keepTab). Off
 // until tried live: whether the client keeps the stable list up to date behind the tab is not known.
 const keepLabTab = process.env.DD_KEEP_LAB_TAB === '1'
@@ -129,7 +147,9 @@ const runBridge = async () => {
       (execute
         ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}`
         : ' · read-only') +
-      (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '') +
+      (execute && refuel
+        ? ` · refuelling at step ${fuelStep}: bars ≤ ${refuelAt} to ${refuelTo}`
+        : '') +
       (execute && optimakina ? ' · Optimakinas on the highest generations first' : '')
   )
   // Whatever is queued was planned before this companion could see the game: expire it, and let
@@ -611,15 +631,13 @@ const runBridge = async () => {
     if (!execute || !refuel || dryRun || inFlight || keep?.dead) return undefined
     const seen = [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]
     const low = seen.find(
-      (p) =>
-        (refuelRest.get(p.index) ?? 0) <= Date.now() &&
-        p.bars.some((b) => b.value <= refuelAt && b.value < refuelTo)
+      (p) => (refuelRest.get(p.index) ?? 0) <= Date.now() && p.bars.some((b) => b.value <= refuelAt)
     )
     return low?.index
   }
   const runRefuel = async (paddock: number) => {
     if (!(await alive())) return
-    const out = await refuelPaddock(client, paddock, { to: refuelTo, at: refuelAt })
+    const out = await refuelPaddock(client, paddock, { step: fuelStep })
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
     if (out.ok) {

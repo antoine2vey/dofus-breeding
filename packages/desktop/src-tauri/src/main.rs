@@ -13,7 +13,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use config::{data_dir, Config, Options};
+use config::{data_dir, Config, Options, FUEL_STEPS};
 use injector::GameStatus;
 use serde::Serialize;
 use services::{Job, Launch, Service, ServiceStatus};
@@ -80,6 +80,9 @@ async fn status(d: State<'_, Desktop>) -> Result<Status, String> {
 fn set_options(options: Options, d: State<'_, Desktop>) -> Result<(), String> {
     if !["dragodinde", "muldo", "volkorne"].contains(&options.species.as_str()) {
         return Err(format!("espèce inconnue : {}", options.species));
+    }
+    if !FUEL_STEPS.contains(&options.fuel_step) {
+        return Err(format!("palier de jauge inconnu : {}", options.fuel_step));
     }
     let mut c = d.config.lock().unwrap();
     if c.options == options {
@@ -150,7 +153,7 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
         if o.automate {
             args.extend(["--execute", "--survey", "60000", "--bar-survey", "60000"].map(String::from));
             if o.refuel {
-                args.push("--refuel".into());
+                args.extend(["--refuel".into(), "--fuel-step".into(), o.fuel_step.to_string()]);
             }
             if o.optimakina {
                 args.push("--optimakina".into());

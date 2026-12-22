@@ -14,11 +14,10 @@ import {
   barOfAction,
   type Extract,
   type FuelKey,
+  type FuelStep,
   type OptimakinaAsk,
   optimakinaStacks,
-  planRefuel,
-  REFUEL_AT,
-  REFUEL_TO
+  planRefuel
 } from '@dd/core'
 
 export const LAYOUT = {
@@ -2449,13 +2448,13 @@ export interface RefuelOutcome {
 }
 
 /**
- * Refuel one paddock: open it, top every bar at or below `at` back up to `to` (planRefuel: one fill
- * per cap tier, cheapest first), then reopen the paddock that was open. Spends inventory items.
+ * Refuel one paddock: open it, top its bars up as `step` asks (planRefuel: one fill per cap tier,
+ * cheapest first), then reopen the paddock that was open. Spends inventory items.
  */
 export async function refuelPaddock(
   client: BridgeClient,
   paddock: number,
-  opts: { readonly to?: number; readonly at?: number; readonly dryRun?: boolean } = {}
+  opts: { readonly step?: FuelStep; readonly dryRun?: boolean } = {}
 ): Promise<RefuelOutcome> {
   const calls: Array<{ what: string; result: unknown }> = []
   const first = await readBridgeState(client)
@@ -2482,7 +2481,7 @@ export async function refuelPaddock(
         short: {},
         unreadable: true
       })
-    const plan = planRefuel(start, stock, opts)
+    const plan = planRefuel(start, stock, opts.step)
     if (opts.dryRun || plan.passes.length === 0)
       return done({ ok: true, filled: [], short: plan.short })
     for (const pass of plan.passes) {
@@ -2508,5 +2507,3 @@ export async function refuelPaddock(
     if (back !== undefined && back !== paddock) await select(back)
   }
 }
-
-export { REFUEL_AT, REFUEL_TO }

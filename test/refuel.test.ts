@@ -1,4 +1,4 @@
-import { barOfAction, type Extract, planRefuel } from '@dd/core'
+import { barOfAction, type Extract, parseFuelStep, planRefuel } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
 // A slice of the real inventory read on 2026-12-15 (bar 0 = Slapper, 4 = DragoButt, 5 = Feeder).
@@ -73,5 +73,76 @@ describe('planRefuel', () => {
     )
     const used = plan.passes.flat().reduce((n, x) => n + x.qty, 0)
     expect(used).toBe(3)
+  })
+})
+
+describe('planRefuel at another fuel step', () => {
+  // Every tier in stock for bar 0, so what a step leaves unused is its choice.
+  const all: Extract[] = [...stock, { id: 33500, bar: 0, add: 5000, cap: 0, qty: 10 }]
+
+  it('step 2 leaves a bar above 80000 alone', () => {
+    for (const value of [140000, 100000, 80001])
+      expect(planRefuel([{ kind: 0, value }], all, 2).passes).toEqual([])
+  })
+
+  it('step 2 fills a bar at 80000 to 140000 with the 140k-capped items only', () => {
+    const plan = planRefuel([{ kind: 0, value: 80000 }], all, 2)
+    expect(plan.passes).toEqual([
+      [
+        { id: 33399, qty: 5 },
+        { id: 33378, qty: 2 }
+      ]
+    ])
+    expect(plan.expect[0]).toBe(140000)
+    expect(plan.short).toEqual({})
+  })
+
+  it('step 1 fills a bar at 40000 to 80000 with the 80k-capped items only', () => {
+    expect(planRefuel([{ kind: 0, value: 40001 }], all, 1).passes).toEqual([])
+    const plan = planRefuel([{ kind: 0, value: 40000 }], all, 1)
+    expect(plan.passes).toEqual([[{ id: 33336, qty: 5 }]])
+    expect(plan.expect[0]).toBe(80000)
+    expect(plan.short).toEqual({})
+  })
+
+  it('step 4 fills a bar at 180000 to 200000 with uncapped items', () => {
+    const plan = planRefuel([{ kind: 0, value: 180000 }], all, 4)
+    expect(plan.passes).toEqual([[{ id: 33500, qty: 4 }]])
+    expect(plan.expect[0]).toBe(200000)
+    expect(plan.short).toEqual({})
+  })
+
+  it('step 4 reports the bar short when there is no uncapped item', () => {
+    const plan = planRefuel([{ kind: 4, value: 176000 }], all, 4)
+    expect(plan.passes).toEqual([[{ id: 33412, qty: 2 }]])
+    expect(plan.expect[4]).toBe(180000)
+    expect(plan.short[4]).toBe(20000)
+  })
+})
+
+describe('parseFuelStep', () => {
+  it('takes the four steps, as numbers or digits', () => {
+    expect([1, 2, 3, 4].map(parseFuelStep)).toEqual([1, 2, 3, 4])
+    expect(['1', '2', '3', '4'].map(parseFuelStep)).toEqual([1, 2, 3, 4])
+  })
+
+  it('refuses anything else', () => {
+    for (const bad of [
+      0,
+      5,
+      2.5,
+      Number.NaN,
+      '',
+      '5',
+      '2.5',
+      ' 2',
+      'abc',
+      '--refuel',
+      null,
+      undefined,
+      true,
+      [2]
+    ])
+      expect(parseFuelStep(bad)).toBeUndefined()
   })
 })

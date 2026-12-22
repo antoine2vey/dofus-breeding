@@ -328,7 +328,7 @@ Facts established on the way:
 - **Bar steps** come from the client's `PaddockGaugesData` (6 gauges, identical tiers): max 200000,
   rate 10/20/30/40 per tick up to 80000/140000/180000/200000 (inclusive upper bounds). The app's
   old model (100000, steps 40k/70k/90k) was replaced in `src/domain.ts` and `web/src/util.ts`.
-  Policy: fill to 180000, top up at 140000 (40000 at rate 30 = two full mount stats).
+  Policy: bars run at the step chosen in the app (`FUEL_STEPS`, `@dd/core`); default 3, 140000–180000.
 - **Extracts** are items of type 326 with one `EffectInstancePaddockGauge` effect: `actionId`
   3810 + 2 × bar kind (3810 Slapper … 3820 Feeder), `gaugeValue` per item, `cap` (80000, 140000,
   180000; 0 = uncapped). An item never fills past its cap — the server spends nothing on a bar
@@ -345,8 +345,9 @@ Facts established on the way:
   "use on paddock" path posts the same event: type 326 only, quantity popup above 1).
 - **Planning** (`planRefuel`, `@dd/core`): per bar, tier by tier, cheapest cap first (140k-capped
   items to 140000, then 180k-capped ones), one apply per tier; stock shared, never overspent.
-- **Companion**: `--refuel` (with `--execute`) refuels any read bar ≤ `--refuel-at` to
-  `--refuel-to`; one paddock at a time; 10 min rest after a refuel, 60 min when the stock fell short.
+- **Companion**: `--refuel` (with `--execute`) refuels any read bar at or below the refill
+  threshold of `--fuel-step N` (default 3); one paddock at a time; 10 min rest after a refuel, 60 min
+  when the stock fell short.
 - **Keeping every enclos in step**: the client has no per-paddock bar cache (ffy holds counts only),
   so closed paddocks need their tab opened. `--bar-survey` (default 60 s) opens each, reads only its
   bars (`readOpenBars`, ~4 calls) and reopens the player's; the full `--survey` (default 10 min)

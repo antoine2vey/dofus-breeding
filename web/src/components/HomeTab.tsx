@@ -1,3 +1,4 @@
+import { DEFAULT_FUEL_STEP, FUEL_STEPS } from '@dd/core'
 import { useEffect, useMemo, useState } from 'react'
 import { api, type CycleStep, type FeedBars, type FeedMount, type LiveFeed } from '../api'
 import type { DesktopStatus } from '../desktop'
@@ -8,7 +9,6 @@ import { ago, BARS, clock, describe, hour, lasting, Meter } from './liveShared'
 // needs someone. Everything else is under Diagnostic.
 
 const BAR_MAX = 200000
-const REFUEL_AT = 140000
 
 /** The round, in order: the four phases of an enclos, then what the raised mounts are for. */
 const ROUND = [
@@ -96,6 +96,7 @@ function EnclosCard({
   members,
   raising,
   waits,
+  refuelAt,
   now
 }: {
   e: LiveFeed['enclos'][number]
@@ -104,6 +105,8 @@ function EnclosCard({
   raising: LiveFeed['wave']['enclos'][number] | undefined
   /** Free, and to take the next mounts to raise. */
   waits: boolean
+  /** A bar is topped up once it is down to this. */
+  refuelAt: number
   now: number
 }) {
   const [all, setAll] = useState(false)
@@ -149,8 +152,8 @@ function EnclosCard({
       {shown.map((b) => (
         <div key={b.kind} className={`lv-bar ${b.on ? 'lv-on' : ''}`}>
           <span className="lv-bar-label">{b.label}</span>
-          <Meter value={b.value} max={BAR_MAX} color={b.color} mark={REFUEL_AT} />
-          <span className={`lv-num ${b.on && b.value <= REFUEL_AT ? 'lv-warn' : ''}`}>
+          <Meter value={b.value} max={BAR_MAX} color={b.color} mark={refuelAt} />
+          <span className={`lv-num ${b.on && b.value <= refuelAt ? 'lv-warn' : ''}`}>
             {b.value.toLocaleString('fr-FR')}
           </span>
         </div>
@@ -323,6 +326,7 @@ export function HomeTab({
             members={e.mountIds.flatMap((id) => byId.get(id) ?? [])}
             raising={raising.get(e.id)}
             waits={raising.size > 0 && !raising.has(e.id) && !!e.gameId && refills(feed)}
+            refuelAt={FUEL_STEPS[status?.options.fuelStep ?? DEFAULT_FUEL_STEP].at}
             now={now}
           />
         ))}

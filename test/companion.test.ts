@@ -32,11 +32,20 @@ const freePort = async () => {
   await new Promise((r) => s.close(r))
   return port
 }
-const start = (backendPort: number, bridgePort: number) => {
+const start = (backendPort: number, bridgePort: number, more: string[] = []) => {
   let out = ''
   child = spawn(
     process.execPath,
-    ['--import', 'tsx', 'packages/live/src/cli.ts', '--bridge', '--execute', '--every', '300'],
+    [
+      '--import',
+      'tsx',
+      'packages/live/src/cli.ts',
+      '--bridge',
+      '--execute',
+      '--every',
+      '300',
+      ...more
+    ],
     {
       cwd: root,
       env: {
@@ -103,6 +112,14 @@ it('stops at once when asked while it waits for the game', async () => {
   child!.stdin!.end()
   expect(await c.exited).toBe(0)
   expect(Date.now() - asked).toBeLessThan(2000)
+}, 30_000)
+
+it('refuses to start on a fuel step it cannot read, rather than spend at the default', async () => {
+  for (const more of [['--fuel-step', '5'], ['--fuel-step'], ['--fuel-step=2']]) {
+    const c = start(1, 1, ['--refuel', ...more])
+    await c.until(/--fuel-step takes 1, 2, 3 or 4/)
+    expect(await c.exited).toBe(1)
+  }
 }, 30_000)
 
 type Cmd = { id: number; kind: string; payload: Record<string, unknown> }

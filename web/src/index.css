@@ -363,7 +363,8 @@ dialog input:disabled {
   padding: 6px 9px;
   font-size: 13px;
 }
-.plan-controls input[type="range"] {
+.plan-controls input[type="range"],
+.set-list input[type="range"] {
   width: 200px;
   accent-color: var(--accent);
 }

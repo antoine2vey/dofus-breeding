@@ -2,7 +2,7 @@
 #
 # Start the local live stack as independent background processes: backend (:3000), web UI (:5174)
 # and the bridge companion (moves, bars, renames, every paddock read each minute — every 30 s during
-# a raising wave — and refuel at 140000).
+# a raising wave — and refuel).
 # They outlive the terminal that started them; the companion injects the bridge itself whenever the
 # game runs without it (game up 90 s+), expires whatever was queued before it lost the game, and
 # resumes on its own. Logs go to $LogDir. Stop everything with -Stop.
@@ -17,9 +17,8 @@ param(
   # The bridge host tool; the companion injects the bridge with it whenever the game runs without
   # it. Default: this checkout's build, else the newest build in a sibling workspace.
   [string]$BridgeHost = $env:DD_BRIDGE_HOST,
-  # Refuel a bar read at or below RefuelAt, up to RefuelTo (defaults: the companion's 140000/180000).
-  [int]$RefuelAt = 0,
-  [int]$RefuelTo = 0,
+  # The fuel step (1 to 4) the bars run at; 0 = the companion's default.
+  [int]$FuelStep = 0,
   [switch]$Stop
 )
 $ErrorActionPreference = 'Stop'
@@ -82,7 +81,6 @@ Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js',
 Start-Sleep -Seconds 6
 $companionArgs = @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel')
 if ($BridgeHost) { $companionArgs += @('--inject', $BridgeHost) }
-if ($RefuelAt) { $companionArgs += @('--refuel-at', "$RefuelAt") }
-if ($RefuelTo) { $companionArgs += @('--refuel-to', "$RefuelTo") }
+if ($FuelStep) { $companionArgs += @('--fuel-step', "$FuelStep") }
 Start-Logged 'companion' $root $companionArgs @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://127.0.0.1:3000' }
 Write-Output "logs: $LogDir"
