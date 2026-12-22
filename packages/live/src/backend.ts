@@ -36,11 +36,30 @@ export const createBackend = (base: string, token: string): Backend => {
         ...(init.headers ?? {})
       }
     })
-    if (!res.ok) throw new Error(`${path} → ${res.status} ${await res.text()}`)
+    if (!res.ok) throw Object.assign(new Error(`${path} → ${res.status} ${await res.text()}`), { status: res.status })
     return res
+  }
+  // Acks the backend did not get (down, restarting) wait here and go first on the next call:
+  // a lost ack left its command "sent" for good, and the backend plans nothing while a command is
+  // in flight. 2026-12-21: a backend restart swallowed the ack of an observed move and held the
+  // wave until it was set done by hand. A 4xx (unknown or expired command) is dropped, not retried.
+  type Ack = { id: number; body: string }
+  const outbox: Ack[] = []
+  const send = (a: Ack) => call(`/api/live/commands/${a.id}/ack`, { method: 'POST', body: a.body })
+  const flush = async () => {
+    while (outbox.length) {
+      try {
+        await send(outbox[0]!)
+      } catch (e) {
+        const status = (e as { status?: number }).status
+        if (status === undefined || status >= 500) throw e
+      }
+      outbox.shift()
+    }
   }
   return {
     async lease(limit) {
+      await flush()
       const res = await call('/api/live/commands/lease', {
         method: 'POST',
         body: JSON.stringify({ limit })
@@ -48,10 +67,11 @@ export const createBackend = (base: string, token: string): Backend => {
       return ((await res.json()) as { commands: LeasedCommand[] }).commands
     },
     async ack(id, ok, error, result) {
-      await call(`/api/live/commands/${id}/ack`, {
-        method: 'POST',
+      outbox.push({
+        id,
         body: JSON.stringify({ ok, ...(error ? { error } : {}), ...(result !== undefined ? { result } : {}) })
       })
+      await flush()
     },
     async expire(reason) {
       const res = await call('/api/live/commands/expire', { method: 'POST', body: JSON.stringify({ reason }) })
