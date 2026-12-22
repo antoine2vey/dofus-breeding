@@ -106,3 +106,36 @@ describe('cycleNext', () => {
     })
   })
 })
+
+describe('cycleNext with overlap', () => {
+  const both: CycleInput = { ...base, canBreed: true, canClone: true, toRaise: 12, overlap: true }
+  const during: CycleInput = {
+    ...both,
+    wave: wave('build'),
+    waveMembersOut: false,
+    openCommands: 4
+  }
+
+  it('fills the enclos first, then breeds and clones beside them', () => {
+    expect(cycleNext(both)).toEqual({ kind: 'start', step: 'raise' })
+    expect(cycleNext(during)).toEqual({ kind: 'start', step: 'breed' })
+    expect(cycleNext({ ...during, breedingOn: true }).kind).toBe('wait')
+    expect(cycleNext({ ...during, canBreed: false })).toEqual({ kind: 'start', step: 'clone' })
+    expect(cycleNext({ ...during, canBreed: false, canClone: false }).kind).toBe('wait')
+  })
+
+  it('starts the enclos even while crosses go on, once there are mounts to fill one', () => {
+    expect(cycleNext({ ...both, breedingOn: true })).toEqual({ kind: 'start', step: 'raise' })
+    expect(cycleNext({ ...both, breedingOn: true, toRaise: 9 }).kind).toBe('wait')
+    expect(cycleNext({ ...both, toRaise: 9 })).toEqual({ kind: 'start', step: 'breed' })
+    expect(cycleNext({ ...both, canBreed: false, canClone: false, toRaise: 3 })).toEqual({
+      kind: 'start',
+      step: 'raise'
+    })
+  })
+
+  it('goes one step after the other without it', () => {
+    expect(cycleNext({ ...both, overlap: false })).toEqual({ kind: 'start', step: 'breed' })
+    expect(cycleNext({ ...during, overlap: false }).kind).toBe('wait')
+  })
+})

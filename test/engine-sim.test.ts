@@ -1,11 +1,12 @@
-import type { BridgeRide, BridgeState, FuelKey } from '@dd/core'
+import { type BridgeRide, type BridgeState, type FuelKey, raisingIds } from '@dd/core'
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { MULDO_COLOUR_IDS, nameToColourId } from '../packages/protocol/src/colors.js'
-import { cycleStatus, startCycle } from '../src/Cycle.js'
+import { cycleStatus, holdCycle, startCycle } from '../src/Cycle.js'
 import { ingest } from '../src/Engine.js'
+import { waveStatus } from '../src/Pipeline.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -161,14 +162,53 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it.effect('autopilot: the next wave fills the enclos while the crosses and clonings go on', () =>
-  withUser(
+const full = { endurance: 20000, maturite: 20000, amour: 20000, serenity: 100 }
+const [doree, indigo] = ['Doré', 'Indigo'].map((c) => nameToColourId('muldo', c)!)
+
+/** One turn: the companion posts what the game shows, then runs up to four commands. */
+const play = (game: Game) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    game.tick()
+    vi.setSystemTime(Date.now() + TURN)
+    yield* ingest('muldo', game.read(), null)
+    for (let i = 0; i < 4; i++) {
+      vi.setSystemTime(Date.now() + 500)
+      const [cmd] = yield* repo.leaseCommands(1)
+      if (!cmd) break
+      const payload = cmd.payload as Record<string, unknown>
+      if (cmd.kind === 'breed' || cmd.kind === 'clone') {
+        // Never a mount still being raised.
+        const raising = raisingIds(yield* repo.getWave('muldo'))
+        const uuids = (yield* repo.herd).filter((m) => raising.has(m.id)).map((m) => m.gameUuid)
+        expect(uuids).not.toContain(payload.a)
+        expect(uuids).not.toContain(payload.b)
+      }
+      const out = game.run(cmd.kind, payload)
+      yield* repo.ackCommand(cmd.id, out.error ? 'failed' : 'done', out.error, out.result)
+      // A breeding or a cloning waits for the read that shows it.
+      if (cmd.kind === 'breed' || cmd.kind === 'clone') break
+    }
+    for (const pen of game.bars.keys())
+      expect(game.rides.filter((r) => r.at === pen).length).toBeLessThanOrEqual(10)
+    return yield* repo.getWave('muldo')
+  })
+
+const failed = Effect.gen(function* () {
+  const repo = yield* Repo
+  return (yield* repo.listCommands('failed')).map((c) => `${c.kind}: ${c.last_error}`)
+})
+
+const withStore = <A, E>(uid: string, test: Effect.Effect<A, E, Repo>) =>
+  withUser(uid, test).pipe(
+    Effect.provide(Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' }))))
+  )
+
+it.effect('autopilot: enclos fill and refill while the crosses and clonings go on', () =>
+  withStore(
     'u-sim',
     Effect.gen(function* () {
-      const repo = yield* Repo
       const game = new Game(3)
-      const full = { endurance: 20000, maturite: 20000, amour: 20000, serenity: 100 }
-      const [doree, indigo] = ['Doré', 'Indigo'].map((c) => nameToColourId('muldo', c)!)
       for (let i = 0; i < 6; i++) {
         game.add({ sex: 'F', colourId: doree!, s: { ...full } })
         game.add({ sex: 'M', colourId: indigo!, s: { ...full } })
@@ -176,60 +216,93 @@ it.effect('autopilot: the next wave fills the enclos while the crosses and cloni
       for (let i = 0; i < 8; i++)
         game.add({ sex: i % 2 ? 'M' : 'F', colourId: i < 4 ? doree! : indigo! })
 
-      const turn = Effect.gen(function* () {
-        game.tick()
-        vi.setSystemTime(Date.now() + TURN)
-        yield* ingest('muldo', game.read(), null)
-        for (let i = 0; i < 4; i++) {
-          vi.setSystemTime(Date.now() + 500)
-          const [cmd] = yield* repo.leaseCommands(1)
-          if (!cmd) break
-          const out = game.run(cmd.kind, cmd.payload as Record<string, unknown>)
-          yield* repo.ackCommand(cmd.id, out.error ? 'failed' : 'done', out.error, out.result)
-          // A breeding or a cloning waits for the read that shows it.
-          if (cmd.kind === 'breed' || cmd.kind === 'clone') break
-        }
-        for (const pen of game.bars.keys())
-          expect(game.rides.filter((r) => r.at === pen).length).toBeLessThanOrEqual(10)
-        return yield* repo.getWave('muldo')
-      })
-
-      yield* turn // the herd becomes known
+      yield* play(game) // the herd becomes known
       yield* startCycle('muldo')
-      let wave = yield* turn
-      for (let i = 0; i < 10 && !wave; i++) wave = yield* turn // the names are put right first
-      expect(wave?.open).toBe(true)
-      const phases = new Set<string>()
-      for (let i = 0; i < 200 && wave?.phase !== 'done'; i++) {
-        wave = yield* turn
-        if (wave) phases.add(wave.phase)
-        // Never on to the next phase while it can still take members.
-        if (wave && wave.phase !== 'calm') expect(wave.open).toBeUndefined()
+      const filled = new Set<string>()
+      const grown = new Set<string>()
+      let apart = false
+      for (let i = 0; i < 260; i++) {
+        const wave = yield* play(game)
+        for (const g of wave?.groups ?? []) filled.add(`${g.enclosId} ${g.mountIds.join()}`)
+        for (const r of game.rides) if (r.s.amour === 20000) grown.add(r.uuid)
+        apart ||= new Set((wave?.groups ?? []).map((g) => g.phase)).size > 1
       }
-      expect([...phases]).toEqual(['calm', 'build', 'warm', 'love', 'done'])
-
       // Crosses and clonings all went through, with no failed command…
       const firstCross = game.log.indexOf('breed')
       const lastRun = Math.max(game.log.lastIndexOf('breed'), game.log.lastIndexOf('clone'))
-      expect(game.log.filter((l) => l === 'breed').length).toBeGreaterThanOrEqual(4)
+      expect(yield* failed).toEqual([])
       expect(game.log).toContain('clone')
-      expect((yield* repo.listCommands('failed')).map((c) => `${c.kind}: ${c.last_error}`)).toEqual(
-        []
-      )
-      // …while mounts were already going into the enclos, and newborns joined that same wave.
+      // …while mounts were going into the enclos, each enclos in its own phase.
       expect(game.log.slice(firstCross, lastRun)).toContain('in')
-      const herd = yield* repo.herd
-      const newborns = herd.filter((m) => game.born.includes(m.gameUuid ?? ''))
-      const members = new Set(wave!.mountIds)
-      expect(newborns.filter((m) => members.has(m.id)).length).toBeGreaterThan(0)
+      expect(apart).toBe(true)
+      expect(filled.size).toBeGreaterThan(3)
+      // The newborns of the first six crosses were raised in their turn and crossed.
+      expect(game.born.slice(0, 6).filter((u) => !grown.has(u))).toEqual([])
+      expect(game.born.length).toBeGreaterThan(6)
       expect((yield* cycleStatus('muldo'))?.halted).toBeUndefined()
-
-      // Then the cycle goes on to the next crosses by itself.
-      const bred = game.born.length
-      for (let i = 0; i < 40 && game.born.length === bred; i++) yield* turn
-      expect(game.born.length).toBeGreaterThan(bred)
     })
-  ).pipe(
-    Effect.provide(Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' }))))
+  )
+)
+
+it.effect('autopilot with a step held: the wave ends, nothing is refilled, the step waits', () =>
+  withStore(
+    'u-held',
+    Effect.gen(function* () {
+      const game = new Game(2)
+      for (let i = 0; i < 30; i++)
+        game.add({ sex: i % 2 ? 'M' : 'F', colourId: i % 4 < 2 ? doree! : indigo! })
+      yield* play(game)
+      yield* startCycle('muldo')
+      let wave = yield* play(game)
+      for (let i = 0; i < 10 && !wave; i++) wave = yield* play(game)
+      yield* holdCycle('muldo', ['breed'])
+      const members = [...wave!.mountIds].sort()
+      expect(members.length).toBeGreaterThan(10)
+
+      for (let i = 0; i < 200 && wave?.phase !== 'done'; i++) wave = yield* play(game)
+      for (let i = 0; i < 20; i++) wave = yield* play(game)
+      expect(wave?.phase).toBe('done')
+      expect([...wave!.mountIds].sort()).toEqual(members)
+      expect(game.rides.filter((r) => r.s.amour === 20000)).toHaveLength(members.length)
+      expect(game.rides.filter((r) => r.at)).toEqual([])
+      expect(game.born).toEqual([])
+      expect((yield* cycleStatus('muldo'))?.message).toMatch(/^en pause avant les accouplements/)
+
+      // Released: the crosses start and the enclos fill beside them.
+      yield* holdCycle('muldo', [])
+      const at = game.log.length
+      for (let i = 0; i < 12; i++) yield* play(game)
+      expect(game.log.slice(at)).toEqual(expect.arrayContaining(['breed', 'in']))
+      expect(yield* failed).toEqual([])
+    })
+  )
+)
+
+it.effect('no mount goes into an enclos whose bars the game will not change', () =>
+  withStore(
+    'u-stuck',
+    Effect.gen(function* () {
+      const game = new Game(2)
+      game.bars.set(1, ['serenityPlus', 'xp'])
+      const run = game.run.bind(game)
+      game.run = (kind, p) =>
+        kind === 'focus' && p.paddock === 1 ? { error: 'no click' } : run(kind, p)
+      for (let i = 0; i < 20; i++)
+        game.add({
+          sex: i % 2 ? 'M' : 'F',
+          colourId: i % 4 < 2 ? doree! : indigo!,
+          s: { endurance: 0, maturite: 0, amour: 0, serenity: -300 }
+        })
+      yield* play(game)
+      yield* startCycle('muldo')
+      for (let i = 0; i < 25; i++) yield* play(game)
+      const status = yield* waveStatus('muldo')
+      expect(status.enclos.map((e) => e.enclosId)).toHaveLength(2)
+      // The other enclos builds; the one that is stuck took nobody more once that was known.
+      const inside = game.rides.filter((r) => r.at === 1).length
+      for (let i = 0; i < 4; i++) yield* play(game)
+      expect(game.rides.filter((r) => r.at === 1).length).toBeLessThanOrEqual(inside)
+      expect(game.rides.filter((r) => r.at === 2).every((r) => r.s.endurance > 0)).toBe(true)
+    })
   )
 )
