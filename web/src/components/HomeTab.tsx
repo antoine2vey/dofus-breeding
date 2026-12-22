@@ -10,7 +10,7 @@ import { ago, BARS, clock, describe, hour, lasting, Meter } from './liveShared'
 const BAR_MAX = 200000
 const REFUEL_AT = 140000
 
-/** The round, in order: the four phases of a wave, then what the raised mounts are for. */
+/** The round, in order: the four phases of an enclos, then what the raised mounts are for. */
 const ROUND = [
   ['calm', 'Calme'],
   ['build', 'Endurance + maturité'],
@@ -20,6 +20,12 @@ const ROUND = [
   ['clone', 'Clonages']
 ] as const
 
+const heldSteps = (feed: LiveFeed): CycleStep[] =>
+  feed.cycle?.holdSteps ?? (feed.cycle?.hold ? ['breed', 'clone'] : [])
+
+/** With no step held, an enclos that finishes takes new mounts: the wave has no end to announce. */
+const refills = (feed: LiveFeed) => !!feed.cycle?.on && !heldSteps(feed).length
+
 /** The autopilot steps that can be held, in the cycle's order. */
 const HOLD_STEPS: ReadonlyArray<readonly [CycleStep, string]> = [
   ['breed', 'les accouplements'],
@@ -28,15 +34,18 @@ const HOLD_STEPS: ReadonlyArray<readonly [CycleStep, string]> = [
 ]
 
 function Round({ feed, now }: { feed: LiveFeed; now: number }) {
-  const { wave, eta, waiting } = feed.wave
-  const raising = wave && wave.phase !== 'done' ? wave : null
+  const { wave, waiting } = feed.wave
+  const raising = feed.wave.enclos.filter((e) => e.phase !== 'done')
   const active = new Set<string>([
-    ...(raising ? [raising.phase] : []),
+    ...raising.map((e) => e.phase),
     ...(feed.breeding?.on ? ['breed'] : []),
     ...(feed.cloning?.on ? ['clone'] : [])
   ])
-  const at = ROUND.findIndex(([k]) => k === raising?.phase)
-  const next = raising ? ROUND[at + 1]?.[1] : null
+  const at = ROUND.findIndex(([k]) => k === wave?.phase)
+  const goesOn = refills(feed)
+  const ends = raising.flatMap((e) => (e.eta ? [e.eta.waveMs] : []))
+  const measured = raising.every((e) => e.eta?.measured)
+  const until = goesOn ? Math.min(...ends) : Math.max(...ends)
   const title = active.size
     ? ROUND.filter(([k]) => active.has(k))
         .map(([, label]) => label)
@@ -44,38 +53,31 @@ function Round({ feed, now }: { feed: LiveFeed; now: number }) {
     : feed.cycle?.on
       ? 'En attente'
       : 'À l’arrêt'
-  const spent = raising ? now - raising.phaseAt : 0
   return (
     <section className="card hm-round">
       <ol className="hm-steps">
         {ROUND.map(([key, label], i) => (
-          <li key={key} className={active.has(key) ? 'on' : raising && i < at ? 'past' : ''}>
+          <li key={key} className={active.has(key) ? 'on' : raising.length && i < at ? 'past' : ''}>
             {label}
           </li>
         ))}
       </ol>
       <div className="lv-row">
         <h2>{title}</h2>
-        {eta && !raising?.open && (
+        {ends.length > 0 && (
           <span className="hm-eta">
-            {eta.measured ? '' : '≈ '}
-            {lasting(eta.phaseMs)} <small>restant</small>
+            {measured ? '' : '≈ '}
+            {lasting(until)}{' '}
+            <small>{goesOn ? 'avant le prochain enclos' : 'avant la fin de la vague'}</small>
           </span>
         )}
       </div>
-      {raising && eta && !raising.open && (
-        <Meter value={spent} max={spent + eta.phaseMs} color="var(--accent)" />
-      )}
       <p className="hm-next">
-        {raising?.open ? (
+        {ends.length > 0 ? (
           <>
-            {raising.mountIds.length} montures dans la vague, ouverte aux naissances et clonages en
-            cours
-          </>
-        ) : raising && eta ? (
-          <>
-            Ensuite : <b>{next?.toLowerCase()}</b>. Fin de la vague de {raising.mountIds.length}{' '}
-            montures vers <b>{hour(now + eta.waveMs)}</b>
+            {raising.reduce((n, e) => n + e.mounts, 0)} montures en élevage dans {raising.length}{' '}
+            enclos. {goesOn ? 'Prochain enclos prêt vers' : 'Fin de la vague vers'}{' '}
+            <b>{hour(now + until)}</b>
           </>
         ) : (
           feed.cycle?.message
@@ -83,7 +85,7 @@ function Round({ feed, now }: { feed: LiveFeed; now: number }) {
       </p>
       {feed.breeding?.on && <p className="muted">❤ {feed.breeding.message}</p>}
       {feed.cloning?.on && <p className="muted">⧉ {feed.cloning.message}</p>}
-      {raising && waiting && <p className="muted">⏳ {waiting}</p>}
+      {raising.length > 0 && waiting && <p className="muted">⏳ {waiting}</p>}
     </section>
   )
 }
@@ -91,11 +93,18 @@ function Round({ feed, now }: { feed: LiveFeed; now: number }) {
 function EnclosCard({
   e,
   game,
-  members
+  members,
+  raising,
+  waits,
+  now
 }: {
   e: LiveFeed['enclos'][number]
   game: FeedBars | undefined
   members: FeedMount[]
+  raising: LiveFeed['wave']['enclos'][number] | undefined
+  /** Free, and to take the next mounts to raise. */
+  waits: boolean
+  now: number
 }) {
   const [all, setAll] = useState(false)
   const rows = BARS.map((b) => ({
@@ -115,7 +124,28 @@ function EnclosCard({
         <b>{e.name}</b>
         <span className="muted">{members.length}/10</span>
       </div>
-      {!shown.length && <span className="muted">aucune jauge active</span>}
+      {waits && <span className="muted">attend des montures à élever</span>}
+      {raising?.eta && (
+        <div className="lv-phase">
+          <div className="lv-row">
+            <span>{raising.label}</span>
+            <span>
+              {raising.eta.measured ? '' : '≈ '}
+              {lasting(raising.eta.phaseMs)}
+            </span>
+          </div>
+          <Meter
+            value={now - raising.phaseAt}
+            max={now - raising.phaseAt + raising.eta.phaseMs}
+            color="var(--accent)"
+          />
+          <span className="muted">
+            {raising.mounts} montures fécondes vers {hour(now + raising.eta.waveMs)}
+          </span>
+          {raising.waiting && <span className="muted">⏳ {raising.waiting}</span>}
+        </div>
+      )}
+      {!shown.length && !waits && <span className="muted">aucune jauge active</span>}
       {shown.map((b) => (
         <div key={b.kind} className={`lv-bar ${b.on ? 'lv-on' : ''}`}>
           <span className="lv-bar-label">{b.label}</span>
@@ -209,11 +239,14 @@ export function HomeTab({
     () => new Map(feed.mounts.flatMap((m) => (m.gameUuid ? [[m.gameUuid, m] as const] : []))),
     [feed]
   )
+  const raising = new Map(
+    feed.wave.enclos.filter((w) => w.phase !== 'done').map((w) => [w.enclosId, w])
+  )
   const gameBars = new Map<number, FeedBars>()
   for (const p of feed.bridge?.surveyed ?? []) gameBars.set(p.index, p)
   if (feed.bridge?.openPaddock) gameBars.set(feed.bridge.openPaddock.index, feed.bridge.openPaddock)
 
-  const held: CycleStep[] = feed.cycle?.holdSteps ?? (feed.cycle?.hold ? ['breed', 'clone'] : [])
+  const held = heldSteps(feed)
   const cycle = async (action: 'start' | 'stop' | 'hold' | 'release', steps?: CycleStep[]) => {
     setBusy(true)
     try {
@@ -286,6 +319,9 @@ export function HomeTab({
             e={e}
             game={e.gameId ? gameBars.get(Number(e.gameId)) : undefined}
             members={e.mountIds.flatMap((id) => byId.get(id) ?? [])}
+            raising={raising.get(e.id)}
+            waits={raising.size > 0 && !raising.has(e.id) && !!e.gameId && refills(feed)}
+            now={now}
           />
         ))}
       </div>
