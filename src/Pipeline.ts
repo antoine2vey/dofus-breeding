@@ -31,7 +31,7 @@ import {
   waveStep
 } from '@dd/core'
 import { Effect } from 'effect'
-import { type Mount, PARENT_LEVEL } from './domain.js'
+import { BARS, bandRate, type Enclos, type Mount, PARENT_LEVEL } from './domain.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -400,6 +400,17 @@ export const stuckTargets = (
   return { frozen, frozenPaddocks }
 }
 
+/**
+ * What the slowest checked bar of an enclos drains per tick; undefined when none holds fuel. The XP
+ * bar is checked in every phase and no phase waits for it.
+ */
+const slowestRate = (e: Enclos): number | undefined => {
+  const rates = BARS.filter((b) => b.target !== null && e.focus.includes(b.key))
+    .map((b) => bandRate(e.fuel[b.key]))
+    .filter((r) => r > 0)
+  return rates.length ? Math.min(...rates) : undefined
+}
+
 /** The wave, each enclos of it and its last step, for the app. */
 export const waveStatus = (species: Species) =>
   Effect.gen(function* () {
@@ -411,6 +422,7 @@ export const waveStatus = (species: Species) =>
     // The step is only recomputed when no game command is in flight, so while a wave's moves run
     // its enclosIds are the ones from before them: take each member's place from the database.
     const placeOf = new Map((yield* repo.herd).map((m) => [m.id, m.enclosId]))
+    const rateOf = new Map((yield* repo.all).map((e) => [e.id, slowestRate(e)]))
     const now = Date.now()
     const enclos = (wave?.groups ?? []).map((g) => {
       const seen = samples.get(`${key}:${g.enclosId}`)
@@ -421,7 +433,10 @@ export const waveStatus = (species: Species) =>
         label: PHASE_FR[g.phase],
         phaseAt: g.phaseAt,
         mounts: g.mountIds.length,
-        eta: g.phase === 'done' ? null : waveEta(g.phase, g.phaseAt, list, now),
+        eta:
+          g.phase === 'done'
+            ? null
+            : waveEta(g.phase, g.phaseAt, list, now, rateOf.get(g.enclosId)),
         waiting: last?.step?.waits.find((w) => w.enclosId === g.enclosId)?.why ?? null
       }
     })

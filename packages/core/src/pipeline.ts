@@ -29,6 +29,7 @@
 // into game commands, and calls again on the next read.
 
 import type { FuelKey } from './live.js'
+import { FUEL_STEPS } from './refuel.js'
 
 export const WAVE_STAT_MAX = 20000
 /** 2026-12-21: −100 → −1 (and warm +100 → +1): right on the edges of the windows, no margin. */
@@ -452,7 +453,8 @@ const adopt = (
     .filter((g) => g.mountIds.length > 0)
 }
 
-/** How long the phases of an enclos usually take (2026-12-22), until the pace of this one is known. */
+/** How long the phases of an enclos usually take (2026-12-22, bars at USUAL_RATE), until the pace of
+ *  this one is known. */
 export const PHASE_USUAL_MS: Readonly<Record<WavePhase, number>> = {
   calm: 15 * 60_000,
   build: 113 * 60_000,
@@ -460,6 +462,7 @@ export const PHASE_USUAL_MS: Readonly<Record<WavePhase, number>> = {
   love: 113 * 60_000,
   done: 0
 }
+const USUAL_RATE = FUEL_STEPS[3].rate
 
 /** How far a group is from the end of its phase, in stat points. */
 export const groupLeft = (group: WaveGroup, mounts: ReadonlyArray<WaveMount>): number => {
@@ -477,22 +480,24 @@ export interface PhaseSample {
 /**
  * Time left in the phase and until the mounts are féconde, from how fast the furthest member came
  * closer over the samples of this phase; until there is enough of that, from how long the phase
- * usually takes.
+ * usually takes when the bars drain `rate` per tick.
  */
 export function waveEta(
   phase: WavePhase,
   phaseAt: number,
   samples: ReadonlyArray<PhaseSample>,
-  now: number
+  now: number,
+  rate: number = USUAL_RATE
 ): { readonly phaseMs: number; readonly waveMs: number; readonly measured: boolean } {
-  const usual = Math.max(0, PHASE_USUAL_MS[phase] - (now - phaseAt))
+  const usualOf = (p: WavePhase) => (PHASE_USUAL_MS[p] * USUAL_RATE) / rate
+  const usual = Math.max(0, usualOf(phase) - (now - phaseAt))
   const first = samples[0]
   const last = samples[samples.length - 1]
   const gained = first && last ? first.left - last.left : 0
   const took = first && last ? last.at - first.at : 0
   const measured = took >= 5 * 60_000 && gained > 0
   const phaseMs = measured ? Math.max(0, (last!.left * took) / gained - (now - last!.at)) : usual
-  const later = WAVE_PHASES.slice(rank(phase) + 1).reduce((n, p) => n + PHASE_USUAL_MS[p], 0)
+  const later = WAVE_PHASES.slice(rank(phase) + 1).reduce((n, p) => n + usualOf(p), 0)
   return { phaseMs, waveMs: phaseMs + later, measured }
 }
 

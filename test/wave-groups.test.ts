@@ -322,4 +322,25 @@ describe('waveEta', () => {
     expect(eta.waveMs).toBe(30 * min + PHASE_USUAL_MS.warm + PHASE_USUAL_MS.love)
     expect(eta.measured).toBe(true)
   })
+
+  it('takes the usual lengths half as long again when the bars drain 20 per tick, not 30', () => {
+    // Usual at 30: build 113 min, warm 8, love 113.
+    const min = 60_000
+    expect(waveEta('build', NOW, [], NOW + 10 * min).phaseMs).toBe(103 * min)
+    expect(waveEta('build', NOW, [], NOW + 10 * min, 20)).toEqual({
+      phaseMs: 159.5 * min,
+      waveMs: (159.5 + 12 + 169.5) * min,
+      measured: false
+    })
+    // The pace seen in this phase stands as it is; only the phases after it are stretched.
+    const samples = [
+      { at: NOW, left: 20000 },
+      { at: NOW + 10 * min, left: 15000 }
+    ]
+    expect(waveEta('build', NOW, samples, NOW + 10 * min, 20)).toEqual({
+      phaseMs: 30 * min,
+      waveMs: (30 + 12 + 169.5) * min,
+      measured: true
+    })
+  })
 })
