@@ -5,7 +5,15 @@ import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer, Option } from 'effect'
 import { describe } from 'vitest'
-import { focusIsAt, LAYOUT, locate, planFocus, planMove, readBridgeState, rideIsAt } from '../packages/live/src/bridge.js'
+import {
+  focusIsAt,
+  LAYOUT,
+  locate,
+  planFocus,
+  planMove,
+  readBridgeState,
+  rideIsAt
+} from '../packages/live/src/bridge.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -129,42 +137,52 @@ describe('planFocus', () => {
   })
 })
 
-it.effect('changing the bars of a bound enclos queues the game bars; unbound or unchanged queue nothing', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      yield* repo.applyLivePatches('dragodinde', [{ kind: 'enclos-seen', index: 2, enabled: true }])
-      const all = yield* repo.all
-      const bound = all.find((e) => e.gameId === '2')!
-      const unbound = all.find((e) => !e.gameId)
-      yield* repo.patchEnclos(bound.id, { focus: ['amour', 'maturite'] })
-      yield* repo.patchEnclos(bound.id, { focus: ['maturite', 'amour'] }) // same set: nothing
-      yield* repo.patchEnclos(bound.id, { name: 'renamed' }) // no focus in the edit: nothing
-      if (unbound) yield* repo.patchEnclos(unbound.id, { focus: ['endurance'] })
-      const queued = (yield* repo.listCommands('pending'))
-        .filter((c) => c.kind === 'focus')
-        .map((c) => JSON.parse(c.payload))
-      expect(queued).toEqual([{ paddock: 2, bars: ['amour', 'maturite'] }])
-    })
-  )
+it.effect(
+  'changing the bars of a bound enclos queues the game bars; unbound or unchanged queue nothing',
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        yield* repo.applyLivePatches('dragodinde', [
+          { kind: 'enclos-seen', index: 2, enabled: true }
+        ])
+        const all = yield* repo.all
+        const bound = all.find((e) => e.gameId === '2')!
+        const unbound = all.find((e) => !e.gameId)
+        yield* repo.patchEnclos(bound.id, { focus: ['amour', 'maturite'] })
+        yield* repo.patchEnclos(bound.id, { focus: ['maturite', 'amour'] }) // same set: nothing
+        yield* repo.patchEnclos(bound.id, { name: 'renamed' }) // no focus in the edit: nothing
+        if (unbound) yield* repo.patchEnclos(unbound.id, { focus: ['endurance'] })
+        const queued = (yield* repo.listCommands('pending'))
+          .filter((c) => c.kind === 'focus')
+          .map((c) => JSON.parse(c.payload))
+        expect(queued).toEqual([{ paddock: 2, bars: ['amour', 'maturite'] }])
+      })
+    )
 )
 
-it.effect('renaming a linked mount in the app queues the game rename; unlinked or unchanged queue nothing', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const linked = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'F', name: 'old' }))
-      const local = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'M', name: 'x' }))
-      yield* repo.linkMountUuid(linked.id, 'rename-uuid')
-      yield* repo.patchDrago(linked.id, { name: 'new-name' })
-      yield* repo.patchDrago(linked.id, { name: 'new-name' }) // unchanged: nothing
-      yield* repo.patchDrago(local.id, { name: 'y' }) // not linked: nothing
-      const queued = (yield* repo.listCommands('pending'))
-        .filter((c) => c.kind === 'rename')
-        .map((c) => JSON.parse(c.payload))
-      expect(queued).toEqual([{ uuid: 'rename-uuid', name: 'new-name' }])
-    })
-  )
+it.effect(
+  'renaming a linked mount in the app queues the game rename; unlinked or unchanged queue nothing',
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const linked = Option.getOrThrow(
+          yield* repo.addDrago({ color: 'Amande', sex: 'F', name: 'old' })
+        )
+        const local = Option.getOrThrow(
+          yield* repo.addDrago({ color: 'Amande', sex: 'M', name: 'x' })
+        )
+        yield* repo.linkMountUuid(linked.id, 'rename-uuid')
+        yield* repo.patchDrago(linked.id, { name: 'new-name' })
+        yield* repo.patchDrago(linked.id, { name: 'new-name' }) // unchanged: nothing
+        yield* repo.patchDrago(local.id, { name: 'y' }) // not linked: nothing
+        const queued = (yield* repo.listCommands('pending'))
+          .filter((c) => c.kind === 'rename')
+          .map((c) => JSON.parse(c.payload))
+        expect(queued).toEqual([{ uuid: 'rename-uuid', name: 'new-name' }])
+      })
+    )
 )
 
 describe('locate', () => {
@@ -173,10 +191,16 @@ describe('locate', () => {
     ({
       liveInstance: async () => '0xui',
       dump: async ({ addr }: { addr: string }) => objects[addr],
+      dumpMany: async (addrs: string[]) => addrs.map((a) => objects[a]),
       rpc: async () => ({ ok: true })
     }) as unknown as Parameters<typeof locate>[0]
-  const line = (addrs: string[]) => ({ [LAYOUT.line.list]: { _size: addrs.length, _items: { items: addrs.map((a) => ({ $addr: a })) } } })
-  const ui = { [LAYOUT.ui.stable]: { $addr: '0xstable' }, [LAYOUT.ui.paddock]: { $addr: '0xpaddock' } }
+  const line = (addrs: string[]) => ({
+    [LAYOUT.line.list]: { _size: addrs.length, _items: { items: addrs.map((a) => ({ $addr: a })) } }
+  })
+  const ui = {
+    [LAYOUT.ui.stable]: { $addr: '0xstable' },
+    [LAYOUT.ui.paddock]: { $addr: '0xpaddock' }
+  }
   const ride = (uuid: string) => ({ [LAYOUT.ride.uuid]: uuid })
 
   it('finds a ride whose object took an address cached for another ride', async () => {
@@ -200,12 +224,23 @@ describe('readBridgeState', () => {
   // longer matches the end of the read.
   const U = '11111111-2222-3333-4444-555555555555'
   const S = '66666666-7777-8888-9999-000000000000'
-  const line = (addrs: string[]) => ({ [LAYOUT.line.list]: { _size: addrs.length, _items: { items: addrs.map((a) => ({ $addr: a })) } } })
-  const ride = (uuid: string, flag: number) => ({ [LAYOUT.ride.uuid]: uuid, [LAYOUT.ride.name]: 'x', [LAYOUT.ride.fertile]: true, [LAYOUT.ride.line]: flag })
+  const line = (addrs: string[]) => ({
+    [LAYOUT.line.list]: { _size: addrs.length, _items: { items: addrs.map((a) => ({ $addr: a })) } }
+  })
+  const ride = (uuid: string, flag: number) => ({
+    [LAYOUT.ride.uuid]: uuid,
+    [LAYOUT.ride.name]: 'x',
+    [LAYOUT.ride.fertile]: true,
+    [LAYOUT.ride.line]: flag
+  })
   const fake = (openSeq: number[]) => {
     let n = 0
     const objects: Record<string, Record<string, unknown>> = {
-      '0xui': { [LAYOUT.ui.stable]: { $addr: '0xstable' }, [LAYOUT.ui.paddock]: { $addr: '0xpaddock' }, [LAYOUT.ui.service]: { $addr: '0xsvc' } },
+      '0xui': {
+        [LAYOUT.ui.stable]: { $addr: '0xstable' },
+        [LAYOUT.ui.paddock]: { $addr: '0xpaddock' },
+        [LAYOUT.ui.service]: { $addr: '0xsvc' }
+      },
       '0xstable': line(['0xs']),
       '0xpaddock': line(['0xa']),
       '0xa': ride(U, 1),
@@ -214,7 +249,10 @@ describe('readBridgeState', () => {
     return {
       liveInstance: async () => '0xui',
       dump: async ({ addr }: { addr: string }) =>
-        addr === '0xsvc' ? { [LAYOUT.service.openPaddock]: openSeq[Math.min(n++, openSeq.length - 1)] } : objects[addr],
+        addr === '0xsvc'
+          ? { [LAYOUT.service.openPaddock]: openSeq[Math.min(n++, openSeq.length - 1)] }
+          : objects[addr],
+      dumpMany: async (addrs: string[]) => addrs.map((a) => objects[a]),
       rpc: async () => ({ ok: true })
     } as unknown as Parameters<typeof readBridgeState>[0]
   }

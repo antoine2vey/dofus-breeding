@@ -228,11 +228,25 @@ describe('assistantPlan', () => {
   it('stalled herd: falls back to a cross whose aimed colour is not the most probable', () => {
     // Everything up to gen 8 done but Ivoire et Turquoise. The only pair left is lineage-polluted
     // ("Ivoire 29% · Ivoire et Turquoise 21%"), refused by the strict test; nothing else to do.
-    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map((c) => c.name)
+    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map(
+      (c) => c.name
+    )
     const { nextStep } = assistantPlan('dragodinde', {
       mounts: [
-        m({ id: 1, color: 'Ivoire', sex: 'M', status: 'feconde', grandparents: ['Orchidée', 'Indigo et Pourpre'] }),
-        m({ id: 2, color: 'Turquoise', sex: 'F', status: 'feconde', grandparents: ['Ivoire', 'Ivoire'] })
+        m({
+          id: 1,
+          color: 'Ivoire',
+          sex: 'M',
+          status: 'feconde',
+          grandparents: ['Orchidée', 'Indigo et Pourpre']
+        }),
+        m({
+          id: 2,
+          color: 'Turquoise',
+          sex: 'F',
+          status: 'feconde',
+          grandparents: ['Ivoire', 'Ivoire']
+        })
       ],
       enclos: baseEnclos,
       targetGen: 8,
@@ -247,11 +261,25 @@ describe('assistantPlan', () => {
     expect(nextStep.breed[0].rationale).toContain('repli')
   })
   it('stalled herd: falls back even with a clone pending (cloning only fills the next wave)', () => {
-    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map((c) => c.name)
+    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map(
+      (c) => c.name
+    )
     const { nextStep } = assistantPlan('dragodinde', {
       mounts: [
-        m({ id: 1, color: 'Ivoire', sex: 'M', status: 'feconde', grandparents: ['Orchidée', 'Indigo et Pourpre'] }),
-        m({ id: 2, color: 'Turquoise', sex: 'F', status: 'feconde', grandparents: ['Ivoire', 'Ivoire'] }),
+        m({
+          id: 1,
+          color: 'Ivoire',
+          sex: 'M',
+          status: 'feconde',
+          grandparents: ['Orchidée', 'Indigo et Pourpre']
+        }),
+        m({
+          id: 2,
+          color: 'Turquoise',
+          sex: 'F',
+          status: 'feconde',
+          grandparents: ['Ivoire', 'Ivoire']
+        }),
         m({ id: 3, color: 'Ivoire', sex: 'F', status: 'sterile' }),
         m({ id: 4, color: 'Ivoire', sex: 'M', status: 'sterile' })
       ],

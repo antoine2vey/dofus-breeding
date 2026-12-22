@@ -1,13 +1,23 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Me, setUnauthorizedHandler } from './api'
+import { api, type LiveFeed, type Me, setUnauthorizedHandler } from './api'
+import { DesktopSettings } from './components/DesktopSettings'
+import { DiagnosticTab } from './components/DiagnosticTab'
 import { HerdTab } from './components/HerdTab'
+import { HomeTab } from './components/HomeTab'
+import { ago } from './components/liveShared'
 import { PurchasePanel } from './components/PurchasePanel'
 import { SettingsDialog } from './components/SettingsDialog'
-import { LiveTab } from './components/LiveTab'
 import { SuccesTab } from './components/SuccesTab'
+import { type DesktopStatus, desktop, isDesktop } from './desktop'
 import type { AppState, Species } from './types'
 
 type SettingsSection = 'webhook' | 'species' | 'live'
+type Tab = 'home' | 'herd' | 'diagnostic'
+const TABS: ReadonlyArray<readonly [Tab, string]> = [
+  ['home', 'Accueil'],
+  ['herd', 'Troupeau'],
+  ['diagnostic', 'Diagnostic']
+]
 
 /** Logged-out landing — the only thing reachable without a Better Auth session. */
 function LoginWall() {
@@ -31,6 +41,12 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
   const [succesOpen, setSuccesOpen] = useState(false)
   const [buyOpen, setBuyOpen] = useState(false)
+  const [automateOpen, setAutomateOpen] = useState(false)
+  const [tab, setTab] = useState<Tab>('home')
+  const [feed, setFeed] = useState<LiveFeed | null>(null)
+  const [lost, setLost] = useState('')
+  const [status, setStatus] = useState<DesktopStatus | null>(null)
+  const [now, setNow] = useState(Date.now())
   // The selected species drives the live feed and the succès popup. Persisted across reloads.
   const [species, setSpecies] = useState<Species>(
     () => (localStorage.getItem('dd-species') as Species) || 'dragodinde'
@@ -39,13 +55,60 @@ export default function App() {
     localStorage.setItem('dd-species', species)
   }, [species])
 
-  // Resolve auth once on mount; any later 401 (expired session) flips back to the login wall.
+  // Resolve auth once on mount; any later 401 (expired session) flips back to the login wall. The
+  // desktop app has no sign-in: it only waits for its engine to answer.
   useEffect(() => {
-    setUnauthorizedHandler(() => setMe(null))
-    api
-      .me()
-      .then(setMe)
-      .catch(() => setMe(null))
+    let timer = 0
+    const check = () =>
+      api
+        .me()
+        .then((m) => {
+          if (!m && isDesktop) throw new Error('refusé')
+          setMe(m)
+        })
+        .catch(() => {
+          if (isDesktop) timer = window.setTimeout(check, 1000)
+          else setMe(null)
+        })
+    if (!isDesktop) setUnauthorizedHandler(() => setMe(null))
+    void check()
+    return () => clearTimeout(timer)
+  }, [])
+
+  // Pushed by the engine on every change.
+  useEffect(() => {
+    if (!me) return
+    setFeed(null)
+    return api.liveStream(
+      species,
+      (f) => {
+        setFeed(f)
+        setLost('')
+      },
+      setLost
+    )
+  }, [me, species])
+  // Ages keep counting between two events.
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  // The first time, the species the desktop app raises.
+  const raised = status?.options.species
+  useEffect(() => {
+    if (raised && !localStorage.getItem('dd-species-chosen')) setSpecies(raised as Species)
+  }, [raised])
+  // The app's own processes and the game.
+  useEffect(() => {
+    if (!isDesktop) return
+    const load = () =>
+      desktop
+        .status()
+        .then(setStatus)
+        .catch(() => {})
+    void load()
+    const t = setInterval(load, 3000)
+    return () => clearInterval(t)
   }, [])
 
   // Monotonic guard: drop out-of-order /api/state responses so a slow poll can't clobber a fresh
@@ -62,21 +125,27 @@ export default function App() {
     }
   }, [])
 
+  // The herd and the settings: at start, on opening the herd, and while it is shown each time the
+  // game was read. Mutations refresh by themselves.
+  const readAt = tab === 'herd' ? feed?.bridge?.at : undefined
+  // biome-ignore lint/correctness/useExhaustiveDependencies: readAt is what asks for it again
   useEffect(() => {
-    if (!me) return // only poll once signed in
-    refresh()
-    const t = setInterval(refresh, 3000)
-    return () => clearInterval(t)
-  }, [refresh, me])
+    if (me) void refresh()
+  }, [refresh, me, tab, readAt])
 
   // Keep the active species valid — if the persisted one is disabled, fall back to dragodinde.
   useEffect(() => {
     if (state && !state.settings.speciesConfig[species]?.enabled) setSpecies('dragodinde')
   }, [state, species])
 
-  if (me === undefined) return <div className="loading">Loading…</div>
   if (me === null) return <LoginWall />
-  if (!state) return <div className="loading">Loading…</div>
+  if (!me || !state)
+    return (
+      <div className="loading">
+        {isDesktop ? 'Démarrage du moteur…' : 'Chargement…'}
+        {status?.engine.lastError && <p>{status.engine.lastError}</p>}
+      </div>
+    )
 
   const { enclos, stable, achievements, meta, settings } = state
   const done = (achievements[species] ?? []).length
@@ -88,12 +157,15 @@ export default function App() {
   return (
     <>
       <header>
-        <h1>🐉 Élevage</h1>
+        <h1>Élevage</h1>
         {enabledSpecies.length > 1 && (
           <select
             className="species-selector"
             value={species}
-            onChange={(e) => setSpecies(e.target.value as Species)}
+            onChange={(e) => {
+              localStorage.setItem('dd-species-chosen', '1')
+              setSpecies(e.target.value as Species)
+            }}
             title="Espèce active"
           >
             {enabledSpecies.map((s) => (
@@ -103,50 +175,99 @@ export default function App() {
             ))}
           </select>
         )}
+        <nav className="tabs">
+          {TABS.map(([key, label]) => (
+            <button
+              key={key}
+              className={tab === key ? 'on' : ''}
+              aria-current={tab === key ? 'page' : undefined}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <div className="settings">
-          <button className="ghost" title="Succès débloqués en jeu" onClick={() => setSuccesOpen(true)}>
-            🏆 Succès <span className="muted">{done}</span>
+          <button className="ghost" onClick={() => setSuccesOpen(true)}>
+            Succès <span className="muted">{done}</span>
           </button>
-          <button className="ghost" title="Quoi acheter pour finir l'étape plus vite" onClick={() => setBuyOpen(true)}>
-            🛒 Acheter
+          <button className="ghost" onClick={() => setBuyOpen(true)}>
+            Acheter
           </button>
-          <button
-            className="ghost"
-            title="Agent live (dofus)"
-            onClick={() => setSettingsSection('live')}
-          >
-            🔌 Agent {settings.liveConfigured && <span className="cfg-check">✓</span>}
-          </button>
-          <button className="ghost" title="Espèces" onClick={() => setSettingsSection('species')}>
-            🧬 Espèces
-          </button>
-          <button
-            className="ghost"
-            title="Webhook Discord"
-            onClick={() => setSettingsSection('webhook')}
-          >
-            🔔 Webhook {settings.webhookConfigured && <span className="cfg-check">✓</span>}
-          </button>
-          {me && <span className="pill">{me.name ?? 'connecté'}</span>}
-          <button className="ghost" onClick={() => api.signOut()}>
-            Déconnexion
-          </button>
+          <details className="menu">
+            <summary>Réglages</summary>
+            <div onClick={(e) => e.currentTarget.parentElement?.removeAttribute('open')}>
+              {isDesktop && <button onClick={() => setAutomateOpen(true)}>Automate</button>}
+              <button onClick={() => setSettingsSection('species')}>Espèces et objectifs</button>
+              <button onClick={() => setSettingsSection('webhook')}>
+                Alertes Discord {settings.webhookConfigured ? '✓' : ''}
+              </button>
+              {feed?.naming && (
+                <button
+                  title="La boucle reconnaît les montures sans leur nom : il ne sert qu’à les lire en jeu."
+                  onClick={() =>
+                    void api
+                      .setRename(species, !feed.naming?.rename)
+                      .then((r) =>
+                        setFeed(
+                          (f) =>
+                            f && { ...f, naming: { letters: {}, ...f.naming, rename: r.rename } }
+                        )
+                      )
+                  }
+                >
+                  Renommage en jeu : {feed.naming.rename ? 'activé' : 'coupé'}
+                </button>
+              )}
+              {!isDesktop && (
+                <>
+                  <button onClick={() => setSettingsSection('live')}>
+                    Agent {settings.liveConfigured ? '✓' : ''}
+                  </button>
+                  <button onClick={() => api.signOut()}>Déconnexion</button>
+                </>
+              )}
+            </div>
+          </details>
         </div>
       </header>
 
       <main className="single">
-        <LiveTab species={species} />
-        <details className="pane herd-fold">
-          <summary>
-            🐴 Troupeau — {stable.length + enclos.reduce((n, e) => n + e.mounts.length, 0)} montures
-            (keeper modifiable)
-          </summary>
+        {lost && (
+          <div className="hm-alert problem" role="alert">
+            Plus de nouvelles du moteur ({lost}), nouvel essai en cours
+            {feed ? `. Dernières données il y a ${ago(now, feed.now)}.` : '.'}
+          </div>
+        )}
+        {tab === 'herd' ? (
           <HerdTab enclos={enclos} stable={stable} onChanged={refresh} />
-        </details>
+        ) : !feed ? (
+          <div className="pane">Chargement…</div>
+        ) : tab === 'home' ? (
+          <HomeTab
+            species={species}
+            feed={feed}
+            status={status}
+            now={now}
+            onCycle={(cycle) => setFeed((f) => f && { ...f, cycle })}
+          />
+        ) : (
+          <DiagnosticTab species={species} feed={feed} status={status} />
+        )}
       </main>
 
+      {status && (
+        <Modal open={automateOpen} onClose={() => setAutomateOpen(false)}>
+          <DesktopSettings status={status} species={enabledSpecies} />
+        </Modal>
+      )}
+
       <Modal open={succesOpen} onClose={() => setSuccesOpen(false)}>
-        <SuccesTab species={species} achievements={achievements[species] ?? []} onChanged={refresh} />
+        <SuccesTab
+          species={species}
+          achievements={achievements[species] ?? []}
+          onChanged={refresh}
+        />
       </Modal>
 
       <Modal open={buyOpen} onClose={() => setBuyOpen(false)}>
@@ -191,7 +312,9 @@ function Modal({
       onClick={(e) => e.target === ref.current && onClose()}
     >
       <div className="modal-close">
-        <button className="ghost" onClick={onClose}>✕</button>
+        <button className="ghost" onClick={onClose}>
+          ✕
+        </button>
       </div>
       {children}
     </dialog>

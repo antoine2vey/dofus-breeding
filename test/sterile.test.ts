@@ -23,7 +23,14 @@ const TICK_MS = Number(process.env.TICK_MS) || 10000
 const pen = (mounts: Dragodinde[]): Enclos => ({
   id: 1,
   name: 'Enclos 1',
-  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 90000, maturite: 90000, amour: 90000, xp: 0 },
+  fuel: {
+    serenityMinus: 0,
+    serenityPlus: 0,
+    endurance: 90000,
+    maturite: 90000,
+    amour: 90000,
+    xp: 0
+  },
   focus: ['endurance', 'maturite', 'amour'],
   mounts
 })

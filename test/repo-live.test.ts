@@ -188,7 +188,9 @@ it.effect('a mount gone from the game leaves its enclos and every planner input'
       const m = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'F' }))
       yield* repo.moveDrago(m.id, enclosId)
       yield* repo.linkMountUuid(m.id, 'uuid-gone')
-      yield* repo.applyLivePatches('dragodinde', [{ kind: 'miss', id: m.id, missed: 2, gone: true }])
+      yield* repo.applyLivePatches('dragodinde', [
+        { kind: 'miss', id: m.id, missed: 2, gone: true }
+      ])
       const row = (yield* repo.allMounts).find((x) => x.id === m.id)!
       expect(row.gone).toBe(true) // kept, never deleted
       expect(row.enclosId).toBeNull()
@@ -202,8 +204,12 @@ it.effect('a newborn the game reports adopts the birth recorded in the app, line
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
-      const dad = Option.getOrThrow(yield* repo.addDrago({ color: 'Pourpre', sex: 'M', status: 'feconde' }))
-      const mum = Option.getOrThrow(yield* repo.addDrago({ color: 'Indigo', sex: 'F', status: 'feconde' }))
+      const dad = Option.getOrThrow(
+        yield* repo.addDrago({ color: 'Pourpre', sex: 'M', status: 'feconde' })
+      )
+      const mum = Option.getOrThrow(
+        yield* repo.addDrago({ color: 'Indigo', sex: 'F', status: 'feconde' })
+      )
       const recorded = Option.getOrThrow(
         yield* repo.recordCross({ parentAId: dad.id, parentBId: mum.id, color: 'Indigo', sex: 'M' })
       )
@@ -234,69 +240,100 @@ it.effect('a newborn the game reports adopts the birth recorded in the app, line
   )
 )
 
-it.effect('trackClones: the row the game kept takes the new uuid, the other retires and frees its uuid', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const add = (uuid: string, level: number, grandparents: [string, string]) =>
-        Effect.gen(function* () {
-          const m = Option.getOrThrow(yield* repo.addDrago({ color: 'Dorée', sex: 'M', status: 'sterile' }))
-          yield* repo.linkMountUuid(m.id, uuid)
-          yield* repo.applyLivePatches('dragodinde', [
-            { kind: 'update-facts', id: m.id, fields: { name: 'd-m-d-r', level, xp: level * 1000, grandparents } }
-          ])
-          return m.id
+it.effect(
+  'trackClones: the row the game kept takes the new uuid, the other retires and frees its uuid',
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const add = (uuid: string, level: number, grandparents: [string, string]) =>
+          Effect.gen(function* () {
+            const m = Option.getOrThrow(
+              yield* repo.addDrago({ color: 'Dorée', sex: 'M', status: 'sterile' })
+            )
+            yield* repo.linkMountUuid(m.id, uuid)
+            yield* repo.applyLivePatches('dragodinde', [
+              {
+                kind: 'update-facts',
+                id: m.id,
+                fields: { name: 'd-m-d-r', level, xp: level * 1000, grandparents }
+              }
+            ])
+            return m.id
+          })
+        const a = yield* add('ua', 40, ['Dorée', 'Amande'])
+        const b = yield* add('ub', 83, ['Dorée', 'Rousse'])
+        const [id] = yield* repo.enqueueCommands('dragodinde', [
+          { kind: 'clone', payload: { a: 'ua', b: 'ub', aId: a, bId: b } }
+        ])
+        yield* repo.leaseCommands(1)
+        // Both inputs left the lists; the window showed a new level-1 ride with ub's parent colours.
+        yield* repo.ackCommand(id!, 'done', undefined, {
+          listed: [],
+          result: {
+            uuid: 'unew',
+            name: 'd-m-d-r',
+            sex: 'M',
+            level: 1,
+            xp: 0,
+            fertile: true,
+            colourId: 18,
+            parentColourIds: [18, 10]
+          }
         })
-      const a = yield* add('ua', 40, ['Dorée', 'Amande'])
-      const b = yield* add('ub', 83, ['Dorée', 'Rousse'])
-      const [id] = yield* repo.enqueueCommands('dragodinde', [{ kind: 'clone', payload: { a: 'ua', b: 'ub', aId: a, bId: b } }])
-      yield* repo.leaseCommands(1)
-      // Both inputs left the lists; the window showed a new level-1 ride with ub's parent colours.
-      yield* repo.ackCommand(id!, 'done', undefined, {
-        listed: [],
-        result: { uuid: 'unew', name: 'd-m-d-r', sex: 'M', level: 1, xp: 0, fertile: true, colourId: 18, parentColourIds: [18, 10] }
+        const out = yield* repo.trackClones(0)
+        expect(out[0]?.outcome).toEqual({ survivorId: b, consumedId: a, uuid: 'unew', by: 'facts' })
+        const all = yield* repo.allMounts
+        const kept = all.find((m) => m.id === b)!
+        const gone = all.find((m) => m.id === a)!
+        expect(kept.gameUuid).toBe('unew')
+        expect(kept.status).toBe('fertile')
+        expect(kept.gone ?? false).toBe(false)
+        expect(gone.gone).toBe(true)
+        expect(gone.gameUuid ?? null).toBeNull()
+        // applied once
+        expect(yield* repo.trackClones(0)).toEqual([])
       })
-      const out = yield* repo.trackClones(0)
-      expect(out[0]?.outcome).toEqual({ survivorId: b, consumedId: a, uuid: 'unew', by: 'facts' })
-      const all = yield* repo.allMounts
-      const kept = all.find((m) => m.id === b)!
-      const gone = all.find((m) => m.id === a)!
-      expect(kept.gameUuid).toBe('unew')
-      expect(kept.status).toBe('fertile')
-      expect(kept.gone ?? false).toBe(false)
-      expect(gone.gone).toBe(true)
-      expect(gone.gameUuid ?? null).toBeNull()
-      // applied once
-      expect(yield* repo.trackClones(0)).toEqual([])
-    })
-  )
+    )
 )
 
-it.effect('purgeGone: deletes what a cloning consumed, keeps the children\'s grandparents', () =>
+it.effect("purgeGone: deletes what a cloning consumed, keeps the children's grandparents", () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
       const add = (uuid: string, grandparents: [string, string]) =>
         Effect.gen(function* () {
-          const m = Option.getOrThrow(yield* repo.addDrago({ color: 'Dorée', sex: 'M', status: 'sterile' }))
+          const m = Option.getOrThrow(
+            yield* repo.addDrago({ color: 'Dorée', sex: 'M', status: 'sterile' })
+          )
           yield* repo.linkMountUuid(m.id, uuid)
           yield* repo.applyLivePatches('dragodinde', [
-            { kind: 'update-facts', id: m.id, fields: { name: 'd-m-d-r', level: 10, xp: 1000, grandparents } }
+            {
+              kind: 'update-facts',
+              id: m.id,
+              fields: { name: 'd-m-d-r', level: 10, xp: 1000, grandparents }
+            }
           ])
           return m.id
         })
       const a = yield* add('ua', ['Dorée', 'Amande'])
       const b = yield* add('ub', ['Dorée', 'Rousse'])
-      const keeper = Option.getOrThrow(yield* repo.addDrago({ color: 'Rousse', sex: 'F', status: 'sterile' }))
+      const keeper = Option.getOrThrow(
+        yield* repo.addDrago({ color: 'Rousse', sex: 'F', status: 'sterile' })
+      )
       yield* repo.patchDrago(keeper.id, { keeper: true })
       const child = Option.getOrThrow(yield* repo.addDrago({ color: 'Dorée et Rousse', sex: 'F' }))
       yield* repo.linkMountUuid(child.id, 'uchild')
-      const [br] = yield* repo.enqueueCommands('dragodinde', [{ kind: 'breed', payload: { a: 'ua', b: 'uk', aId: a, bId: keeper.id } }])
+      const [br] = yield* repo.enqueueCommands('dragodinde', [
+        { kind: 'breed', payload: { a: 'ua', b: 'uk', aId: a, bId: keeper.id } }
+      ])
       yield* repo.leaseCommands(1)
       yield* repo.ackCommand(br!, 'done', undefined, { children: ['uchild'] })
       yield* repo.linkBreedChildren(0)
       expect((yield* repo.allMounts).find((m) => m.id === child.id)?.parentA).toBe(a)
-      const [id] = yield* repo.enqueueCommands('dragodinde', [{ kind: 'clone', payload: { a: 'ua', b: 'ub', aId: a, bId: b } }])
+      const [id] = yield* repo.enqueueCommands('dragodinde', [
+        { kind: 'clone', payload: { a: 'ua', b: 'ub', aId: a, bId: b } }
+      ])
       yield* repo.leaseCommands(1)
       yield* repo.ackCommand(id!, 'done', undefined, { listed: ['ub'] })
       yield* repo.trackClones(0)

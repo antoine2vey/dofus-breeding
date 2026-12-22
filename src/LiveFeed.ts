@@ -1,5 +1,5 @@
-// Live feed: one snapshot of everything moving between the game and the app, for the web's Live
-// page. Read-only: it never decides or queues anything.
+// Live feed: a snapshot of everything moving between the game and the app, pushed to the page on
+// every change (/api/live/stream), and the long parts apart, for its Diagnostic tab (liveDetail). Read-only: it never decides or queues anything.
 //
 //   bridge   the last state the companion posted (kept in memory: the DB stores the facts it
 //            reconciled, not the read itself), plus the history of reads (live_event 'bridge')
@@ -8,10 +8,12 @@
 //   herd     enclos (bars, focus, occupants) and every mount still in the game
 //   logs     the tails of the companion and backend logs (DD_LIVE_LOG_DIR, set by live-stack.ps1)
 
-import { type BridgeState, lettersOf, type Species } from '@dd/core'
-import { Effect } from 'effect'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
+import { type BridgeState, lettersOf, readIsComplete, type Species } from '@dd/core'
+import { Effect } from 'effect'
+import { problemsOf } from './Alerts.js'
+import { listBackups } from './Backup.js'
 import { breedingStatus } from './Breeding.js'
 import { cloningStatus } from './Cloning.js'
 import { cycleStatus } from './Cycle.js'
@@ -20,6 +22,10 @@ import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
 const lastBridge = new Map<string, { at: number; state: BridgeState }>()
+
+/** When the companion last posted a read (this backend run). */
+export const lastReadAt = (uid: string, species: Species): number | null =>
+  lastBridge.get(`${uid}:${species}`)?.at ?? null
 
 /** Called by the bridge ingest with every state the companion posts. */
 export const rememberBridge = (species: Species, state: BridgeState) =>
@@ -41,7 +47,11 @@ const tail = (path: string, lines: number, maxBytes = 96 * 1024) =>
         const len = Math.min(size, maxBytes)
         const buf = Buffer.alloc(len)
         await fh.read(buf, 0, len, size - len)
-        const all = buf.toString('utf8').replace(ANSI, '').split(/\r?\n/).filter((l) => l.trim() !== '')
+        const all = buf
+          .toString('utf8')
+          .replace(ANSI, '')
+          .split(/\r?\n/)
+          .filter((l) => l.trim() !== '')
         // The first line may be cut in the middle when the read did not start at the file's start.
         return (len < size ? all.slice(1) : all).slice(-lines)
       } finally {
@@ -60,6 +70,8 @@ const parse = <T>(s: string | null): T | null => {
     return null
   }
 }
+
+const COMMANDS = 40
 
 export const liveFeed = (species: Species) =>
   Effect.gen(function* () {
@@ -88,7 +100,7 @@ export const liveFeed = (species: Species) =>
       })
     const gone = [...levels.values()].filter((r) => r.gone === 1).length
 
-    const commands = (yield* repo.recentCommands(80)).map((c) => ({
+    const commands = (yield* repo.recentCommands(COMMANDS)).map((c) => ({
       id: c.id,
       kind: c.kind,
       state: c.state,
@@ -100,29 +112,31 @@ export const liveFeed = (species: Species) =>
       payload: parse<Record<string, unknown>>(c.payload),
       result: parse<Record<string, unknown>>(c.result)
     }))
-    const reads = (yield* repo.recentLiveEvents('bridge', 60)).map((e) => ({
-      at: e.observed_at,
-      ...(parse<{ rides?: number; complete?: boolean; open?: number | null; events?: string[] }>(e.body) ?? {})
-    }))
-
-    const dir = process.env['DD_LIVE_LOG_DIR']
-    const logs = dir
-      ? {
-          companion: yield* tail(join(dir, 'companion.log'), 250),
-          errors: yield* tail(join(dir, 'companion.err.log'), 60, 32 * 1024),
-          backend: yield* tail(join(dir, 'backend.log'), 120)
-        }
-      : null
+    const bridge = lastBridge.get(`${uid}:${species}`)
+    const backups = process.env['BACKUP_DIR'] ? listBackups(process.env['BACKUP_DIR']) : null
 
     return {
       now: Date.now(),
       species,
       live: yield* repo.liveStatus(),
-      bridge: lastBridge.get(`${uid}:${species}`) ?? null,
-      reads,
+      // Of the read, only what the enclos cards show: the rides are already in `mounts`.
+      bridge: bridge
+        ? {
+            at: bridge.at,
+            rides: bridge.state.rides.length,
+            whole: readIsComplete(bridge.state),
+            openPaddock: bridge.state.openPaddock,
+            surveyed: bridge.state.surveyed ?? []
+          }
+        : null,
+      problems: yield* problemsOf(species),
+      backup: backups && { last: backups[0]?.at ?? null, count: backups.length },
       cycle: yield* cycleStatus(species),
       // The naming convention: whether the loop renames mounts, and the colour letters to read them.
-      naming: { rename: (yield* repo.getSpeciesConfig)[species].rename, letters: lettersOf(species) },
+      naming: {
+        rename: (yield* repo.getSpeciesConfig)[species].rename,
+        letters: lettersOf(species)
+      },
       wave: yield* waveStatus(species),
       breeding: yield* breedingStatus(species),
       cloning: yield* cloningStatus(species),
@@ -136,7 +150,28 @@ export const liveFeed = (species: Species) =>
         mountIds: e.mounts.map((m) => m.id)
       })),
       mounts,
-      gone,
-      logs
+      gone
     }
+  })
+
+/** The parts only the Diagnostic tab shows: the raw read, the read history and the log tails. */
+export const liveDetail = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const uid = yield* requireUserId
+    const reads = (yield* repo.recentLiveEvents('bridge', 60)).map((e) => ({
+      at: e.observed_at,
+      ...(parse<{ rides?: number; complete?: boolean; open?: number | null; events?: string[] }>(
+        e.body
+      ) ?? {})
+    }))
+    const dir = process.env['DD_LIVE_LOG_DIR']
+    const logs = dir
+      ? {
+          companion: yield* tail(join(dir, 'companion.log'), 250),
+          errors: yield* tail(join(dir, 'companion.err.log'), 60, 32 * 1024),
+          backend: yield* tail(join(dir, 'backend.log'), 120)
+        }
+      : null
+    return { bridge: lastBridge.get(`${uid}:${species}`) ?? null, reads, logs }
   })

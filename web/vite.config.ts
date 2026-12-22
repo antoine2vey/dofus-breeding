@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const BACKEND = process.env.BACKEND_URL ?? "http://localhost:3000";
+const BACKEND = process.env.BACKEND_URL ?? "http://127.0.0.1:3000";
 // Local only: with DEV_BEARER set, the dev proxy signs every /api call with that live-agent token,
 // so the UI runs against a local backend without a Discord app. Never set in production.
 const DEV_BEARER = process.env.DEV_BEARER;

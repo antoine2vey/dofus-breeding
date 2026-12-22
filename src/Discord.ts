@@ -94,6 +94,6 @@ export class Discord extends Effect.Service<Discord>()('app/Discord', {
         yield* post(url, content, embeds)
       })
 
-    return { send, notifyCompletedTo, isConfigured } as const
+    return { send, post, notifyCompletedTo, isConfigured } as const
   })
 }) {}

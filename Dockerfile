@@ -15,6 +15,9 @@ FROM node:24-bookworm AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/
+COPY packages/protocol/package.json ./packages/protocol/
+COPY packages/live/package.json ./packages/live/
+COPY packages/desktop/package.json ./packages/desktop/
 COPY web/package.json ./web/
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
@@ -23,6 +26,9 @@ FROM node:24-bookworm AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/
+COPY packages/protocol/package.json ./packages/protocol/
+COPY packages/live/package.json ./packages/live/
+COPY packages/desktop/package.json ./packages/desktop/
 COPY web/package.json ./web/
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY tsconfig.json tsconfig.build.json ./
@@ -37,6 +43,7 @@ RUN npm run build:server \
 FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
     PORT=3000 \
     DATABASE_FILE=/data/data.db
 
@@ -48,13 +55,15 @@ ENV NODE_ENV=production \
 RUN useradd --system --uid 10001 app \
  && mkdir -p /data && chown app:app /data
 
-# node_modules carries the @dd/core symlink -> ../packages/core, so the runtime
-# must also ship packages/core's built dist + manifest for it to resolve.
+# node_modules carries the @dd/core and @dd/protocol symlinks -> ../packages/*, so the runtime
+# must also ship their built dist + manifest for them to resolve.
 COPY --from=deps  /app/node_modules        ./node_modules
 COPY --from=build /app/dist                ./dist
 COPY --from=build /app/web/dist            ./web/dist
 COPY --from=build /app/packages/core/dist  ./packages/core/dist
 COPY packages/core/package.json ./packages/core/
+COPY --from=build /app/packages/protocol/dist ./packages/protocol/dist
+COPY packages/protocol/package.json ./packages/protocol/
 COPY package.json ./
 
 USER app

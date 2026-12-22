@@ -38,7 +38,10 @@ export interface PurgeChoice {
   readonly why: 'clone' | 'stale'
 }
 
-export function purgeable(i: PurgeInput): { readonly purge: PurgeChoice[]; readonly kept: Array<{ id: number; why: string }> } {
+export function purgeable(i: PurgeInput): {
+  readonly purge: PurgeChoice[]
+  readonly kept: Array<{ id: number; why: string }>
+} {
   const minReads = i.minCompleteReads ?? 3
   const minAge = i.minAgeMs ?? 3_600_000
   const purge: PurgeChoice[] = []
@@ -59,8 +62,10 @@ export function purgeable(i: PurgeInput): { readonly purge: PurgeChoice[]; reado
     }
     const since = r.syncedAt ?? 0
     const reads = i.completeReads.filter((t) => t > since).length
-    if (i.now - since < minAge) kept.push({ id: r.id, why: `gone for less than ${Math.round(minAge / 60_000)} min` })
-    else if (reads < minReads) kept.push({ id: r.id, why: `${reads}/${minReads} whole-herd reads since last seen` })
+    if (i.now - since < minAge)
+      kept.push({ id: r.id, why: `gone for less than ${Math.round(minAge / 60_000)} min` })
+    else if (reads < minReads)
+      kept.push({ id: r.id, why: `${reads}/${minReads} whole-herd reads since last seen` })
     else purge.push({ id: r.id, why: 'stale' })
   }
   return { purge, kept }

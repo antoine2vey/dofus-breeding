@@ -54,13 +54,13 @@ export function SettingsDialog({
     onClose()
   }
   const test = async () => {
-    setMsg('Sending…')
+    setMsg('Envoi…')
     if (url.trim()) {
       const r = await api.setWebhook(url.trim())
       onConfigured(r.webhookConfigured)
     }
     const r = await api.testNotify()
-    setMsg(r.ok ? '✓ Message sent to Discord.' : '✗ Failed: ' + (r.reason ?? 'unknown'))
+    setMsg(r.ok ? '✓ Message envoyé sur Discord.' : `✗ Échec : ${r.reason ?? 'raison inconnue'}`)
   }
   // Patch one species' settings in the local copy and persist the whole config immediately.
   const patchSpecies = async (
@@ -79,9 +79,11 @@ export function SettingsDialog({
     <dialog ref={ref} onClose={onClose} className={section === 'species' ? 'wide' : undefined}>
       {section === 'webhook' && (
         <>
-          <h2>Discord webhook</h2>
+          <h2>Alertes Discord</h2>
           <p className="hint">
-            Discord channel → Settings → Integrations → Webhooks → New Webhook → Copy URL.
+            Un message part quand le jeu ne répond plus, que le pilote auto s'arrête, qu'une action
+            échoue à répétition ou que des extraits manquent. Salon Discord → Modifier →
+            Intégrations → Webhooks → Nouveau webhook → Copier l'URL.
           </p>
           <input
             type="url"
@@ -90,12 +92,12 @@ export function SettingsDialog({
             onChange={(e) => setUrl(e.target.value)}
           />
           <div className="row">
-            <button onClick={save}>Save</button>
+            <button onClick={save}>Enregistrer</button>
             <button className="ghost" onClick={test}>
               Test
             </button>
             <button className="ghost" onClick={onClose}>
-              Close
+              Fermer
             </button>
           </div>
           {msg && <p className="hint">{msg}</p>}
@@ -147,15 +149,15 @@ export function SettingsDialog({
               Révoquer
             </button>
             <button className="ghost" onClick={onClose}>
-              Close
+              Fermer
             </button>
           </div>
           {liveMsg && <p className="hint">{liveMsg}</p>}
           <p className="hint">
-            Lancement (dossier de flux réassemblé) :{' '}
+            Lancement, sur le PC où tourne le jeu :{' '}
             <code>
-              DD_LIVE_BACKEND=&lt;url&gt; DD_LIVE_TOKEN=… node packages/live/dist/cli.js --dir
-              &lt;dir&gt; --dry-run
+              DD_LIVE_BACKEND=&lt;url&gt; DD_LIVE_TOKEN=… node packages/live/dist/cli.js --bridge
+              --species muldo
             </code>
           </p>
         </>
@@ -237,7 +239,7 @@ export function SettingsDialog({
           </div>
           <div className="row">
             <button className="ghost" onClick={onClose}>
-              Close
+              Fermer
             </button>
           </div>
           {speciesMsg && <p className="hint">{speciesMsg}</p>}

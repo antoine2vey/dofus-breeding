@@ -22,6 +22,7 @@
     "web:build": "npm run protocol:build && npm -w dragodinde-web run build",
     "build": "npm run protocol:build && npm -w dragodinde-web run build",
     "build:server": "npm run protocol:build && tsc -p tsconfig.build.json",
+    "app:build": "npm -w @dd/desktop run build",
     "typecheck": "npm run protocol:build && tsc --noEmit",
     "test": "vitest run",
     "format": "biome check --write .",

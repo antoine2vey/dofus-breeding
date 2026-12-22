@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
 import { type BreedAction, type BreedMount, breedPairKey, pickBreed } from '@dd/core'
+import { describe, expect, it } from 'vitest'
 
 const now = 1_000_000
 const mount = (id: number, over: Partial<BreedMount> = {}): BreedMount => ({
@@ -24,7 +24,7 @@ const br = (aId: number, bId: number): BreedAction => ({
 })
 
 describe('pickBreed', () => {
-  it('carries the planner\'s child sex (Animakina) into the pick', () => {
+  it("carries the planner's child sex (Animakina) into the pick", () => {
     const out = pickBreed([{ ...br(1, 2), sex: 'M', sexWhy: 'why' }], [mount(1), mount(2)], { now })
     expect(out.pick).toMatchObject({ aId: 1, bId: 2, sex: 'M', sexWhy: 'why' })
   })
@@ -50,10 +50,10 @@ describe('pickBreed', () => {
     const out = pickBreed([br(1, 2), br(3, 4), br(5, 6), br(7, 8), br(9, 10)], mounts, { now })
     expect(out.pick?.aId).toBe(9)
     expect(out.passed.map((p) => p.why)).toEqual([
-      'mount 1 not identified in the game',
-      'mount 3 not seen in a recent read',
-      'mount 5 is a keeper',
-      'mount 7 is not féconde'
+      'monture 1 non identifiée dans le jeu',
+      'monture 3 pas vue récemment',
+      'monture 5 à garder',
+      'monture 7 pas féconde'
     ])
   })
 

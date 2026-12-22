@@ -37,6 +37,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Build the web page
+        run: npm run web:build
+
   # ---------------------------------------------------------------------------
   # Deploy runs on the self-hosted runner installed on this VPS.
   # Gated on: tests green AND a push to main (never on PRs).

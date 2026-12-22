@@ -11,10 +11,8 @@
 // The two parents are left out of every count: the cross sterilises them. Ties go to the sex the
 // usable herd has fewer of — the herd drifted female with random sexes.
 
-import { pairKey, recipeOf, type Species } from './species.js'
-
 import type { Sex } from './naming.js'
-
+import { pairKey, recipeOf, type Species } from './species.js'
 
 export interface SexMount {
   readonly id: number
@@ -33,7 +31,9 @@ export interface SexChoice {
 
 const other = (s: Sex): Sex => (s === 'M' ? 'F' : 'M')
 
-export function partnersOf(species: Species): ReadonlyMap<string, ReadonlyArray<{ partner: string; child: string }>> {
+export function partnersOf(
+  species: Species
+): ReadonlyMap<string, ReadonlyArray<{ partner: string; child: string }>> {
   const out = new Map<string, Array<{ partner: string; child: string }>>()
   const add = (a: string, b: string, child: string) => {
     const l = out.get(a) ?? []
@@ -56,8 +56,11 @@ export function childSexFor(
   useful: (colour: string) => boolean
 ): SexChoice {
   const left = new Set(parents)
-  const usable = mounts.filter((m) => !left.has(m.id) && m.status !== 'sterile' && !m.keeper && m.color)
-  const count = (colour: string, sex: Sex) => usable.filter((m) => m.color === colour && m.sex === sex).length
+  const usable = mounts.filter(
+    (m) => !left.has(m.id) && m.status !== 'sterile' && !m.keeper && m.color
+  )
+  const count = (colour: string, sex: Sex) =>
+    usable.filter((m) => m.color === colour && m.sex === sex).length
   const herd: Record<Sex, number> = {
     M: usable.filter((m) => m.sex === 'M').length,
     F: usable.filter((m) => m.sex === 'F').length
@@ -86,9 +89,20 @@ export function childSexFor(
   }
   const eps = 1e-9
   const sex: Sex =
-    Math.abs(scores.M - scores.F) > eps ? (scores.M > scores.F ? 'M' : 'F') : herd.M <= herd.F ? 'M' : 'F'
-  return { sex, scores, why: `${sex === 'M' ? '♂' : '♀'} — ${reasons.join(' · ') || 'équilibre du cheptel'}` }
+    Math.abs(scores.M - scores.F) > eps
+      ? scores.M > scores.F
+        ? 'M'
+        : 'F'
+      : herd.M <= herd.F
+        ? 'M'
+        : 'F'
+  return {
+    sex,
+    scores,
+    why: `${sex === 'M' ? '♂' : '♀'} — ${reasons.join(' · ') || 'équilibre du cheptel'}`
+  }
 }
 
 /** Is `key` a recipe of this species (exported for tests). */
-export const isRecipe = (species: Species, a: string, b: string) => recipeOf(species).has(pairKey(a, b))
+export const isRecipe = (species: Species, a: string, b: string) =>
+  recipeOf(species).has(pairKey(a, b))

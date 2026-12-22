@@ -1,0 +1,16 @@
+{
+  "name": "@dd/desktop",
+  "private": true,
+  "version": "0.3.0",
+  "description": "The desktop app: window, tray, supervision of the engine and companion, bridge injection",
+  "type": "module",
+  "scripts": {
+    "bundle": "node scripts/bundle.mjs",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "esbuild": "^0.25.12"
+  }
+}

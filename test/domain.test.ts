@@ -42,7 +42,9 @@ const enclos = (
 describe('tickEnclos', () => {
   it('matches the amour example: 160k band gives +30/tick to every dragodinde', () => {
     // Amour only grows while serenity is above 0 (growsAt).
-    let e = enclos({ amour: 160000 }, [{ ...makeDragodinde(1), stats: { endurance: 0, maturite: 0, amour: 0, serenity: 100 } }])
+    let e = enclos({ amour: 160000 }, [
+      { ...makeDragodinde(1), stats: { endurance: 0, maturite: 0, amour: 0, serenity: 100 } }
+    ])
     let r = tickEnclos(e)
     expect(r.enclos.mounts[0].stats.amour).toBe(30)
     expect(r.enclos.fuel.amour).toBe(159970)
@@ -224,9 +226,13 @@ describe('resolveColor', () => {
 
 describe('tickEnclos — serenity windows', () => {
   it('a checked bar moves its stat only inside the game window of that stat', () => {
-    const at = (serenity: number) => ({ ...makeDragodinde(1), stats: { endurance: 0, maturite: 0, amour: 0, serenity } })
+    const at = (serenity: number) => ({
+      ...makeDragodinde(1),
+      stats: { endurance: 0, maturite: 0, amour: 0, serenity }
+    })
     const fuel = { endurance: 190000, maturite: 190000, amour: 190000 }
-    const gains = (serenity: number, focus: FocusKey[]) => tickEnclos(enclos(fuel, [at(serenity)], focus)).enclos.mounts[0].stats
+    const gains = (serenity: number, focus: FocusKey[]) =>
+      tickEnclos(enclos(fuel, [at(serenity)], focus)).enclos.mounts[0].stats
     expect(gains(-500, ['endurance', 'maturite'])).toMatchObject({ endurance: 40, maturite: 40 })
     expect(gains(-2000, ['endurance', 'maturite'])).toMatchObject({ endurance: 40, maturite: 0 }) // maturité's edge
     expect(gains(300, ['endurance', 'amour'])).toMatchObject({ endurance: 0, amour: 40 })

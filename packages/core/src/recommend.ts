@@ -5,8 +5,8 @@
 
 import { type Cheptel, cheptelAccounting } from './cheptel.js'
 import { maxWeightMatching } from './matching.js'
-import { crossOdds } from './odds.js'
 import type { Sex } from './naming.js'
+import { crossOdds } from './odds.js'
 import { childSexFor } from './sex.js'
 import {
   baseColorsOf,

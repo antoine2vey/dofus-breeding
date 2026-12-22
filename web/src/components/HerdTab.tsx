@@ -248,7 +248,8 @@ export function HerdTab({
 
       <p className="plan-note muted">
         Le troupeau tel que le jeu le montre : le compagnon le lit, déplace les montures et règle
-        les jauges. Seul <b>keeper</b> se règle ici : l'exemplaire que le moteur ne reproduit jamais.
+        les jauges. Seul <b>keeper</b> se règle ici : l'exemplaire que le moteur ne reproduit
+        jamais.
       </p>
     </div>
   )

@@ -14,13 +14,19 @@ import {
   cheptelAccounting,
   type FuelKey,
   genOf,
+  PHASE_FR,
+  type PhaseSample,
+  phaseLeft,
   type Species,
   type Wave,
   type WaveEnclos,
   type WaveMount,
   type WaveStats,
   type WaveStepResult,
+  waveEta,
   waveFrom,
+  waveJoin,
+  waveReserve,
   waveStep
 } from '@dd/core'
 import { Effect } from 'effect'
@@ -34,6 +40,24 @@ interface Seen {
 }
 const seenByUser = new Map<string, Map<string, Seen>>()
 const lastStep = new Map<string, WaveStepResult>()
+/** How far the wave's furthest member was from the end of its phase, over that phase (waveEta). */
+const samples = new Map<string, { phaseAt: number; list: PhaseSample[] }>()
+const SAMPLE_EVERY_MS = 60_000
+const SAMPLES_MAX = 30
+
+const sample = (key: string, wave: Wave, mounts: ReadonlyArray<WaveMount>, now: number) => {
+  const prev = samples.get(key)
+  const list = prev?.phaseAt === wave.phaseAt ? prev.list : []
+  const members = new Set(wave.mountIds)
+  const read = mounts.filter((m) => members.has(m.id) && m.syncedAt !== null)
+  if (read.length < members.size || !read.length) return
+  if (list.length && now - list[list.length - 1]!.at < SAMPLE_EVERY_MS) return
+  const left = Math.max(...read.map((m) => phaseLeft(wave.phase, m.stats)))
+  samples.set(key, {
+    phaseAt: wave.phaseAt,
+    list: [...list, { at: now, left }].slice(-SAMPLES_MAX)
+  })
+}
 
 const statsOf = (r: BridgeRide): WaveStats => {
   const s = { endurance: 0, maturite: 0, amour: 0, serenity: r.serenity }
@@ -172,18 +196,53 @@ export const wavePlan = (species: Species, opts: { targetGen?: number; level?: n
     })
   })
 
-/** Start a wave with the planner's picks (its next step's raise list, in its order). */
-export const startWave = (species: Species, opts: { targetGen?: number; level?: number } = {}) =>
+type Plan = Effect.Effect.Success<ReturnType<typeof wavePlan>>
+
+/** The mounts the planner wants raised, in its order. */
+const raisePicks = (plan: Plan, mounts: ReadonlyArray<WaveMount>): WaveMount[] => {
+  const byId = new Map(mounts.map((m) => [m.id, m]))
+  return plan.nextStep.raise.flatMap((r) => r.mountIds.flatMap((id) => byId.get(id) ?? []))
+}
+
+/** Slots to keep for what the crosses and clonings left will bring (a mount crosses once). */
+const reserveOf = (plan: Plan): number => {
+  const parents = new Set(plan.nextStep.breed.flatMap((b) => [b.aId, b.bId]))
+  return waveReserve(Math.floor(parents.size / 2), plan.nextStep.clone.length)
+}
+
+/** Start a wave with the planner's picks. `open`: crosses and clonings are left to make, so it keeps
+ *  slots for what they bring and takes it in as it comes (joinWave). */
+export const startWave = (
+  species: Species,
+  opts: { targetGen?: number; level?: number; open?: boolean } = {}
+) =>
   Effect.gen(function* () {
     const { repo, uid, waveEnclos, mounts } = yield* context(species)
     const plan = yield* wavePlan(species, opts)
-    const pickIds = plan.nextStep.raise.flatMap((r) => r.mountIds)
-    const byId = new Map(mounts.map((m) => [m.id, m]))
-    const picks = pickIds.map((id) => byId.get(id)).filter((m): m is WaveMount => !!m)
-    const wave = waveFrom(picks, waveEnclos, Date.now())
+    const picks = raisePicks(plan, mounts)
+    const wave = waveFrom(picks, waveEnclos, Date.now(), opts.open ? reserveOf(plan) : undefined)
     yield* repo.setWave(species, wave)
     lastStep.delete(`${uid}:${species}`)
-    return { wave, picked: picks.length }
+    return { wave, picked: opts.open ? wave.mountIds.length : picks.length }
+  })
+
+/** Let an open wave take in the newborns and clones that came, and, as fewer are left to come, the
+ *  other mounts the planner wants raised. */
+export const joinWave = (species: Species) =>
+  Effect.gen(function* () {
+    const { repo, waveEnclos, mounts } = yield* context(species)
+    const wave = yield* repo.getWave(species)
+    if (!wave?.open || wave.phase !== 'calm') return 0
+    const plan = yield* wavePlan(species)
+    const next = waveJoin(wave, raisePicks(plan, mounts), waveEnclos, reserveOf(plan))
+    const joined = next.mountIds.length - wave.mountIds.length
+    if (joined) {
+      yield* repo.setWave(species, next)
+      yield* Effect.logInfo(
+        `pipeline ${species}: ${joined} mount(s) join the open wave (${next.mountIds.length})`
+      )
+    }
+    return joined
   })
 
 export const stopWave = (species: Species) =>
@@ -210,9 +269,10 @@ export const runWave = (
     const wave: Wave | null = yield* repo.getWave(species)
     if (!wave) return null
     const key = `${uid}:${species}`
+    sample(key, wave, mounts, opts.now ?? Date.now())
     if (opts.unsure) {
       const prev = lastStep.get(key)
-      if (prev) lastStep.set(key, { ...prev, waiting: 'a mount is not identified yet: holding' })
+      if (prev) lastStep.set(key, { ...prev, waiting: "une monture n'est pas encore identifiée" })
       return null
     }
     // The DB takes a step's moves and bars as soon as they are queued, before the game has done
@@ -220,7 +280,7 @@ export const runWave = (
     // 2026-12-15: build → warm on withdrawals the game never ran, 40 re-placements queued behind
     // them). So nothing new is decided while the game still has wave commands to run.
     const hold = opts.inFlight
-      ? `${opts.inFlight} game command(s) still running: holding`
+      ? `${opts.inFlight} action(s) encore en cours dans le jeu`
       : undefined
     if (hold) {
       const prev = lastStep.get(key)
@@ -254,7 +314,7 @@ export const runWave = (
           focus: step0.focus.filter((f) => !frozenPaddocks.has(paddockOf.get(f.enclosId) ?? -1)),
           waiting: [
             step0.waiting,
-            `failed 3 times in 15 min, skipped: ${opts.stuck.join(' · ').slice(0, 300)}`
+            `${opts.stuck.length} action(s) laissée(s) de côté après 3 échecs en 15 min`
           ]
             .filter(Boolean)
             .join(' · ')
@@ -280,7 +340,7 @@ export const runWave = (
   })
 
 /**
- * What the repeated failures (`kind payload` keys, Http.ts) point at: the mounts whose moves fail
+ * What the repeated failures (`kind payload` keys, Engine.ts) point at: the mounts whose moves fail
  * (by game uuid) and the game paddocks whose bar changes fail.
  */
 export const stuckTargets = (
@@ -318,13 +378,20 @@ export const waveStatus = (species: Species) =>
     // The step is only recomputed when no game command is in flight, so while a wave's moves run
     // its enclosIds are the ones from before them: take each member's place from the database.
     const placeOf = new Map((yield* repo.herd).map((m) => [m.id, m.enclosId]))
+    const seen = samples.get(`${uid}:${species}`)
+    const now = Date.now()
     return {
       wave,
+      label: wave ? PHASE_FR[wave.phase] : null,
+      eta:
+        wave && wave.phase !== 'done'
+          ? waveEta(wave.phase, wave.phaseAt, seen?.phaseAt === wave.phaseAt ? seen.list : [], now)
+          : null,
       progress: (step?.progress ?? []).map((p) => ({ ...p, enclosId: placeOf.get(p.id) ?? null })),
       waiting:
         step?.waiting ??
         (wave && wave.phase !== 'done' && !step
-          ? 'waiting for a read from the game (is the breeding window open?)'
+          ? "en attente d'une lecture du jeu (la fenêtre d'élevage est-elle ouverte ?)"
           : null),
       lastMoves: step?.moves ?? [],
       lastFocus: step?.focus ?? []

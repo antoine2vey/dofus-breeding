@@ -1,173 +1,125 @@
-# 🐉 Dragodinde Notif
+# Élevage Dofus
 
-Dofus dragodinde breeding tracker that sends a Discord notification when the
-stats you're focusing reach their goal. See the
-[breeder's guide](https://www.dofuspourlesnoobs.com/guide-de-l-eleveur.html).
+Raises, breeds and clones mounts (dragodinde, muldo, volkorne) in Dofus 3 by itself, and shows what
+it is doing. It reads the herd in the running game, decides the next step, carries it out in the
+game, and starts again.
 
-**Stack:** TypeScript + [Effect](https://effect.website) (HTTP `@effect/platform`,
-storage `@effect/sql` + SQLite) for the backend, **React + TypeScript (Vite)** for
-the frontend.
+There are two ways to run it:
 
-## How it works
+- **The desktop app** (Windows), on the PC where the game runs. One window that does everything.
+- **The hosted version** (Docker), with Discord sign-in: the herd, the planner and the alerts, fed
+  by a companion running on the PC with the game.
 
-- 1–6 **enclosures**, each with shared **fuel bars** (0–100,000):
-  Serenity − / Serenity + / Endurance / Maturity / Love.
-- Each enclosure holds up to **10 dragodindes**. A dragodinde has 4 stats:
-  Endurance / Maturity / Love (goal **20,000**) and Serenity (**−5,000…+5,000**,
-  goal = inside the **[−200, +200]** band).
-- Every **10 s** each fuel bar drains by a rate based on its level, feeding the
-  matching stat of every dragodinde by the same amount:
-  - `> 90,000` → ±40 / tick
-  - `> 70,000` → ±30 / tick
-  - `> 40,000` → ±20 / tick
-  - `> 0` → ±10 / tick
-- **Focus**: check up to **2 bars** per enclosure (rolling — checking a 3rd
-  unchecks the oldest). Only checked bars tick and grant XP; Serenity + raises
-  serenity, Serenity − lowers it. A bar auto-unchecks once **every** dragodinde
-  has reached its goal.
-- **Notification**: per dragodinde, when all the enclosure's checked bars have
-  reached their goal *for that dragodinde*. It fires only on the transition
-  (never when already satisfied), and dragodindes that finish in the same tick
-  are grouped into one Discord message.
-- Each active bar shows two ETAs: time until the fuel drops to the next step, and
-  time until the bar maxes out (every dragodinde done).
+## The desktop app
 
-The server advances the simulation continuously (an Effect fiber, tick every
-10 s) even with the window closed. State is persisted to SQLite (`data.db`).
+Install `packages/desktop/src-tauri/target/release/bundle/nsis/Elevage Dofus_*_x64-setup.exe` and
+start it. Then start Dofus and open the breeding window. The app:
 
-## Requirements
+- loads the bridge into the game once it has been up for 90 s, and again after a crash or restart;
+- runs the engine and the companion, and restarts them if they die;
+- stays in the tray when its window is closed. **Quitter** in the tray menu stops everything, after
+  the action under way in the game.
 
-Node 18 (works) or Node 20+/22 (recommended — `nvm use 22`). On Node 18 the
-backend uses a small `File` polyfill and the frontend is pinned to Vite 5.
-Docker is the easiest deploy path (see below).
+Quit it from the tray before installing a new version.
 
-## Install & run
+*Accueil* shows the current phase, the time left, what comes next and any problem. *Diagnostic* has
+the logs, the commands sent to the game and the last read. What the automation may do (act in the
+game, refuel, use Optimakinas) is under *Réglages › Automate*.
+
+### Where the data is
+
+Everything is in `%LOCALAPPDATA%\dofus-breeding`:
+
+| | |
+|---|---|
+| `live.db` | the database |
+| `backups\live-<date>-<time, UTC>.db` | copies: at every start and every 6 h, each one checked. All are kept 3 days, then one a day for 30 days |
+| `config.json` | the options, the port, and the key the window and companion use to reach the engine |
+| `logs\` | engine and companion logs |
+
+The engine only listens on `127.0.0.1`, and only answers with that key. It refuses to start on a
+damaged database.
+
+**To restore a copy:** quit the app, delete `live.db-wal` and `live.db-shm`, replace `live.db` with
+the copy (renamed to `live.db`), and start the app.
+
+### Build it
+
+Needs Node 24, Rust with the MSVC toolchain (the app) and the GNU one (the bridge), and WebView2.
 
 ```bash
-# backend
 npm install
-
-# frontend (build once for production)
-npm run build          # = npm --prefix web install && build  -> web/dist
-
-npm start              # http://localhost:3000 (serves the React app + the API)
+(cd packages/bridge && cargo build --release)   # the DLL that runs inside the game
+npm run app:build                               # page + engine + companion + installer
 ```
 
-### Development (frontend hot reload)
+`DD_DATA_DIR` points the app at another data folder, to try a build on a copy of the database.
 
-Two terminals:
+## How it decides
+
+```
+raise a wave (calm → endurance + maturité → sérénité + → amour)
+  → breed the féconde mounts → clone the stériles → raise the next wave → …
+```
+
+- The next wave starts while the crosses and clonings are still being made: it stays open, in calm,
+  and takes in the newborns and clones as they come. Not while a step is held for approval; the steps
+  then follow one another.
+- Every decision is made on what the last read showed. A move or a bar change is confirmed in the
+  game before the next one, and one that keeps failing is set aside for 15 min.
+- Problems (game lost, autopilot stopped, actions that keep failing, extracts missing) show on the
+  first screen, and go to Discord if a webhook is set.
+
+## The hosted version
 
 ```bash
-npm run dev            # Effect backend in watch mode (port 3000)
-npm run web:dev        # Vite on http://localhost:5173, proxies /api -> :3000
+cp .env.example .env
+docker compose up --build -d      # http://localhost:3000
+docker compose run --rm migrate   # sign-in tables, app stopped
 ```
 
-Open **http://localhost:5173**.
-
-### Production build (without Docker)
+Data is in the `dragodinde-data` volume; `docker compose down -v` deletes it. The companion on the
+game's PC feeds it with a token from *Réglages › Agent*:
 
 ```bash
-npm run build:server   # compile src/ -> dist/ (plain JS, no tsx in prod)
-npm run build          # bundle the frontend -> web/dist
-npm run start:prod     # node dist/main.js
+npm run live:build
+DD_LIVE_BACKEND=<url> DD_LIVE_TOKEN=<token> node packages/live/dist/cli.js --bridge --species muldo
 ```
 
-## Docker / deployment
+Without `--execute` it only reads. The options are listed at the top of `packages/live/src/cli.ts`.
 
-The easiest path. Requires Docker (Desktop running).
-
-```bash
-cp .env.example .env          # set DISCORD_WEBHOOK_URL (or leave empty, set it from the UI)
-docker compose up --build -d  # build the multi-stage image + start
-```
-
-Open **http://localhost:3000** (or `http://localhost:$HOST_PORT` if you change the host port).
-
-- SQLite data lives in the named volume **`dragodinde-data`** (mounted at `/data`) and
-  survives `docker compose down`. **`docker compose down -v` DELETES the data.**
-- Under Docker, `DATABASE_FILE` is fixed to `/data/data.db` and the container always
-  listens on `3000`; only **`HOST_PORT`** changes the host-side port. The container runs
-  **non-root**, with a **read-only** root filesystem (only `/data` is writable),
-  `cap_drop: ALL`, and `no-new-privileges`.
-- The image compiles the server to JS (`node dist/main.js`, no tsx) and serves the built
-  frontend. Node 20 base (`better-sqlite3`'s native binaries are prebuilt for glibc — stay
-  on `bookworm`, not alpine).
-
-Logs / stop:
-
-```bash
-docker compose logs -f
-docker compose down            # keeps the data
-```
-
-> Using a bind mount instead of the named volume? Pre-create the dir owned by `10001:10001`
-> (`mkdir -p data && sudo chown 10001:10001 data`) or the non-root app can't write the DB.
-
-## Discord webhook
-
-Discord channel → **Settings → Integrations → Webhooks → New Webhook → Copy URL**,
-then paste the URL via the **⚙︎ Discord** button (the "Test" button verifies it).
-Or set `DISCORD_WEBHOOK_URL` in the environment (the URL set in the UI takes priority).
-
-## Settings (env)
-
-| Variable | Default | Purpose |
+| Variable | Default | |
 |---|---|---|
-| `PORT` | `3000` | HTTP port (container fixed to 3000 under Docker) |
-| `HOST_PORT` | `3000` | Docker only — host-side port mapped to 3000 |
-| `DATABASE_FILE` | `data.db` | SQLite file (fixed to `/data/data.db` under Docker) |
-| `TICK_MS` | `10000` | Tick interval (set `1000` for fast testing) |
-| `DISCORD_WEBHOOK_URL` | — | Default webhook (overridden by the one set in the UI) |
-| `APP_VERSION` | `0.2.0` | Docker only — image tag |
+| `HOST` | `127.0.0.1` (`0.0.0.0` in Docker) | address to listen on |
+| `PORT` | `3000` | |
+| `DATABASE_FILE` | `data.db` | SQLite file |
+| `BACKUP_DIR` | — | copies of the database go there; none when unset |
+| `DISCORD_WEBHOOK_URL` | — | default webhook, the one set in the app wins |
+| `DD_LIVE_LOG_DIR` | — | log folder shown under *Diagnostic* |
 
-## Tests
-
-```bash
-npm test               # vitest: simulation logic + in-memory SQLite repo
-npm run typecheck      # tsc (backend)
-```
-
-## Structure
-
-```
-src/                 Effect backend
-  domain.ts          pure logic (bands, tick, completion, auto-uncheck) — tested
-  Database.ts        SqliteClient layer
-  Repo.ts            Effect service: enclosure/dragodinde CRUD + tick + settings + live sync (SQLite)
-  Discord.ts         Effect service: Discord webhook
-  Ticker.ts          background fiber (tick every TICK_MS)
-  Http.ts            HTTP routes (incl. /api/live/*) + static file serving (web/dist)
-  main.ts            layer composition + launch
-packages/core/       pure engine (@dd/core): plan, odds, naming, reconcile, expectations
-packages/protocol/   @dd/protocol: game framing + obfuscation-proof decoders (fixture-tested)
-packages/live/       @dd/live: local agent (replay now, WinDivert proxy next)
-web/                 React + TS frontend (Vite)
-  src/App.tsx        state, polling, split panes
-  src/components/    enclosure pane (fuel bars + ETAs), dragodinde pane, webhook dialog
-test/                vitest (+ test/fixtures/live: decoded capture fixtures)
-```
-
-## Live sync (game → app → game)
-
-The app can be fed from the real game instead of manual entry, and drives in-game actions back.
-Read `LIVE_SYNC_PLAN_V2.md` (design, trust matrix, per-step automation) and `LIVE_CAPTURE_TODO.md`
-(the recordings needed for the write path).
+## Development
 
 ```bash
-npm run protocol:build           # decoders + fixtures
-node scripts/live-smoke.mjs      # end-to-end ingest check against a running server
-
-DD_LIVE_BACKEND=http://localhost:3000 DD_LIVE_TOKEN=<token> \
-  node packages/live/dist/cli.js --dir %TEMP%\dd-cap --dry-run
+npm run dev          # engine on :3000
+npm run web:dev      # page on :5173, proxies /api
+npm test
+npm run typecheck
+npm run format       # CI refuses unformatted code
 ```
 
-Observation-only (`--dry-run`) already imports the herd, tracks enclos fuel/focus, records births,
-moves and succès, and auto-queues renames/moves — nothing is written to the game yet.
+`scripts/live-stack.ps1` runs engine, page and companion from the sources, against the game.
 
-## Usage
-
-1. Enter each fuel bar's value (field under the bar) to match your game.
-2. If needed, adjust a dragodinde's current stats (click the value, or use the
-   quick buttons: 0 / 20k for stats, −1 / +1 for serenity).
-3. Check up to 2 bars to focus.
-4. Let it run — you get a Discord ping as each dragodinde reaches the focused goals.
+```
+src/                 the engine
+  Engine.ts          one read of the game → what is stored, then one step of each part
+  Cycle.ts           the autopilot; Pipeline.ts the wave; Breeding.ts, Cloning.ts the runs
+  Repo.ts, repo/     the store (SQLite): schema, herd, queue, live, runs, settings
+  LiveFeed.ts        what the page shows; Bus.ts tells it when to look again
+  Alerts.ts, Backup.ts, Discord.ts, Http.ts
+packages/core/       the rules, pure: planning, odds, waves, reconciling (tested on their own)
+packages/protocol/   game identifiers and frames
+packages/live/       the companion: reads the game and carries out the queue
+packages/bridge/     Rust: the DLL inside the game, its injector, a command-line host
+packages/desktop/    Rust + Tauri: window, tray, supervision, injection
+web/                 the page (React), shared by both versions
+```

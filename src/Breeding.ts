@@ -1,13 +1,21 @@
 // Backend side of the breeding run (packages/core/src/breeding.ts): start, stop, and one step on
 // every bridge read. A step queues at most one game breeding, and only when the game is idle:
-// no command of any kind open, no raising wave under way, and the last breeding's child already
+// no command open that could touch it, no closed raising wave under way, and the last breeding's child already
 // seen and given its parents. The planner is asked again after every child, so each cross is
 // chosen on the herd the game shows now (parents' new status, the child itself). The run ends
 // by itself when the planner has no cross left the game can make.
 //
-// The run lives in memory: a backend restart stops it (start it again from the app).
+// The run is stored in the database: a backend restart resumes it.
 
-import { assistantPlan, breedPairKey, type BreedMount, optimakinaAsk, pickBreed, pickClone, type Species } from '@dd/core'
+import {
+  assistantPlan,
+  type BreedMount,
+  breedPairKey,
+  optimakinaAsk,
+  pickBreed,
+  pickClone,
+  type Species
+} from '@dd/core'
 import { Effect } from 'effect'
 import { type Mount, PARENT_LEVEL } from './domain.js'
 import { seenAt } from './Pipeline.js'
@@ -26,33 +34,49 @@ export interface BreedingRun {
   readonly halted?: string
 }
 
-const runs = new Map<string, BreedingRun>()
-const keyOf = (uid: string, species: Species) => `${uid}:${species}`
-
-/** After a breeding is confirmed, give reads this long to show the parents' new state. */
+/** After a breeding is confirmed, the longest to wait for a read that shows the parents stérile. */
 const SETTLE_MS = 20_000
 
 export const startBreeding = (species: Species) =>
   Effect.gen(function* () {
-    const uid = yield* requireUserId
-    const run: BreedingRun = { on: true, startedAt: Date.now(), bred: 0, message: 'started', skip: [] }
-    runs.set(keyOf(uid, species), run)
+    const repo = yield* Repo
+    const run: BreedingRun = {
+      on: true,
+      startedAt: Date.now(),
+      bred: 0,
+      message: 'démarrés',
+      skip: []
+    }
+    yield* repo.setRun(species, 'breed', run)
     return run
   })
 
 export const stopBreeding = (species: Species) =>
   Effect.gen(function* () {
-    const uid = yield* requireUserId
-    const prev = runs.get(keyOf(uid, species))
-    if (prev) runs.set(keyOf(uid, species), { ...prev, on: false, message: 'stopped' })
+    const repo = yield* Repo
+    const prev = yield* breedingStatus(species)
+    if (prev) yield* repo.setRun(species, 'breed', { ...prev, on: false, message: 'arrêtés' })
   })
 
 export const breedingStatus = (species: Species) =>
   Effect.gen(function* () {
-    const uid = yield* requireUserId
-    return runs.get(keyOf(uid, species)) ?? null
+    const repo = yield* Repo
+    return yield* repo.getRun<BreedingRun>(species, 'breed')
   })
 
+/**
+ * Did a read made after `since` show this mount, and in a state that satisfies `ok`? What a run
+ * waits for after a cross or a cloning, instead of a fixed time.
+ */
+export const shownSince = (
+  uid: string,
+  mount: Mount | undefined,
+  since: number,
+  ok: (m: Mount) => boolean
+): boolean => {
+  const at = seenAt(uid, mount?.gameUuid ?? null)
+  return !!mount && at !== null && at > since && ok(mount)
+}
 
 /**
  * Ask the planner now, on the herd as stored: its crosses and clonings filtered by what the game
@@ -81,7 +105,12 @@ export const planNow = (
         enclosId: m.enclosId,
         grandparents: [...m.grandparents]
       })),
-      enclos: enclos.map((e) => ({ id: e.id, name: e.name, focus: [...e.focus], count: e.mounts.length })),
+      enclos: enclos.map((e) => ({
+        id: e.id,
+        name: e.name,
+        focus: [...e.focus],
+        count: e.mounts.length
+      })),
       targetGen: 10,
       level: PARENT_LEVEL,
       optimakina: false,
@@ -108,7 +137,11 @@ export const planNow = (
     const needByGen: Record<number, number> = {}
     for (const g of plan.roadmap.gens) needByGen[g.gen] = g.rows.reduce((n, r) => n + r.need, 0)
     const optimakina = choice.pick
-      ? optimakinaAsk(plan.nextStep.breed.filter((b) => !passed.has(breedPairKey(b.aId, b.bId))), choice.pick, needByGen)
+      ? optimakinaAsk(
+          plan.nextStep.breed.filter((b) => !passed.has(breedPairKey(b.aId, b.bId))),
+          choice.pick,
+          needByGen
+        )
       : false
     return { choice, clone, toRaise, optimakina }
   })
@@ -123,7 +156,7 @@ interface Cmd {
 }
 
 /**
- * One step of the run. `open`: the commands not yet settled; `recent`: breed commands settled
+ * One step of the run. `open`: the unsettled commands it must wait for (Engine.ts); `recent`: breed commands settled
  * during the run (newest first). Returns what it queued, or null.
  */
 export const runBreeding = (
@@ -133,16 +166,13 @@ export const runBreeding = (
   Effect.gen(function* () {
     const repo = yield* Repo
     const uid = yield* requireUserId
-    const key = keyOf(uid, species)
-    const run = runs.get(key)
+    const run = yield* breedingStatus(species)
+    const save = (r: BreedingRun) => repo.setRun(species, 'breed', r)
     if (!run?.on) return null
     const now = q.now ?? Date.now()
-    const hold = (message: string) => {
-      runs.set(key, { ...run, message })
-      return null
-    }
-    if (q.waveRunning) return hold('a raising wave is running: waiting')
-    if (q.open.length) return hold(`${q.open.length} game command(s) still running: waiting`)
+    const hold = (message: string) => Effect.as(save({ ...run, message }), null)
+    if (q.waveRunning) return yield* hold('en attente de la fin de la vague')
+    if (q.open.length) return yield* hold(`${q.open.length} action(s) encore en cours dans le jeu`)
 
     // Count this run's results; a pair that failed twice is not asked again in it. Once is not
     // enough: the first cross after a run of moves was refused (the window stayed empty, state 0)
@@ -152,7 +182,12 @@ export const runBreeding = (
     for (const c of q.recent) {
       const p = JSON.parse(c.payload) as { aId?: number; bId?: number }
       if (c.state === 'done') bred++
-      else if (c.state === 'failed' && !c.last_error?.startsWith('expired') && typeof p.aId === 'number' && typeof p.bId === 'number') {
+      else if (
+        c.state === 'failed' &&
+        !c.last_error?.startsWith('expired') &&
+        typeof p.aId === 'number' &&
+        typeof p.bId === 'number'
+      ) {
         const k = breedPairKey(p.aId, p.bId)
         failures.set(k, (failures.get(k) ?? 0) + 1)
       }
@@ -164,27 +199,49 @@ export const runBreeding = (
     if (last?.state === 'done' && last.result) {
       const r = JSON.parse(last.result) as { asked?: string; makina?: unknown; sexes?: unknown[] }
       // The makina note is one object, or a list when an Optimakina was refused before the Animakina.
-      const notes = (Array.isArray(r.makina) ? r.makina : [r.makina]) as Array<{ sex?: string } | null>
+      const notes = (Array.isArray(r.makina) ? r.makina : [r.makina]) as Array<{
+        sex?: string
+      } | null>
       const sexSet = notes.some((n) => typeof n?.sex === 'string')
       if (r.asked && sexSet && Array.isArray(r.sexes) && r.sexes.length && r.sexes[0] !== r.asked) {
-        const why = `animakina: asked ${r.asked}, the game gave ${String(r.sexes[0])} — sex switch mapping is wrong, run stopped`
-        runs.set(key, { ...run, on: false, bred, skip: [...skip], message: why, halted: why })
-        yield* Effect.logError(`breeding ${species}: animakina sex mismatch (asked ${r.asked}, got ${String(r.sexes[0])}): run stopped`)
+        const why = `animakina : ${r.asked} demandé, ${String(r.sexes[0])} obtenu — l'interrupteur du sexe est mal lu, arrêt`
+        yield* save({ ...run, on: false, bred, skip: [...skip], message: why, halted: why })
+        yield* Effect.logError(
+          `breeding ${species}: animakina sex mismatch (asked ${r.asked}, got ${String(r.sexes[0])}): run stopped`
+        )
         return null
       }
     }
-    if (last?.state === 'done' && last.acked_at && now - last.acked_at < SETTLE_MS) {
-      runs.set(key, { ...run, bred, skip: [...skip], message: 'waiting for the reads to show the last child' })
-      return null
-    }
 
     const herd = (yield* repo.herd).filter((m) => m.species === species)
+    // The parents must show as stérile before planning on: a parent still read as féconde would be
+    // picked again. Usually the very next read; past SETTLE_MS, go on with what the reads say.
+    if (last?.state === 'done' && last.acked_at && now - last.acked_at < SETTLE_MS) {
+      const p = JSON.parse(last.payload) as { aId?: number; bId?: number }
+      const settled = [p.aId, p.bId].every((id) =>
+        shownSince(
+          uid,
+          herd.find((m) => m.id === id),
+          last.acked_at!,
+          (m) => m.status !== 'feconde'
+        )
+      )
+      if (!settled) {
+        yield* save({
+          ...run,
+          bred,
+          skip: [...skip],
+          message: 'en attente de la lecture des parents'
+        })
+        return null
+      }
+    }
     // The last child must be in the database, with its parents, before planning on.
     if (last?.state === 'done' && last.result) {
       const children = (JSON.parse(last.result) as { children?: unknown }).children
       const known = new Set(herd.map((m) => m.gameUuid))
       if (Array.isArray(children) && children.some((c) => typeof c === 'string' && !known.has(c))) {
-        runs.set(key, { ...run, bred, skip: [...skip], message: 'waiting for the child to be read' })
+        yield* save({ ...run, bred, skip: [...skip], message: 'en attente de la lecture du petit' })
         return null
       }
     }
@@ -192,24 +249,48 @@ export const runBreeding = (
     const { choice, optimakina } = yield* planNow(species, herd, now, skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
-      runs.set(key, { ...run, bred, skip: [...skip], message: `taking ${choice.withdraw.length} parent(s) back to the étable` })
+      yield* save({
+        ...run,
+        bred,
+        skip: [...skip],
+        message: `${choice.withdraw.length} parent(s) ramené(s) à l'étable`
+      })
       return { withdraw: choice.withdraw }
     }
     if (!choice.pick) {
-      const why = choice.passed.length ? ` (${choice.passed.length} passed over: ${choice.passed[0]!.why})` : ''
-      runs.set(key, { ...run, on: false, bred, skip: [...skip], message: `no cross left to make${why}` })
+      const why = choice.passed.length
+        ? ` (${choice.passed.length} écarté(s) : ${choice.passed[0]!.why})`
+        : ''
+      yield* save({
+        ...run,
+        on: false,
+        bred,
+        skip: [...skip],
+        message: `plus aucun croisement à faire${why}`
+      })
       yield* Effect.logInfo(`breeding ${species}: run over after ${bred} cross(es)${why}`)
       return null
     }
     const { aId, bId, a, b, intended, sex, sexWhy } = choice.pick
     yield* repo.enqueueCommands(species, [
-      { kind: 'breed', payload: { a, b, aId, bId, intended, optimakina, ...(sex ? { sex, sexWhy } : {}) } }
+      {
+        kind: 'breed',
+        payload: { a, b, aId, bId, intended, optimakina, ...(sex ? { sex, sexWhy } : {}) }
+      }
     ])
-    const sexed = sex ? ` as ${sex === 'M' ? '♂' : '♀'} (${sexWhy})` : ''
-    runs.set(key, { ...run, bred, skip: [...skip], message: `crossing ${aId} × ${bId} for ${intended}${sexed}` })
+    const sexed = sex ? ` ${sex === 'M' ? '♂' : '♀'} (${sexWhy})` : ''
+    const nameOf = (id: number) => herd.find((m) => m.id === id)?.name ?? `#${id}`
+    yield* save({
+      ...run,
+      bred,
+      skip: [...skip],
+      message: `${nameOf(aId)} × ${nameOf(bId)} pour ${intended}${sexed}`
+    })
     const opti = optimakina
       ? ` · Optimakina (gen ${optimakina.targetGen}+) after ${optimakina.ahead.length} owed to higher crosses`
       : ' · no Optimakina (fallback cross)'
-    yield* Effect.logInfo(`breeding ${species}: crossing ${aId} × ${bId} for ${intended}${sexed}${opti}`)
+    yield* Effect.logInfo(
+      `breeding ${species}: crossing ${aId} × ${bId} for ${intended}${sexed}${opti}`
+    )
     return { pick: choice.pick }
   })

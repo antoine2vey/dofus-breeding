@@ -161,7 +161,13 @@ describe('reconcile — facts', () => {
     const { patches } = reconcile(
       sterile,
       'dragodinde',
-      { kind: 'tick', mount: observed({ statusFlag: true }), bars: [], checked: [], enclosIndex: 2 },
+      {
+        kind: 'tick',
+        mount: observed({ statusFlag: true }),
+        bars: [],
+        checked: [],
+        enclosIndex: 2
+      },
       1,
       idToName
     )

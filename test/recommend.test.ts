@@ -105,6 +105,7 @@ describe('recommend', () => {
         mount({ id: 2, color: 'Amande et Rousse', sex: 'F', grandparents: ['Amande', 'Rousse'] })
       ]
     })
-    for (const b of rec.breed) expect(COLORS.find((c) => c.name === b.intended)!.gen).toBe(b.targetGen)
+    for (const b of rec.breed)
+      expect(COLORS.find((c) => c.name === b.intended)!.gen).toBe(b.targetGen)
   })
 })

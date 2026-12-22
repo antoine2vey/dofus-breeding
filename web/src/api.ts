@@ -1,4 +1,5 @@
 import type { Species, SpeciesConfig } from '@dd/core'
+import { desktop, isDesktop } from './desktop'
 import type { AppState, Dragodinde, DragoPatch } from './types'
 
 export interface SettingsResult {
@@ -14,7 +15,7 @@ export interface LiveStatus {
   pendingCommands: number
 }
 
-/** GET /api/live/feed: one read-only snapshot of bridge, engine, queue, herd and logs. */
+/** One read-only snapshot of bridge, engine, queue and herd, pushed by /api/live/stream. */
 export interface FeedCommand {
   id: number
   kind: string
@@ -70,7 +71,13 @@ export interface PurchaseOption {
   depth: number | null
   buys: PurchaseCount[]
   captures: PurchaseCount[]
-  crosses: { color: string; gen: number; parents: [string, string]; chance: number; expected: number }[]
+  crosses: {
+    color: string
+    gen: number
+    parents: [string, string]
+    chance: number
+    expected: number
+  }[]
   bought: number
   expectedCrosses: number
   fromStock: Record<string, number>
@@ -103,16 +110,15 @@ export interface LiveFeed {
   live: LiveStatus
   bridge: {
     at: number
-    state: {
-      rides: FeedRide[]
-      openPaddock: FeedBars | null
-      paddocks: { index: number; enabled: boolean }[]
-      paddockCounts?: { index: number; count: number }[]
-      surveyed?: FeedBars[]
-      readAt: number
-    }
+    rides: number
+    /** The read saw the whole herd. */
+    whole: boolean
+    openPaddock: FeedBars | null
+    surveyed: FeedBars[]
   } | null
-  reads: { at: number; rides?: number; complete?: boolean; open?: number | null; events?: string[] }[]
+  problems: { key: string; level: 'problem' | 'info'; text: string }[]
+  /** Copies of the database; null where they are not made. */
+  backup: { last: number | null; count: number } | null
   cycle: {
     on: boolean
     startedAt: number
@@ -127,18 +133,60 @@ export interface LiveFeed {
   /** The naming convention: whether the loop renames mounts, and each base colour's letter. */
   naming?: { rename: boolean; letters: Record<string, string> }
   wave: {
-    wave: { phase: string; mountIds: number[]; startedAt: number; phaseAt: number } | null
+    wave: {
+      phase: string
+      mountIds: number[]
+      startedAt: number
+      phaseAt: number
+      /** Still taking the newborns and clones to come. */
+      open?: boolean
+    } | null
+    label: string | null
+    /** `measured`: from the pace of this phase; else how long it usually takes. */
+    eta: { phaseMs: number; waveMs: number; measured: boolean } | null
     progress: { id: number; needs: boolean; fresh: boolean }[]
     waiting: string | null
     lastMoves: unknown[]
     lastFocus: unknown[]
   }
-  breeding: { on: boolean; startedAt: number; bred: number; message: string; halted?: string } | null
+  breeding: {
+    on: boolean
+    startedAt: number
+    bred: number
+    message: string
+    halted?: string
+  } | null
   cloning: { on: boolean; startedAt: number; cloned: number; message: string } | null
   commands: FeedCommand[]
-  enclos: { id: number; name: string; gameId: string | null; fuel: Record<string, number>; focus: string[]; mountIds: number[] }[]
+  enclos: {
+    id: number
+    name: string
+    gameId: string | null
+    fuel: Record<string, number>
+    focus: string[]
+    mountIds: number[]
+  }[]
   mounts: FeedMount[]
   gone: number
+}
+
+/** GET /api/live/detail: the long parts, for the Diagnostic tab. */
+export interface LiveDetail {
+  bridge: {
+    at: number
+    state: {
+      rides: FeedRide[]
+      paddockCounts?: { index: number; count: number }[]
+      readAt: number
+    }
+  } | null
+  reads: {
+    at: number
+    rides?: number
+    complete?: boolean
+    open?: number | null
+    events?: string[]
+  }[]
   logs: { companion: string[]; errors: string[]; backend: string[] } | null
 }
 
@@ -146,6 +194,20 @@ export interface LiveFeed {
 let onUnauthorized: () => void = () => {}
 export const setUnauthorizedHandler = (fn: () => void): void => {
   onUnauthorized = fn
+}
+
+/** Where the engine is, and the key to it: in the desktop app its own, else the page's server and
+ *  the session cookie. */
+const target: Promise<{ url: string; headers: Record<string, string> }> = isDesktop
+  ? desktop.info().then((i) => ({ url: i.url, headers: { authorization: `Bearer ${i.token}` } }))
+  : Promise.resolve({ url: '', headers: {} })
+
+const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
+  const { url, headers } = await target
+  return fetch(url + path, {
+    ...init,
+    headers: { ...(init.headers as Record<string, string>), ...headers }
+  })
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -164,14 +226,14 @@ export interface Me {
 }
 
 export const api = {
-  getState: () => fetch('/api/state').then((r) => json<AppState>(r)),
+  getState: () => request('/api/state').then((r) => json<AppState>(r)),
 
   // ── auth (Better Auth) ──────────────────────────────────────────────
   /** The current user, or null when signed out (200/401 — never throws to the global handler). */
   me: (): Promise<Me | null> =>
-    fetch('/api/me').then((r) => (r.ok ? (r.json() as Promise<Me>) : null)),
+    request('/api/me').then((r) => (r.ok ? (r.json() as Promise<Me>) : null)),
   signInDiscord: (): Promise<void> =>
-    fetch('/api/auth/sign-in/social', {
+    request('/api/auth/sign-in/social', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'discord', callbackURL: window.location.origin })
@@ -181,64 +243,118 @@ export const api = {
         if (d.url) window.location.href = d.url
       }),
   signOut: (): Promise<void> =>
-    fetch('/api/auth/sign-out', { method: 'POST' }).then(() => {
+    request('/api/auth/sign-out', { method: 'POST' }).then(() => {
       window.location.reload()
     }),
 
-
   patchDragodinde: (id: number, body: DragoPatch) =>
-    fetch(`/api/dragodinde/${id}`, {
+    request(`/api/dragodinde/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then((r) => json<Dragodinde | { error: string }>(r)),
 
-
   setAchievements: (species: Species, colors: string[]) =>
-    fetch('/api/achievements', {
+    request('/api/achievements', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ species, colors })
     }).then((r) => json<{ achievements: string[] }>(r)),
   setSpeciesConfig: (speciesConfig: SpeciesConfig) =>
-    fetch('/api/settings', {
+    request('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ speciesConfig })
     }).then((r) => json<SettingsResult>(r)),
   setWebhook: (webhookUrl: string) =>
-    fetch('/api/settings', {
+    request('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ webhookUrl })
     }).then((r) => json<SettingsResult>(r)),
-  // BYOK: save ("" clears) the current user's OpenAI key. Never returns the key.
   testNotify: () =>
-    fetch('/api/test-notify', { method: 'POST' }).then((r) =>
+    request('/api/test-notify', { method: 'POST' }).then((r) =>
       json<{ ok: boolean; reason?: string }>(r)
     ),
 
   // ── live agent (read-only until the write path lands) ────────────────────
   purchase: (species: Species) =>
-    fetch(`/api/purchase?species=${encodeURIComponent(species)}`).then((r) => json<PurchasePlan>(r)),
+    request(`/api/purchase?species=${encodeURIComponent(species)}`).then((r) =>
+      json<PurchasePlan>(r)
+    ),
   /** Autopilot: start / stop it, or hold it before the given steps (none: release). */
   cycle: (species: Species, action: 'start' | 'stop' | 'hold' | 'release', steps?: CycleStep[]) =>
-    fetch('/api/cycle', {
+    request('/api/cycle', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ species, action, ...(steps ? { steps } : {}) })
     }).then((r) => json<{ cycle: LiveFeed['cycle'] }>(r)),
   /** Turn renaming to the naming convention on or off for a species. */
   setRename: (species: Species, rename: boolean) =>
-    fetch('/api/naming', {
+    request('/api/naming', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ species, rename })
     }).then((r) => json<{ rename: boolean }>(r)),
-  liveFeed: (species: Species) =>
-    fetch(`/api/live/feed?species=${encodeURIComponent(species)}`).then((r) => json<LiveFeed>(r)),
+  /**
+   * The live feed, pushed on every change. Connects again by itself; `onLost` says why while it
+   * cannot. Returns how to stop.
+   */
+  liveStream: (
+    species: Species,
+    onFeed: (feed: LiveFeed) => void,
+    onLost: (why: string) => void
+  ): (() => void) => {
+    let stopped = false
+    let current: AbortController | undefined
+    const read = async () => {
+      const ctl = new AbortController()
+      current = ctl
+      // The engine sends at least every 15 s: longer silence is a dead connection.
+      let quiet = window.setTimeout(() => ctl.abort(), 40_000)
+      try {
+        const res = await request(`/api/live/stream?species=${encodeURIComponent(species)}`, {
+          signal: ctl.signal
+        })
+        if (!res.ok || !res.body) await json(res).then(() => Promise.reject(new Error('flux')))
+        const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+        let buf = ''
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) throw new Error('connexion fermée')
+          clearTimeout(quiet)
+          quiet = window.setTimeout(() => ctl.abort(), 40_000)
+          buf += value
+          for (let end = buf.indexOf('\n\n'); end >= 0; end = buf.indexOf('\n\n')) {
+            const event = buf.slice(0, end)
+            buf = buf.slice(end + 2)
+            if (event.startsWith('data: ')) onFeed(JSON.parse(event.slice(6)) as LiveFeed)
+          }
+        }
+      } finally {
+        clearTimeout(quiet)
+        ctl.abort()
+      }
+    }
+    void (async () => {
+      while (!stopped) {
+        await read().catch((e: Error) => {
+          if (!stopped) onLost(e.name === 'AbortError' ? 'pas de réponse' : e.message)
+        })
+        await new Promise((r) => setTimeout(r, 1500))
+      }
+    })()
+    return () => {
+      stopped = true
+      current?.abort()
+    }
+  },
+  liveDetail: (species: Species) =>
+    request(`/api/live/detail?species=${encodeURIComponent(species)}`).then((r) =>
+      json<LiveDetail>(r)
+    ),
   liveToken: () =>
-    fetch('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
+    request('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
   liveTokenRevoke: () =>
-    fetch('/api/live/token', { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
+    request('/api/live/token', { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r))
 }

@@ -38,6 +38,15 @@ export const WAVE_FRESH_MS = 3 * 60_000
 export type WavePhase = 'calm' | 'build' | 'warm' | 'love' | 'done'
 export const WAVE_PHASES: ReadonlyArray<WavePhase> = ['calm', 'build', 'warm', 'love', 'done']
 
+/** Phase names as the app shows them. */
+export const PHASE_FR: Readonly<Record<WavePhase, string>> = {
+  calm: 'calme',
+  build: 'endurance + maturité',
+  warm: 'sérénité +',
+  love: 'amour',
+  done: 'terminée'
+}
+
 export interface WaveStats {
   readonly endurance: number
   readonly maturite: number
@@ -70,6 +79,9 @@ export interface Wave {
    *  level raises the cross's odds). They leave with the wave, or earlier when the members need
    *  the room. Before love there are none: every enclos is the wave's. */
   readonly riders?: ReadonlyArray<number>
+  /** Still taking members (waveJoin): it started while crosses and clonings were left to make, and
+   *  stays in calm until they are done, so the enclos fill while the mounts to raise are born. */
+  readonly open?: boolean
   readonly startedAt: number
   readonly phaseAt: number
 }
@@ -163,19 +175,126 @@ const MAIN_BARS: Partial<Record<WavePhase, ReadonlyArray<FuelKey>>> = {
   love: ['amour', 'xp']
 }
 
+/** An open wave closes by itself after this long, whatever is left to cross or clone: a run that is
+ *  stuck must not keep the enclos in calm. */
+export const WAVE_OPEN_MAX_MS = 45 * 60_000
 
-/** The mounts a new wave takes: linked picks that still need anything, at most one per slot. */
+/**
+ * The slots an open wave keeps free for the mounts still to come. Each cross gives a newborn and two
+ * stériles, so about one cloning more. Not all of them are raised at once: of the 25 newborns and 24
+ * clones made before the wave of 2026-12-22 13:14, 37 were in it.
+ */
+export const waveReserve = (crosses: number, clonings: number): number =>
+  Math.ceil((crosses * 2 + clonings) * 0.75)
+
+const joinable = (m: WaveMount) => m.linked && (needsBuild(m.stats) || needsLove(m.stats))
+
+/** The mounts a new wave takes: linked picks that still need anything, at most one per slot. With
+ *  `reserve` the wave starts open, that many slots short. */
 export function waveFrom(
   picks: ReadonlyArray<WaveMount>,
   enclos: ReadonlyArray<WaveEnclos>,
-  now: number
+  now: number,
+  reserve?: number
 ): Wave {
+  const empty: Wave = {
+    phase: 'calm',
+    mountIds: [],
+    ...(reserve !== undefined ? { open: true } : {}),
+    startedAt: now,
+    phaseAt: now
+  }
+  return { ...empty, mountIds: takeIn(empty, picks, enclos, reserve ?? 0) }
+}
+
+const takeIn = (
+  wave: Wave,
+  picks: ReadonlyArray<WaveMount>,
+  enclos: ReadonlyArray<WaveEnclos>,
+  reserve: number
+): number[] => {
   const slots = enclos.filter((e) => e.bound).length * ENCLOS_SLOTS
-  const ids = picks
-    .filter((m) => m.linked && (needsBuild(m.stats) || needsLove(m.stats)))
-    .slice(0, slots)
-    .map((m) => m.id)
-  return { phase: 'calm', mountIds: ids, startedAt: now, phaseAt: now }
+  const have = new Set(wave.mountIds)
+  const free = Math.max(0, slots - reserve - have.size)
+  const more = picks.filter((m) => joinable(m) && !have.has(m.id)).slice(0, free)
+  return [...wave.mountIds, ...more.map((m) => m.id)]
+}
+
+/** An open wave takes the picks there is room for, best first, keeping `reserve` slots free. */
+export function waveJoin(
+  wave: Wave,
+  picks: ReadonlyArray<WaveMount>,
+  enclos: ReadonlyArray<WaveEnclos>,
+  reserve: number
+): Wave {
+  if (!wave.open || wave.phase !== 'calm') return wave
+  const mountIds = takeIn(wave, picks, enclos, reserve)
+  return mountIds.length === wave.mountIds.length ? wave : { ...wave, mountIds }
+}
+
+/** No more members: calm ends as soon as those it has are done with it. */
+export const closeWave = (wave: Wave): Wave => {
+  const { open: _open, ...rest } = wave
+  return rest
+}
+
+/**
+ * How long the waves of 2026-12-21/22 spent in each phase (50 muldos), for the phases that have not
+ * started yet.
+ */
+export const PHASE_USUAL_MS: Readonly<Record<WavePhase, number>> = {
+  calm: 25 * 60_000,
+  build: 125 * 60_000,
+  warm: 10 * 60_000,
+  love: 145 * 60_000,
+  done: 0
+}
+
+/** How far a mount still is from the end of a phase, in stat points. */
+export function phaseLeft(phase: WavePhase, s: WaveStats): number {
+  if (!needsPhase(phase, s)) return 0
+  switch (phase) {
+    case 'calm':
+      return s.serenity < CALM_LOW ? CALM_LOW - s.serenity : s.serenity - CALM_HIGH
+    case 'build':
+      return WAVE_STAT_MAX - Math.min(s.endurance, s.maturite)
+    case 'warm':
+      return WARM_AT - s.serenity
+    case 'love':
+      return WAVE_STAT_MAX - s.amour
+    case 'done':
+      return 0
+  }
+}
+
+export interface PhaseSample {
+  readonly at: number
+  /** phaseLeft of the member furthest from the end. */
+  readonly left: number
+}
+
+/**
+ * Time left in the phase and in the wave, from how fast the furthest member came closer over the
+ * samples of this phase; until there is enough of that, from how long the phase usually takes.
+ */
+export function waveEta(
+  phase: WavePhase,
+  phaseAt: number,
+  samples: ReadonlyArray<PhaseSample>,
+  now: number
+): { readonly phaseMs: number; readonly waveMs: number; readonly measured: boolean } {
+  const usual = Math.max(0, PHASE_USUAL_MS[phase] - (now - phaseAt))
+  const first = samples[0]
+  const last = samples[samples.length - 1]
+  const gained = first && last ? first.left - last.left : 0
+  const took = first && last ? last.at - first.at : 0
+  const measured = took >= 5 * 60_000 && gained > 0
+  const phaseMs = measured ? Math.max(0, (last!.left * took) / gained - (now - last!.at)) : usual
+  const later = WAVE_PHASES.slice(WAVE_PHASES.indexOf(phase) + 1).reduce(
+    (n, p) => n + PHASE_USUAL_MS[p],
+    0
+  )
+  return { phaseMs, waveMs: phaseMs + later, measured }
 }
 
 /**
@@ -225,15 +344,19 @@ export function waveStep(
     const needing = members.filter((m) => needsPhase(phase, m.stats))
     const inside = members.filter((m) => m.enclosId !== null && drivenIds.has(m.enclosId))
     if (needing.length) {
-      waiting = `${needing.length} mount(s) still in ${phase}`
+      waiting = `${needing.length} monture(s) encore en ${PHASE_FR[phase]}`
       break
     }
     if (stale.length) {
-      waiting = `waiting for a fresh read of ${stale.map((m) => m.name).join(', ')}`
+      waiting = `en attente d'une lecture récente de ${stale.map((m) => m.name).join(', ')}`
       break
     }
     if (phase === 'calm' && inside.length) {
-      waiting = `withdrawing ${inside.length} mount(s) before the next phase`
+      waiting = `retrait de ${inside.length} monture(s) avant la phase suivante`
+      break
+    }
+    if (phase === 'calm' && wave.open) {
+      waiting = 'vague ouverte : elle attend les naissances et clonages en cours'
       break
     }
     const next = WAVE_PHASES[WAVE_PHASES.indexOf(phase) + 1] as WavePhase

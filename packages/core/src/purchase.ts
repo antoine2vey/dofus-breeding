@@ -94,12 +94,19 @@ export function crossChance(
 ): number {
   const byName = byNameOf(species)
   const gp = (c: string) => [...(byName.get(c)?.parents ?? [])]
-  const r = crossOdds(species, { race: a, grandparents: gp(a) }, { race: b, grandparents: gp(b) }, 2 * level, optimakina)
+  const r = crossOdds(
+    species,
+    { race: a, grandparents: gp(a) },
+    { race: b, grandparents: gp(b) },
+    2 * level,
+    optimakina
+  )
   return r.outcomes.find((o) => o.race === child)?.prob ?? 0
 }
 
 /** Mounts needed when a colour is used `uses` times as a parent, with clonage recycling steriles. */
-export const freshForUses = (uses: number): number => (uses >= 2 ? uses - Math.floor((uses - 1) / 2) : uses)
+export const freshForUses = (uses: number): number =>
+  uses >= 2 ? uses - Math.floor((uses - 1) / 2) : uses
 
 export function purchasePlan(species: Species, input: PurchaseInput): PurchasePlan {
   const byName = byNameOf(species)
@@ -110,7 +117,8 @@ export function purchasePlan(species: Species, input: PurchaseInput): PurchasePl
 
   const gens = [...new Set(colors.map((c) => c.gen))].sort((a, b) => a - b)
   const gen = gens.find((g) => colors.some((c) => c.gen === g && !obtained(c.name))) ?? null
-  if (gen === null) return { gen: null, done: done.size, total: colors.length, missing: [], options: [] }
+  if (gen === null)
+    return { gen: null, done: done.size, total: colors.length, missing: [], options: [] }
   const step = colors.filter((c) => c.gen === gen)
   const missing = step.filter((c) => !obtained(c.name)).map((c) => c.name)
 
@@ -154,7 +162,8 @@ function planAt(
   // Usable stock, by colour, each mount with its sex (spent first, highest in the tree first).
   const stock = new Map<string, Array<'M' | 'F'>>()
   for (const m of input.mounts)
-    if (m.color && m.status !== 'sterile' && !m.keeper) (stock.get(m.color) ?? stock.set(m.color, []).get(m.color)!).push(m.sex)
+    if (m.color && m.status !== 'sterile' && !m.keeper)
+      (stock.get(m.color) ?? stock.set(m.color, []).get(m.color)!).push(m.sex)
   const fromStock: Record<string, number> = {}
   const take = (c: string, n: number, prefer?: 'M' | 'F'): Array<'M' | 'F'> => {
     const pool = stock.get(c) ?? []
@@ -203,7 +212,10 @@ function planAt(
       }
       // Bred: each success needs crosses; each cross uses one of each parent colour.
       const [a, b] = def.parents
-      const chance = Math.max(0.02, crossChance(species, a, b, color, input.level, input.optimakina))
+      const chance = Math.max(
+        0.02,
+        crossChance(species, a, b, color, input.level, input.optimakina)
+      )
       const expected = left.length / chance
       crosses.push({ color, gen: def.gen, parents: def.parents, chance, expected })
       const uses = Math.ceil(expected - 1e-9)

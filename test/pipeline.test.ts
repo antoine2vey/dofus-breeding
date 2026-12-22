@@ -84,7 +84,7 @@ describe('pipeline — a wave', () => {
     const r = waveStep(wave('calm', [1, 2]), ms, pens(4, ['serenityMinus', 'xp']), NOW)
     expect(r.moves).toEqual([{ id: 1, to: null, why: 'calm reached' }])
     expect(r.wave.phase).toBe('calm')
-    expect(r.waiting).toMatch(/1 mount/)
+    expect(r.waiting).toMatch(/1 monture/)
   })
 
   it('never withdraws on a stale read', () => {

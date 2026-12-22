@@ -39,10 +39,15 @@ export interface BreedChoice {
   /** Parents of the first usable pair still in an enclos: take them back first. */
   readonly withdraw?: ReadonlyArray<number>
   /** Why the pairs ahead of the pick were passed over (for the app). */
-  readonly passed: ReadonlyArray<{ readonly aId: number; readonly bId: number; readonly why: string }>
+  readonly passed: ReadonlyArray<{
+    readonly aId: number
+    readonly bId: number
+    readonly why: string
+  }>
 }
 
-export const breedPairKey = (aId: number, bId: number) => (aId < bId ? `${aId}-${bId}` : `${bId}-${aId}`)
+export const breedPairKey = (aId: number, bId: number) =>
+  aId < bId ? `${aId}-${bId}` : `${bId}-${aId}`
 
 export function pickBreed(
   breeds: ReadonlyArray<BreedAction>,
@@ -54,14 +59,15 @@ export function pickBreed(
   const passed: Array<{ aId: number; bId: number; why: string }> = []
   for (const br of breeds) {
     const why = (() => {
-      if (opts.skip?.has(breedPairKey(br.aId, br.bId))) return 'failed earlier in this run'
+      if (opts.skip?.has(breedPairKey(br.aId, br.bId))) return 'a échoué plus tôt dans cette série'
       for (const id of [br.aId, br.bId]) {
         const m = byId.get(id)
-        if (!m) return `mount ${id} unknown`
-        if (!m.gameUuid) return `mount ${id} not identified in the game`
-        if (m.keeper) return `mount ${id} is a keeper`
-        if (m.status !== 'feconde') return `mount ${id} is not féconde`
-        if (m.seenAt === null || opts.now - m.seenAt > freshMs) return `mount ${id} not seen in a recent read`
+        if (!m) return `monture ${id} inconnue`
+        if (!m.gameUuid) return `monture ${id} non identifiée dans le jeu`
+        if (m.keeper) return `monture ${id} à garder`
+        if (m.status !== 'feconde') return `monture ${id} pas féconde`
+        if (m.seenAt === null || opts.now - m.seenAt > freshMs)
+          return `monture ${id} pas vue récemment`
       }
       return undefined
     })()

@@ -34,7 +34,9 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
       </div>
       {caught.length === 0 ? (
         <div className="muted small">
-          {fill.idleSlots === 0 ? 'Les enclos sont pleins avec ton stock : aucune capture.' : 'Aucune capture utile au plan.'}
+          {fill.idleSlots === 0
+            ? 'Les enclos sont pleins avec ton stock : aucune capture.'
+            : 'Aucune capture utile au plan.'}
         </div>
       ) : (
         <>
@@ -45,7 +47,8 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
               </span>
               <span className="small">
                 requis par le plan
-                {c.sex && ` · dont au moins un${c.sex === 'F' ? 'e ♀' : ' ♂'} (le stock n'a que l'autre sexe)`}
+                {c.sex &&
+                  ` · dont au moins un${c.sex === 'F' ? 'e ♀' : ' ♂'} (le stock n'a que l'autre sexe)`}
               </span>
             </div>
           ))}
@@ -81,15 +84,16 @@ export function PurchasePanel({ species, open }: { species: Species; open: boole
       <div className="pane-head">
         <h2>🛒 Acheter pour accélérer</h2>
         <span className="muted">
-          étape <b style={{ color: genColor[plan.gen] }}>Gen {plan.gen}</b> · {plan.done}/{plan.total} ·
-          manque <b>{plan.missing.join(', ')}</b>
+          étape <b style={{ color: genColor[plan.gen] }}>Gen {plan.gen}</b> · {plan.done}/
+          {plan.total} · manque <b>{plan.missing.join(', ')}</b>
         </span>
       </div>
       {capturesCard}
       <p className="plan-note muted" style={{ marginTop: 0 }}>
-        Achats — seule l'étape en cours est calculée. Chaque option coupe l'arbre à une profondeur : au-dessus
-        on fait reproduire, à la coupe on achète, les gen 1 se capturent. Ton stock utilisable (ni
-        stérile ni keeper) passe en premier. Croisements comptés au niveau {plan.level} des parents
+        Achats — seule l'étape en cours est calculée. Chaque option coupe l'arbre à une profondeur :
+        au-dessus on fait reproduire, à la coupe on achète, les gen 1 se capturent. Ton stock
+        utilisable (ni stérile ni keeper) passe en premier. Croisements comptés au niveau{' '}
+        {plan.level} des parents
         {plan.optimakina ? ' avec optimakina' : ', sans optimakina'} (comme le pilote auto), échecs
         compris ; le clonage recycle deux stériles en une fertile.
       </p>
@@ -113,7 +117,13 @@ const title = (o: PurchaseOption) =>
           ? 'Acheter les grands-parents'
           : `Acheter ${o.depth} générations plus bas`
 
-function OptionCard({ o, genColor }: { o: PurchaseOption; genColor: Readonly<Record<number, string>> }) {
+function OptionCard({
+  o,
+  genColor
+}: {
+  o: PurchaseOption
+  genColor: Readonly<Record<number, string>>
+}) {
   const stock = Object.entries(o.fromStock)
   return (
     <div className="card buy-card">

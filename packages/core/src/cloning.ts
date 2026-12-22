@@ -41,7 +41,11 @@ export interface CloneChoice {
   /** Rides of the first usable pair still in an enclos: take them back first. */
   readonly withdraw?: ReadonlyArray<number>
   /** Why the pairs ahead of the pick were passed over (for the app). */
-  readonly passed: ReadonlyArray<{ readonly aId: number; readonly bId: number; readonly why: string }>
+  readonly passed: ReadonlyArray<{
+    readonly aId: number
+    readonly bId: number
+    readonly why: string
+  }>
 }
 
 export const clonePairKey = breedPairKey
@@ -56,15 +60,16 @@ export function pickClone(
   const passed: Array<{ aId: number; bId: number; why: string }> = []
   for (const cl of clones) {
     const why = (() => {
-      if (cl.aId === cl.bId) return 'same mount twice'
-      if (opts.skip?.has(clonePairKey(cl.aId, cl.bId))) return 'failed earlier in this run'
+      if (cl.aId === cl.bId) return 'deux fois la même monture'
+      if (opts.skip?.has(clonePairKey(cl.aId, cl.bId))) return 'a échoué plus tôt dans cette série'
       for (const id of [cl.aId, cl.bId]) {
         const m = byId.get(id)
-        if (!m) return `mount ${id} unknown`
-        if (!m.gameUuid) return `mount ${id} not identified in the game`
-        if (m.keeper) return `mount ${id} is a keeper`
-        if (m.status !== 'sterile') return `mount ${id} is not stérile`
-        if (m.seenAt === null || opts.now - m.seenAt > freshMs) return `mount ${id} not seen in a recent read`
+        if (!m) return `monture ${id} inconnue`
+        if (!m.gameUuid) return `monture ${id} non identifiée dans le jeu`
+        if (m.keeper) return `monture ${id} à garder`
+        if (m.status !== 'sterile') return `monture ${id} pas stérile`
+        if (m.seenAt === null || opts.now - m.seenAt > freshMs)
+          return `monture ${id} pas vue récemment`
       }
       return undefined
     })()
@@ -76,7 +81,10 @@ export function pickClone(
     const b = byId.get(cl.bId)!
     const away = [a, b].filter((m) => m.enclosId !== null).map((m) => m.id)
     if (away.length) return { withdraw: away, passed }
-    return { pick: { aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, color: cl.color }, passed }
+    return {
+      pick: { aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, color: cl.color },
+      passed
+    }
   }
   return { passed }
 }
@@ -106,7 +114,12 @@ export interface CloneFacts {
 }
 
 export type CloneOutcomeRows =
-  | { readonly survivorId: number; readonly consumedId: number; readonly uuid: string; readonly by: 'read' | 'window' | 'facts' }
+  | {
+      readonly survivorId: number
+      readonly consumedId: number
+      readonly uuid: string
+      readonly by: 'read' | 'window' | 'facts'
+    }
   | { readonly error: string }
 
 export function cloneSurvivor(

@@ -64,7 +64,9 @@ describe('cheptelAccounting', () => {
     const blocked = herd('M')
     expect(blocked.sexNeed['Amande et Rousse']).toBe('F') // gen 2: cheaper than Ebène et Indigo (gen 4)
     expect(blocked.usableStock['Amande et Rousse']).toBe(1) // one copy held back: the plan makes another
-    expect(blocked.plan.demand['Amande et Rousse'] ?? 0).toBeGreaterThan(herd('F').plan.demand['Amande et Rousse'] ?? 0)
+    expect(blocked.plan.demand['Amande et Rousse'] ?? 0).toBeGreaterThan(
+      herd('F').plan.demand['Amande et Rousse'] ?? 0
+    )
     // One ♀ among them: the cross can be made, nothing is held back.
     expect(herd('F').sexNeed).toEqual({})
   })

@@ -95,9 +95,7 @@ export function planRefuel(
     if (v < to) short[kind] = to - v
   }
   return {
-    passes: passes
-      .map((p) => [...p].map(([id, qty]) => ({ id, qty })))
-      .filter((p) => p.length > 0),
+    passes: passes.map((p) => [...p].map(([id, qty]) => ({ id, qty }))).filter((p) => p.length > 0),
     expect,
     short
   }

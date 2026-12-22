@@ -1,3 +1,5 @@
+# For development only: the desktop app (packages/desktop) runs all of this by itself.
+#
 # Start the local live stack as independent background processes: backend (:3000), web UI (:5174)
 # and the bridge companion (moves, bars, renames, every paddock read each minute — every 30 s during
 # a raising wave — and refuel at 140000).
@@ -5,10 +7,11 @@
 # game runs without it (game up 90 s+), expires whatever was queued before it lost the game, and
 # resumes on its own. Logs go to $LogDir. Stop everything with -Stop.
 #
-#   powershell -File scripts\live-stack.ps1 -Database C:\path\live.db
+#   powershell -File scripts\live-stack.ps1              (the app's own database; quit the app first)
+#   powershell -File scripts\live-stack.ps1 -Database C:\path\copy.db
 #   powershell -File scripts\live-stack.ps1 -Stop
 param(
-  [string]$Database = $env:DATABASE_FILE,
+  [string]$Database = $(if ($env:DATABASE_FILE) { $env:DATABASE_FILE } else { Join-Path $env:LOCALAPPDATA 'dofus-breeding\live.db' }),
   [string]$Token = 'local-token',
   [string]$LogDir = (Join-Path $env:TEMP 'dd-live'),
   # The bridge host tool; the companion injects the bridge with it whenever the game runs without
@@ -30,7 +33,17 @@ if ($running) {
   Write-Output "stopped $(@($running).Count) process(es)"
 }
 if ($Stop) { return }
-if (-not $Database) { throw 'pass -Database <sqlite file> (or set DATABASE_FILE)' }
+if (Get-Process -Name 'elevage-dofus' -ErrorAction SilentlyContinue) {
+  throw 'the desktop app is running: quit it from its tray icon first (two companions would act in the same game)'
+}
+# Windows cleans the temp folder by itself: the live database was kept there until 2026-12-22.
+$full = [IO.Path]::GetFullPath($Database)
+foreach ($temp in @($env:TEMP, [IO.Path]::GetTempPath(), (Join-Path $env:LOCALAPPDATA 'Temp'))) {
+  if ($full.StartsWith([IO.Path]::GetFullPath($temp).TrimEnd('\') + '\', 'OrdinalIgnoreCase')) {
+    throw "$full is in a temp folder: move the database somewhere permanent"
+  }
+}
+$backups = Join-Path (Split-Path -Parent $full) 'backups'
 
 New-Item -ItemType Directory -Force $LogDir | Out-Null
 # The companion runs from packages/live/dist: build it (and its project references) every start,
@@ -64,12 +77,12 @@ function Start-Logged($name, $dir, $nodeArgs, $envs) {
   Write-Output "$name pid $($r.ProcessId) (cmd wrapper)"
 }
 
-Start-Logged 'backend' $root @('node_modules/tsx/dist/cli.mjs', 'src/main.ts') @{ DATABASE_FILE = $Database; PORT = '3000'; DD_LIVE_LOG_DIR = $LogDir }
-Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js', '--port', '5174', '--strictPort') @{ DEV_BEARER = $Token; BACKEND_URL = 'http://localhost:3000' }
+Start-Logged 'backend' $root @('node_modules/tsx/dist/cli.mjs', 'src/main.ts') @{ DATABASE_FILE = $full; BACKUP_DIR = $backups; PORT = '3000'; DD_LIVE_LOG_DIR = $LogDir }
+Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js', '--port', '5174', '--strictPort') @{ DEV_BEARER = $Token; BACKEND_URL = 'http://127.0.0.1:3000' }
 Start-Sleep -Seconds 6
 $companionArgs = @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel')
 if ($BridgeHost) { $companionArgs += @('--inject', $BridgeHost) }
 if ($RefuelAt) { $companionArgs += @('--refuel-at', "$RefuelAt") }
 if ($RefuelTo) { $companionArgs += @('--refuel-to', "$RefuelTo") }
-Start-Logged 'companion' $root $companionArgs @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://localhost:3000' }
+Start-Logged 'companion' $root $companionArgs @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://127.0.0.1:3000' }
 Write-Output "logs: $LogDir"

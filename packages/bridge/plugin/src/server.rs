@@ -340,6 +340,28 @@ fn handle_cmd(cmd: &Value) -> Value {
     }
 }
 
+/// The most reads one batch may carry.
+const BATCH_MAX: usize = 1000;
+
+/// Run `cmds` in order, reads only: an action in a batch is refused, since the companion checks the
+/// game between one action and the next.
+fn batch(cmd: &Value, run: impl Fn(&Value) -> Value) -> Value {
+    let Some(cmds) = cmd.get("cmds").and_then(|c| c.as_array()) else {
+        return json!({ "ok": false, "error": "cmds required" });
+    };
+    if cmds.len() > BATCH_MAX {
+        return json!({ "ok": false, "error": format!("at most {BATCH_MAX} commands in a batch") });
+    }
+    let results: Vec<Value> = cmds
+        .iter()
+        .map(|c| match c.get("cmd").and_then(|n| n.as_str()) {
+            Some("objdump") | Some("readmem") => run(c),
+            other => json!({ "ok": false, "error": format!("{} not allowed in a batch", other.unwrap_or("?")) }),
+        })
+        .collect();
+    json!({ "ok": true, "results": results })
+}
+
 // ---- call: invoke a game method on the main thread ------------------------------
 
 fn call(api: &Api, klass_name: String, method_name: String, argc: i32, args: Vec<Value>, this: Option<usize>, sig: Option<Vec<String>>) -> Value {
@@ -452,5 +474,31 @@ fn call(api: &Api, klass_name: String, method_name: String, argc: i32, args: Vec
     match pump::enqueue(job) {
         Ok(v) => v,
         Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_runs_reads_in_order_and_refuses_actions() {
+        let cmd = json!({ "cmd": "batch", "cmds": [
+            { "cmd": "objdump", "addr": "0x1" },
+            { "cmd": "call", "method": "OnDoubleClick" },
+            { "cmd": "readmem", "addr": "0x2" }
+        ]});
+        let out = batch(&cmd, |c| json!({ "ok": true, "addr": c["addr"] }));
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["results"][0]["addr"], "0x1");
+        assert_eq!(out["results"][1]["ok"], false);
+        assert_eq!(out["results"][2]["addr"], "0x2");
+    }
+
+    #[test]
+    fn batch_is_bounded() {
+        let cmds: Vec<Value> = (0..=BATCH_MAX).map(|_| json!({ "cmd": "readmem" })).collect();
+        assert_eq!(batch(&json!({ "cmds": cmds }), |_| json!({}))["ok"], false);
+        assert_eq!(batch(&json!({}), |_| json!({}))["ok"], false);
     }
 }

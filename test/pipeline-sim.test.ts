@@ -31,8 +31,10 @@ function tickGame(rides: Ride[], focus: Map<number, ReadonlyArray<FuelKey>>) {
     for (const bar of focus.get(r.enclosId) ?? []) {
       if (bar === 'serenityMinus') s.serenity = Math.max(-5000, s.serenity - RATE)
       if (bar === 'serenityPlus') s.serenity = Math.min(5000, s.serenity + RATE)
-      if (bar === 'endurance' && s.serenity >= -5000 && s.serenity <= -1) s.endurance = Math.min(MAX, s.endurance + RATE)
-      if (bar === 'maturite' && s.serenity > -2000 && s.serenity < 2000) s.maturite = Math.min(MAX, s.maturite + RATE)
+      if (bar === 'endurance' && s.serenity >= -5000 && s.serenity <= -1)
+        s.endurance = Math.min(MAX, s.endurance + RATE)
+      if (bar === 'maturite' && s.serenity > -2000 && s.serenity < 2000)
+        s.maturite = Math.min(MAX, s.maturite + RATE)
       if (bar === 'amour' && s.serenity > 0) s.amour = Math.min(MAX, s.amour + RATE)
     }
   }
@@ -40,11 +42,26 @@ function tickGame(rides: Ride[], focus: Map<number, ReadonlyArray<FuelKey>>) {
 
 function run(start: Array<Ride['s']>, pens = 4) {
   let now = 1_000_000
-  const rides: Ride[] = start.map((s, i) => ({ id: i + 1, enclosId: null, s: { ...s }, seen: { stats: { ...s }, at: now } }))
-  const enclos = new Map<number, ReadonlyArray<FuelKey>>(Array.from({ length: pens }, (_, i) => [i + 1, []]))
+  const rides: Ride[] = start.map((s, i) => ({
+    id: i + 1,
+    enclosId: null,
+    s: { ...s },
+    seen: { stats: { ...s }, at: now }
+  }))
+  const enclos = new Map<number, ReadonlyArray<FuelKey>>(
+    Array.from({ length: pens }, (_, i) => [i + 1, []])
+  )
   const view = (): WaveMount[] =>
-    rides.map((r) => ({ id: r.id, name: `m${r.id}`, linked: true, enclosId: r.enclosId, stats: r.seen.stats, syncedAt: r.seen.at }))
-  const pensView = (): WaveEnclos[] => [...enclos].map(([id, focus]) => ({ id, bound: true, focus }))
+    rides.map((r) => ({
+      id: r.id,
+      name: `m${r.id}`,
+      linked: true,
+      enclosId: r.enclosId,
+      stats: r.seen.stats,
+      syncedAt: r.seen.at
+    }))
+  const pensView = (): WaveEnclos[] =>
+    [...enclos].map(([id, focus]) => ({ id, bound: true, focus }))
 
   let wave: Wave = waveFrom(view(), pensView(), now)
   const phases: WavePhase[] = [wave.phase]
@@ -103,10 +120,16 @@ describe('pipeline — a whole wave against a simulated game', () => {
   })
 
   it('more mounts than slots: the phase fills freed slots and still finishes for everyone', () => {
-    const start = Array.from({ length: 40 }, (_, i) => ({ endurance: 0, maturite: 0, amour: 0, serenity: 300 - i * 150 }))
+    const start = Array.from({ length: 40 }, (_, i) => ({
+      endurance: 0,
+      maturite: 0,
+      amour: 0,
+      serenity: 300 - i * 150
+    }))
     const r = run(start, 2) // 20 slots for 40 mounts
     expect(r.wave.phase).toBe('done')
     expect(r.wave.mountIds).toHaveLength(20) // a wave takes one mount per slot
-    for (const ride of r.rides.filter((x) => r.wave.mountIds.includes(x.id))) expect(ride.s.amour).toBe(MAX)
+    for (const ride of r.rides.filter((x) => r.wave.mountIds.includes(x.id)))
+      expect(ride.s.amour).toBe(MAX)
   })
 })

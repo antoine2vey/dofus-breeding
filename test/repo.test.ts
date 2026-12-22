@@ -225,7 +225,8 @@ it.effect('the sweep advances elapsed ticks and groups completions per owning us
 
       // focus amour with fuel; both dragodindes just below max -> they cross 20k on the first tick
       yield* repo.patchEnclos(e.id, { focus: ['amour'], fuel: { amour: 95000 } })
-      for (const d of dragos) yield* repo.patchDrago(d.id, { stats: { amour: 19990, serenity: 100 } })
+      for (const d of dragos)
+        yield* repo.patchDrago(d.id, { stats: { amour: 19990, serenity: 100 } })
 
       const base = Date.now()
       const g1 = yield* repo.sweep(base + 5 * TICK_MS) // ~5 ticks of elapsed time

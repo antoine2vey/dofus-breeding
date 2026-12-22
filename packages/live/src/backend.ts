@@ -9,7 +9,10 @@ export interface Backend {
   /** Expire every command not yet confirmed (the game was lost or the companion restarted). */
   expire(reason: string): Promise<number>
   status(): Promise<unknown>
-  bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[]; pipeline?: boolean }>
+  /** Tell the player about a problem only the companion sees; null: it is over. */
+  notice(key: string, text: string | null): Promise<void>
+  /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read. */
+  bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[]; pipeline?: boolean; soon?: boolean }>
 }
 
 export interface IngestResult {
@@ -79,6 +82,9 @@ export const createBackend = (base: string, token: string): Backend => {
     },
     async status() {
       return (await call('/api/live/status')).json()
+    },
+    async notice(key, text) {
+      await call('/api/live/notice', { method: 'POST', body: JSON.stringify({ key, text }) })
     },
     async bridge(species, state) {
       const res = await call('/api/live/bridge', {
