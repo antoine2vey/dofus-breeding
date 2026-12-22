@@ -227,7 +227,7 @@ describe('refill and holds over a day', () => {
     const r = simulate(engine, {
       seed: 5,
       ms: DAY,
-      slow: true,
+      slow: 1,
       failures: 0.02,
       until: () => !!first && engine.wave?.phase === 'done',
       onCommand: (c) => {
@@ -251,7 +251,7 @@ describe('refill and holds over a day', () => {
     simulate(engine, {
       seed: 5,
       ms: DAY,
-      slow: true,
+      slow: 1,
       onCommand: (c) => {
         if (c.kind === 'breed' || c.kind === 'clone') {
           expect(engine.members().has(c.a) || engine.members().has(c.b)).toBe(false)
@@ -285,7 +285,7 @@ describe('no deadlock', () => {
     const r = simulate(engine, {
       ...c,
       ms: 1.5 * DAY,
-      slow: true,
+      slow: 1,
       failures: 0.05,
       until: ({ now }) => {
         const members = engine.members()

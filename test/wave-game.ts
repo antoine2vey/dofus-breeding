@@ -72,8 +72,10 @@ export interface SimConfig {
   readonly pens?: number
   readonly herd?: number
   readonly serenity?: (r: Rng) => number
-  /** An enclos at rate 20 for part of every 110 min. */
-  readonly slow?: boolean
+  /** So many times every 110 min, an enclos at rate 20 for 30 to 90 min. */
+  readonly slow?: number
+  /** How long a cross or a cloning takes. */
+  readonly crossMs?: number
   /** Rate of an enclos at a time, in place of `slow`. */
   readonly rate?: (enclosId: number, t: number) => number
   readonly failures?: number
@@ -140,7 +142,7 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
   while (rides.length < (cfg.herd ?? 94)) rides.push(born())
   const slowAt: Array<{ enclosId: number; from: number; to: number }> = []
   if (cfg.slow)
-    for (let t = 0; t < cfg.ms; t += 110 * MIN) {
+    for (let t = 0; t < cfg.ms; t += (110 * MIN) / cfg.slow) {
       const from = t + slowR() * 60 * MIN
       slowAt.push({
         enclosId: pens[Math.floor(slowR() * pens.length)]!,
@@ -213,7 +215,9 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
   /** One command in the game; a failed one leaves everything as it was. */
   const run = (c: Command) => {
     const ride = (id: number) => rides.find((r) => r.id === id)
-    pass(c.kind === 'move' ? 500 + actR() * 2500 : c.kind === 'focus' ? 1000 : 8000)
+    pass(
+      c.kind === 'move' ? 500 + actR() * 2500 : c.kind === 'focus' ? 1000 : (cfg.crossMs ?? 8000)
+    )
     if (c.kind === 'move') moves.push(now)
     if (actR() < (cfg.failures ?? 0)) return
     cfg.onCommand?.(c, rides, now)

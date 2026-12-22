@@ -2,6 +2,9 @@
 // herds, the same slow enclos and the same game (test/wave-game.ts).
 //
 //   npx tsx scripts/wave-sim.ts [--seeds 8] [--from 1] [--days 4] [--herd 94] [--only <text>]
+//     [--slow 1]   times every 110 min an enclos falls to rate 20, for 30 to 90 min
+//     [--cross 8]  seconds a cross or a cloning takes
+//     [--rows]     one line of JSON per seed instead of the means
 //
 // What it leaves out: the real planner (any two féconde are a cross, any two stérile a cloning, every
 // fertile mount is wanted), Optimakinas and Animakinas, refuelling and its 20 step around it, a game
@@ -25,6 +28,8 @@ const from = Number(arg('from', '1'))
 const days = Number(arg('days', '4'))
 const herd = Number(arg('herd', '94'))
 const only = arg('only', '')
+const slow = Number(arg('slow', '1'))
+const crossMs = Number(arg('cross', '8')) * 1000
 
 // biome-ignore lint: the older commit's modules have no types here
 type Any = any
@@ -171,9 +176,11 @@ const main = async () => {
     const t0 = Date.now()
     for (let seed = from; seed < from + seeds; seed++) {
       const engine = make()
-      const r = simulate(engine, { seed, ms: days * DAY, herd, slow: true, failures: 0.02 })
+      const r = simulate(engine, { seed, ms: days * DAY, herd, slow, crossMs, failures: 0.02 })
       rows.push(measure(r, engine))
+      if (process.argv.includes('--rows')) console.log(JSON.stringify({ name, seed, ...rows.at(-1) }))
     }
+    if (process.argv.includes('--rows')) continue
     const line = Object.keys(rows[0]!).map((k) => {
       const s = stats(rows.map((r) => r[k]!))
       const f = (n: number) => n.toFixed(n < 100 && k !== 'raised/day' ? 1 : 0)
