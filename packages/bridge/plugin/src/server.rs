@@ -197,11 +197,15 @@ fn dispatch(line: &str) -> Value {
 }
 
 fn handle_cmd(cmd: &Value) -> Value {
+    let name = cmd.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
+    // Needs nothing of the game itself: each command inside it goes through here.
+    if name == "batch" {
+        return batch(cmd, handle_cmd);
+    }
     let api: &Api = match crate::api() {
         Some(a) => a,
         None => return json!({ "ok": false, "error": "plugin not initialized" }),
     };
-    let name = cmd.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
     match name {
         "ping" => json!({
             "ok": true,
@@ -493,6 +497,16 @@ mod tests {
         assert_eq!(out["results"][0]["addr"], "0x1");
         assert_eq!(out["results"][1]["ok"], false);
         assert_eq!(out["results"][2]["addr"], "0x2");
+    }
+
+    /// `batch` was written and tested but never routed: the client got "unknown cmd batch" (2026-12-22).
+    #[test]
+    fn a_batch_line_is_routed_and_answers_each_command() {
+        let out = dispatch(r#"{"cmd":"batch","cmds":[{"cmd":"objdump","addr":"0x1"},{"cmd":"call"}]}"#);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["results"].as_array().map(Vec::len), Some(2));
+        assert_eq!(out["results"][0]["error"], "plugin not initialized");
+        assert_eq!(out["results"][1]["error"], "call not allowed in a batch");
     }
 
     #[test]
