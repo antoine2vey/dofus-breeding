@@ -1,13 +1,13 @@
 // Bridge state → reconcile → store. The bridge reads the client's own objects (read-only); this
 // pins the mapping and proves the enclos picture lands in the app through the normal reconcile path.
 import {
+  BRIDGE_CALIBRATION,
   type BridgeRide,
   type BridgeState,
-  BRIDGE_CALIBRATION,
   bridgeEvents,
   holdIntents,
-  readIsComplete,
   type LiveEvent,
+  readIsComplete,
   reconcile
 } from '@dd/core'
 import { colourIdToName } from '@dd/protocol'
@@ -431,7 +431,8 @@ describe('bridge ingest: a re-issued uuid never becomes a duplicate row', () => 
         const raised = ride({ uuid: 'c1', name: '', level: 1, xp: 0, gauges: FULL })
         const fresh = ride({ uuid: 'c2', name: '', level: 1, xp: 0 })
         // (twice: the first read inserts the rows, the next one records their gauges)
-        for (let i = 0; i < 2; i++) yield* ingest(state({ rides: [raised, fresh], paddockCounts: empty }))
+        for (let i = 0; i < 2; i++)
+          yield* ingest(state({ rides: [raised, fresh], paddockCounts: empty }))
         const before = yield* ids(repo)
         // Game restarted: both re-issued, listed in the other order.
         const again = [
@@ -442,6 +443,39 @@ describe('bridge ingest: a re-issued uuid never becomes a duplicate row', () => 
         const after = yield* ids(repo)
         expect(after.d1.id).toBe(before.c1.id)
         expect(after.d2.id).toBe(before.c2.id)
+      })
+    )
+  )
+
+  it.effect('a raised mount re-issued with less XP keeps its row when its gauges match', () =>
+    provide(
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const ingest = ingestWith(repo)
+        // 2026-12-18: wave members in love re-issued after a restart, up to 3 levels below their rows.
+        const gauges = (amour: number) => [
+          { kind: 2, value: 20000 },
+          { kind: 1, value: 20000 },
+          { kind: 0, value: amour }
+        ]
+        const raised = ride({ uuid: 'w1', name: '', level: 34, xp: 14670, gauges: gauges(10860) })
+        const older = ride({ uuid: 'w0', name: '', level: 20, xp: 5000, gauges: gauges(3000) })
+        for (let i = 0; i < 2; i++)
+          yield* ingest(state({ rides: [raised, older], paddockCounts: empty }))
+        const before = yield* ids(repo)
+        const back = { ...raised, uuid: 'w2', level: 32, xp: 12930, gauges: gauges(10920) }
+        // A same-level namesake far from it in gauges is someone else: still inserted.
+        const stranger = {
+          ...raised,
+          uuid: 'w3',
+          xp: 14000,
+          gauges: gauges(0).map((g) => ({ ...g, value: 0 }))
+        }
+        yield* ingest(state({ rides: [back, stranger, older], paddockCounts: empty }))
+        const after = yield* ids(repo)
+        expect(after.w2).toEqual({ id: before.w1.id, gone: false })
+        expect(after.w3.id).not.toBe(before.w1.id)
+        expect(after.w3.id).not.toBe(before.w0.id)
       })
     )
   )

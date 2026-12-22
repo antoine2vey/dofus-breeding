@@ -57,7 +57,14 @@ export const DEFAULT_CALIBRATION: LiveCalibration = {
  * (+30 a tick; no fuel key, so it stays unmapped). This is NOT the packet protocol's numbering.
  */
 export const BRIDGE_CALIBRATION: LiveCalibration = {
-  bars: { 0: 'serenityMinus', 1: 'serenityPlus', 2: 'endurance', 3: 'maturite', 4: 'amour', 5: 'xp' },
+  bars: {
+    0: 'serenityMinus',
+    1: 'serenityPlus',
+    2: 'endurance',
+    3: 'maturite',
+    4: 'amour',
+    5: 'xp'
+  },
   // Ride gauge keys 0 amour, 1 maturité, 2 endurance: confirmed 2026-12-15 on a-m-d-d (key 2 read
   // 80, key 1 read 60; the game showed endurance 80).
   gauges: DEFAULT_CALIBRATION.gauges
@@ -210,6 +217,12 @@ export interface ReconcileResult {
   /** Bars/gauges whose kind has no calibration entry — reported once per distinct kind. */
   readonly unmapped: ReadonlyArray<{ gauge?: number; bar?: number }>
 }
+
+/** A re-issued uuid whose level/XP came back lower (at most RELINK_LEVEL_DROP levels) still pairs
+ *  with a row when endurance + maturité + amour are within this much of the row's (a raised mount
+ *  gains a few hundred amour between reads; a different mount is thousands away). */
+const RELINK_XP_DROP_GAUGE_GAP = 1500
+const RELINK_LEVEL_DROP = 5
 
 const EMPTY = (): Record<StatKey, number> => ({ endurance: 0, maturite: 0, amour: 0, serenity: 0 })
 
@@ -402,13 +415,21 @@ export function reconcile(
         const lone = left.length === 1 && rest.length === 1
         const pairs: Array<{ m: ObservedMount; o: LiveMount; gap: number }> = []
         for (const m of rest)
-          for (const o of left)
+          for (const o of left) {
+            const gap = gaugeGap(m, o)
             if (
               known(m.level) && known(m.xp) && known(o.level) && known(o.xp)
-                ? o.level <= m.level && o.xp <= m.xp
+                ? (o.level <= m.level && o.xp <= m.xp) ||
+                  // Level and XP can come back lower after a restart (2026-12-18: six raised wave
+                  // members re-issued up to 3 levels / ~2500 XP below their rows, amour a little
+                  // higher): a small drop with matching gauges is still the same mount.
+                  (o.level - m.level <= RELINK_LEVEL_DROP &&
+                    m.gauges.length >= 3 &&
+                    gap <= RELINK_XP_DROP_GAUGE_GAP)
                 : lone
             )
-              pairs.push({ m, o, gap: gaugeGap(m, o) })
+              pairs.push({ m, o, gap })
+          }
         pairs.sort((a, b) => a.gap - b.gap || rank(a.m) - rank(b.m) || rank(a.o) - rank(b.o))
         const usedM = new Set<ObservedMount>()
         const usedO = new Set<LiveMount>()
