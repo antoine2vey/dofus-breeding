@@ -119,6 +119,8 @@ export class FakeGame {
   readonly useless = new Set<number>()
   /** Rides the game will not mate (it leaves the slot empty). */
   readonly refused = new Set<string>()
+  /** A ride the player puts in the second slot, over ours, before Validate. */
+  intruder: string | undefined
   /** Validate is sent and nothing comes back for this ride's cross; the cross takes place or not. */
   readonly silent = new Map<string, 'crossed' | 'nothing'>()
   makinas: Array<{ id: number; qty: number; gen: number; sexChoice: boolean }> = []
@@ -265,6 +267,8 @@ export class FakeGame {
     if (this.slots.every((s) => s)) {
       this.state = 1
       this.preview()
+      const other = this.stable.find((e) => e.uuid === this.intruder)
+      if (other) this.later(100, () => this.slots.splice(1, 1, other.addr))
     }
   }
   private action() {

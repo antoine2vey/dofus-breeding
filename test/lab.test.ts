@@ -66,6 +66,16 @@ describe('breedPairs', () => {
     expect(game.shown).toBe('paddock')
   }, 15_000)
 
+  it('never validates another pair than the one asked', async () => {
+    game = new FakeGame()
+    const asks = pairs(2)
+    game.intruder = game.add({ sex: 'F' }).uuid
+    const ends = await breed(asks)
+    expect(game.validated).toEqual([])
+    expect(ends.map((e) => e.state)).toEqual(['failed', 'unsent'])
+    expect(game.shown).toBe('paddock')
+  }, 15_000)
+
   it('sends a cross that got no answer once, and tells it by what the stable shows', async () => {
     game = new FakeGame()
     const asks = pairs(3)
