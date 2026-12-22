@@ -1,7 +1,7 @@
 // The command queue: every in-game action, from asked for (pending) to leased by the companion (sent)
 // to confirmed or not in the game (done, failed).
 
-import { type Species } from '@dd/core'
+import type { Species } from '@dd/core'
 import type { SqlClient } from '@effect/sql'
 import { Effect } from 'effect'
 import { requireUserId } from '../tenant.js'

@@ -28,8 +28,16 @@ const POPUP_MS = 1_200_000
 const NEXT_MS = 1_800_000
 const NEVER = new Set(['.ctor', '.cctor', 'Reset', 'Finalize'])
 const OBJECT_METHODS = new Set([
-  'Equals', 'Finalize', 'GetHashCode', 'GetType', 'MemberwiseClone', 'ToString', 'ReferenceEquals',
-  'InternalGetHashCode', 'FieldGetter', 'FieldSetter'
+  'Equals',
+  'Finalize',
+  'GetHashCode',
+  'GetType',
+  'MemberwiseClone',
+  'ToString',
+  'ReferenceEquals',
+  'InternalGetHashCode',
+  'FieldGetter',
+  'FieldSetter'
 ])
 
 export interface IdleReset {
@@ -68,7 +76,8 @@ export function storedOffsets(code: Uint8Array, offsets: ReadonlyArray<number>):
 export function hasImm32(code: Uint8Array, v: number): boolean {
   const b = [v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff]
   for (let i = 0; i + 3 < code.length; i++)
-    if (code[i] === b[0] && code[i + 1] === b[1] && code[i + 2] === b[2] && code[i + 3] === b[3]) return true
+    if (code[i] === b[0] && code[i + 1] === b[1] && code[i + 2] === b[2] && code[i + 3] === b[3])
+      return true
   return false
 }
 
@@ -90,13 +99,26 @@ export function pickIdleReset(
   }))
   const setups = info.filter((m) => m.stores.size === timers.length && m.delays)
   if (setups.length !== 1)
-    return { error: `expected one setup method (stores all ${timers.length} timers, 20/30 min delays), found ${setups.map((m) => m.name).join(', ') || 'none'}` }
+    return {
+      error: `expected one setup method (stores all ${timers.length} timers, 20/30 min delays), found ${setups.map((m) => m.name).join(', ') || 'none'}`
+    }
   const resets = info.filter(
-    (m) => !NEVER.has(m.name) && m.params.length === 0 && m.stores.size === 2 && m.delays && m !== setups[0]
+    (m) =>
+      !NEVER.has(m.name) &&
+      m.params.length === 0 &&
+      m.stores.size === 2 &&
+      m.delays &&
+      m !== setups[0]
   )
   if (resets.length !== 1)
-    return { error: `expected one reset method (no parameters, stores 2 timers, 20/30 min delays), found ${resets.map((m) => m.name).join(', ') || 'none'}` }
-  return { setup: setups[0]!.name, reset: resets[0]!.name, resets: [...resets[0]!.stores].sort((a, b) => a - b) }
+    return {
+      error: `expected one reset method (no parameters, stores 2 timers, 20/30 min delays), found ${resets.map((m) => m.name).join(', ') || 'none'}`
+    }
+  return {
+    setup: setups[0]!.name,
+    reset: resets[0]!.name,
+    resets: [...resets[0]!.stores].sort((a, b) => a - b)
+  }
 }
 
 const readBytes = async (client: BridgeClient, addr: bigint, len: number) => {
@@ -107,7 +129,13 @@ const readBytes = async (client: BridgeClient, addr: bigint, len: number) => {
 
 /** Find the detector and its reset method from the readable InputManager anchor (read-only). */
 export async function findIdleReset(client: BridgeClient): Promise<IdleReset> {
-  const im = await client.rpc({ cmd: 'objdump', klass: INPUT_MANAGER, depth: 1, maxInstances: 2, maxItems: 1 })
+  const im = await client.rpc({
+    cmd: 'objdump',
+    klass: INPUT_MANAGER,
+    depth: 1,
+    maxInstances: 2,
+    maxItems: 1
+  })
   const ims = (Array.isArray(im.objects) ? im.objects : []) as Json[]
   if (ims.length !== 1) throw new Error(`expected one ${INPUT_MANAGER}, found ${ims.length}`)
   const arr = ims[0]![LISTENERS] as Json | undefined
@@ -135,14 +163,17 @@ export async function findIdleReset(client: BridgeClient): Promise<IdleReset> {
     if (want.size !== 3) throw new Error(`expected 3 timers on ${klass}, found ${want.size}`)
     const mem = await readBytes(client, BigInt(detector), 0x200)
     timers = []
-    for (let off = 0x10; off + 8 <= mem.length; off += 8) if (want.has(mem.readBigUInt64LE(off))) timers.push(off)
+    for (let off = 0x10; off + 8 <= mem.length; off += 8)
+      if (want.has(mem.readBigUInt64LE(off))) timers.push(off)
   }
   if (timers.length !== 3) throw new Error(`could not place the 3 timers of ${klass}`)
 
   // Its methods' machine code, each up to the next method of the class (IL2CPP lays them out
   // contiguously); a method sharing its code with another is skipped.
   const ci = await client.rpc({ cmd: 'classinfo', klass })
-  const names = [...new Set((ci.methods as string[] | undefined) ?? [])].filter((n) => !OBJECT_METHODS.has(n))
+  const names = [...new Set((ci.methods as string[] | undefined) ?? [])].filter(
+    (n) => !OBJECT_METHODS.has(n)
+  )
   const found: Array<{ name: string; params: string[]; code: bigint }> = []
   for (const name of names) {
     const mi = await client.rpc({ cmd: 'methodinfo', klass, name })
@@ -168,18 +199,36 @@ export async function findIdleReset(client: BridgeClient): Promise<IdleReset> {
  * Call the reset once and check it worked: the two timers it recreates must now be new objects.
  * Returns false (and why) rather than going on blind.
  */
-export async function keepAlive(client: BridgeClient, r: IdleReset): Promise<{ ok: boolean; error?: string }> {
+export async function keepAlive(
+  client: BridgeClient,
+  r: IdleReset
+): Promise<{ ok: boolean; error?: string }> {
   const read = async () => {
     const mem = await readBytes(client, BigInt(r.detector), Math.max(...r.timers) + 8)
     return r.resets.map((off) => mem.readBigUInt64LE(off))
   }
   const before = await read()
-  const res = await client.rpc({ cmd: 'call', klass: r.klass, method: r.method, this: r.detector, argc: 0, sig: [], args: [] })
-  if (res.ok !== true) return { ok: false, error: `${r.klass}.${r.method} call failed: ${JSON.stringify(res).slice(0, 160)}` }
+  const res = await client.rpc({
+    cmd: 'call',
+    klass: r.klass,
+    method: r.method,
+    this: r.detector,
+    argc: 0,
+    sig: [],
+    args: []
+  })
+  if (res.ok !== true)
+    return {
+      ok: false,
+      error: `${r.klass}.${r.method} call failed: ${JSON.stringify(res).slice(0, 160)}`
+    }
   const after = await read()
   const renewed = before.filter((b, i) => after[i] !== b && after[i] !== 0n).length
   if (renewed !== r.resets.length)
-    return { ok: false, error: `${r.klass}.${r.method} did not recreate its ${r.resets.length} timers (${renewed} changed)` }
+    return {
+      ok: false,
+      error: `${r.klass}.${r.method} did not recreate its ${r.resets.length} timers (${renewed} changed)`
+    }
   return { ok: true }
 }
 
@@ -198,7 +247,9 @@ export function createKeepAlive(client: () => BridgeClient, log: (msg: string) =
         try {
           if (!found) {
             found = await findIdleReset(client())
-            log(`keep-alive: ${found.klass}.${found.method} (setup ${found.setup}, timers ${found.resets.map((o) => `+0x${o.toString(16)}`).join('/')})`)
+            log(
+              `keep-alive: ${found.klass}.${found.method} (setup ${found.setup}, timers ${found.resets.map((o) => `+0x${o.toString(16)}`).join('/')})`
+            )
           }
           const r = await keepAlive(client(), found)
           if (r.ok) return true

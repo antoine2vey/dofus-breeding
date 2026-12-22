@@ -12,7 +12,10 @@ export interface Backend {
   /** Tell the player about a problem only the companion sees; null: it is over. */
   notice(key: string, text: string | null): Promise<void>
   /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read. */
-  bridge(species: string, state: BridgeState): Promise<IngestResult & { events?: string[]; pipeline?: boolean; soon?: boolean }>
+  bridge(
+    species: string,
+    state: BridgeState
+  ): Promise<IngestResult & { events?: string[]; pipeline?: boolean; soon?: boolean }>
 }
 
 export interface IngestResult {
@@ -39,7 +42,10 @@ export const createBackend = (base: string, token: string): Backend => {
         ...(init.headers ?? {})
       }
     })
-    if (!res.ok) throw Object.assign(new Error(`${path} → ${res.status} ${await res.text()}`), { status: res.status })
+    if (!res.ok)
+      throw Object.assign(new Error(`${path} → ${res.status} ${await res.text()}`), {
+        status: res.status
+      })
     return res
   }
   // Acks the backend did not get (down, restarting) wait here and go first on the next call:
@@ -72,12 +78,19 @@ export const createBackend = (base: string, token: string): Backend => {
     async ack(id, ok, error, result) {
       outbox.push({
         id,
-        body: JSON.stringify({ ok, ...(error ? { error } : {}), ...(result !== undefined ? { result } : {}) })
+        body: JSON.stringify({
+          ok,
+          ...(error ? { error } : {}),
+          ...(result !== undefined ? { result } : {})
+        })
       })
       await flush()
     },
     async expire(reason) {
-      const res = await call('/api/live/commands/expire', { method: 'POST', body: JSON.stringify({ reason }) })
+      const res = await call('/api/live/commands/expire', {
+        method: 'POST',
+        body: JSON.stringify({ reason })
+      })
       return ((await res.json()) as { expired: number }).expired
     },
     async status() {

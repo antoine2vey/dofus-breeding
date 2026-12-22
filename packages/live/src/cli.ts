@@ -22,33 +22,32 @@
 
 import { type FuelKey, parseOptimakinaAsk, readIsComplete, wrongSex } from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
-import { createInjector } from './inject.js'
-import { createKeepAlive } from './keepalive.js'
 import {
   breedPairs,
   type Child,
-  childrenOf,
   CLICK_RAMP,
   type CloneEnd,
-  clonePairs,
   type CloneResult,
-  createBridgeClient,
   type CrossEnd,
+  childrenOf,
+  clonePairs,
+  createBridgeClient,
   focusIsAt,
   GAUGE_OF,
   type MoveAsk,
   moveRides,
   nameIsAt,
-  renameRide,
-  readBridgeState,
   REFUEL_AT,
   REFUEL_TO,
+  readBridgeState,
   refuelPaddock,
+  renameRide,
   setFocus,
   surveyBars,
   surveyPaddocks
 } from './bridge.js'
-
+import { createInjector } from './inject.js'
+import { createKeepAlive } from './keepalive.js'
 
 const args = process.argv.slice(2)
 const opt = (name: string, fallback: string): string => {
@@ -115,7 +114,8 @@ const runBridge = async () => {
     if (await bridgeUp()) break
     if (printOnly)
       throw new Error('bridge not answering on 127.0.0.1:47777 — inject it (dofus-host.exe inject)')
-    if (!warned) console.error('bridge not answering on 127.0.0.1:47777 — waiting for an injected game')
+    if (!warned)
+      console.error('bridge not answering on 127.0.0.1:47777 — waiting for an injected game')
     warned = true
     await injector?.maybeInject()
     await new Promise((r) => setTimeout(r, 5000))
@@ -126,7 +126,9 @@ const runBridge = async () => {
   }
   console.log(
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
-      (execute ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}` : ' · read-only') +
+      (execute
+        ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}`
+        : ' · read-only') +
       (execute && refuel ? ` · refuelling bars ≤ ${refuelAt} to ${refuelTo}` : '') +
       (execute && optimakina ? ' · Optimakinas on the highest generations first' : '')
   )
@@ -169,7 +171,9 @@ const runBridge = async () => {
     if (!inFlight) return
     if (inFlight.observed(state) === true) {
       const report = inFlight.report?.(state)
-      console.log(`✓ ${inFlight.label} observed${report !== undefined ? ` ${JSON.stringify(report)}` : ''}`)
+      console.log(
+        `✓ ${inFlight.label} observed${report !== undefined ? ` ${JSON.stringify(report)}` : ''}`
+      )
       await backend.ack(inFlight.cmd.id, true, undefined, report).catch(() => {})
       inFlight = null
     } else if (Date.now() > inFlight.deadline) {
@@ -230,7 +234,13 @@ const runBridge = async () => {
   // before an action once a minute (its timers run 20 and 30 min), and every 5 min while nothing
   // else happens (waiting on the enclos). Fail closed: when the reset cannot be identified or does
   // not take, no game action runs any more (reads go on) until the companion restarts.
-  const keep = execute && !dryRun ? createKeepAlive(() => client, (m) => console.log(m)) : undefined
+  const keep =
+    execute && !dryRun
+      ? createKeepAlive(
+          () => client,
+          (m) => console.log(m)
+        )
+      : undefined
   const KEEP_ALIVE_MS = 5 * 60_000
   const KEEP_ACTING_MS = 60_000
   let lastKeep = 0
@@ -241,8 +251,13 @@ const runBridge = async () => {
     if (ok) lastKeep = Date.now()
     else if (!keepWarned) {
       keepWarned = true
-      await notice('keep-alive', "Anti-inactivité indisponible : l'automate n'agit plus en jeu. Redémarre le compagnon.")
-      console.error('✗ keep-alive unavailable — game actions stopped (fail closed); reads go on. Restart the companion once fixed.')
+      await notice(
+        'keep-alive',
+        "Anti-inactivité indisponible : l'automate n'agit plus en jeu. Redémarre le compagnon."
+      )
+      console.error(
+        '✗ keep-alive unavailable — game actions stopped (fail closed); reads go on. Restart the companion once fixed.'
+      )
     }
     return ok
   }
@@ -259,13 +274,16 @@ const runBridge = async () => {
 
   /** Moves queued together (the lease gives those of one paddock and direction). */
   let ramp = CLICK_RAMP
-  const runMoves = async (cmds: ReadonlyArray<LeasedCommand & { payload: MoveAsk & Record<string, unknown> }>): Promise<Ran> => {
+  const runMoves = async (
+    cmds: ReadonlyArray<LeasedCommand & { payload: MoveAsk & Record<string, unknown> }>
+  ): Promise<Ran> => {
     const asks = cmds.map(({ payload: p }) => ({
       uuid: p.uuid,
       destination: p.destination,
       ...(typeof p.from === 'number' ? { from: p.from } : {})
     }))
-    const label = (i: number) => `move #${cmds[i]!.id} ${asks[i]!.uuid.slice(0, 8)} → ${asks[i]!.destination || 'stable'}`
+    const label = (i: number) =>
+      `move #${cmds[i]!.id} ${asks[i]!.uuid.slice(0, 8)} → ${asks[i]!.destination || 'stable'}`
     const begun = Date.now()
     let failed = 0
     try {
@@ -277,12 +295,17 @@ const runBridge = async () => {
           await giveBack([cmds[i]!], 'companion stopping')
           continue
         }
-        if (out.ok) console.log(`${out.already || dryRun ? '·' : '✓'} ${label(i)}${out.already ? ' already so' : dryRun ? ' dry run' : ''}`)
+        if (out.ok)
+          console.log(
+            `${out.already || dryRun ? '·' : '✓'} ${label(i)}${out.already ? ' already so' : dryRun ? ' dry run' : ''}`
+          )
         else console.warn(`✗ ${label(i)}: ${out.error}`)
         if (!out.ok) failed++
         await backend.ack(cmds[i]!.id, out.ok, out.error).catch(() => {})
       }
-      const opened = run.opened.map((o) => ` · enclos ${o.paddock} opened in ${o.ms} ms (${o.seen ? 'list seen' : 'full wait'})`)
+      const opened = run.opened.map(
+        (o) => ` · enclos ${o.paddock} opened in ${o.ms} ms (${o.seen ? 'list seen' : 'full wait'})`
+      )
       console.log(
         `⇄ ${asks.length} move(s) ${asks[0]!.destination ? `into enclos ${asks[0]!.destination}` : `out of enclos ${asks[0]!.from ?? '?'}`}` +
           ` in ${Date.now() - begun} ms · clicks ${run.groups.join('+') || 'none'} · ${failed} failed · next group ${ramp.size}${opened.join('')}`
@@ -298,9 +321,14 @@ const runBridge = async () => {
   }
 
   /** Crosses, or clonings, queued together. */
-  const runLab = async (cmds: ReadonlyArray<LeasedCommand & { payload: { a: string; b: string } & Record<string, unknown> }>): Promise<Ran> => {
+  const runLab = async (
+    cmds: ReadonlyArray<
+      LeasedCommand & { payload: { a: string; b: string } & Record<string, unknown> }
+    >
+  ): Promise<Ran> => {
     const breed = cmds[0]!.kind === 'breed'
-    const askedSex = (c: LeasedCommand) => (c.payload.sex === 'M' || c.payload.sex === 'F' ? c.payload.sex : undefined)
+    const askedSex = (c: LeasedCommand) =>
+      c.payload.sex === 'M' || c.payload.sex === 'F' ? c.payload.sex : undefined
     const label = (c: (typeof cmds)[number]) => {
       const sex = askedSex(c)
       return `${c.kind} #${c.id} ${c.payload.a.slice(0, 8)} × ${c.payload.b.slice(0, 8)}${sex ? ` (♂♀ ${sex})` : ''}`
@@ -325,7 +353,11 @@ const runBridge = async () => {
     /** What a cloning left. The game keeps one ride under the same name and drops the other: the ack
      *  says which uuids are still listed and what the cloning window showed as the kept ride, so the
      *  backend keeps the right row (names do not tell them apart). */
-    const cloned = (listed: ReadonlyArray<string>, uuids: ReadonlySet<string>, result?: CloneResult) => ({
+    const cloned = (
+      listed: ReadonlyArray<string>,
+      uuids: ReadonlySet<string>,
+      result?: CloneResult
+    ) => ({
       listed,
       ...(result ? { result } : {}),
       // The kept ride, when the read agrees with the window: the window's uuid is still listed.
@@ -343,7 +375,8 @@ const runBridge = async () => {
       watch: (state: ReadState) => unknown
     ): Promise<boolean> => {
       logCalls(end.calls)
-      if ('result' in end && end.result) console.log(`  ${breed ? 'mating' : 'cloning'} result: ${JSON.stringify(end.result)}`)
+      if ('result' in end && end.result)
+        console.log(`  ${breed ? 'mating' : 'cloning'} result: ${JSON.stringify(end.result)}`)
       if (end.prepared !== undefined) console.log(`  makina: ${JSON.stringify(end.prepared)}`)
       const took = `${Date.now() - at} ms`
       at = Date.now()
@@ -369,7 +402,10 @@ const runBridge = async () => {
           }
           return false
         case 'unsent':
-          await giveBack([c], stopping ? 'companion stopping' : 'the one before it did not go through')
+          await giveBack(
+            [c],
+            stopping ? 'companion stopping' : 'the one before it did not go through'
+          )
           return false
       }
     }
@@ -384,17 +420,32 @@ const runBridge = async () => {
             // The backend's ranking of this cross for the Optimakina stock; a backend that sends
             // none (older) gets one tried on every cross, as before.
             const ask = parseOptimakinaAsk(c.payload.optimakina)
-            return { a: c.payload.a, b: c.payload.b, optimakina: optimakina && ask !== false ? (ask ?? true) : false, ...(sex ? { sex } : {}) }
+            return {
+              a: c.payload.a,
+              b: c.payload.b,
+              optimakina: optimakina && ask !== false ? (ask ?? true) : false,
+              ...(sex ? { sex } : {})
+            }
           }),
           (i, end) => {
             heard.add(i)
-            const report = end.state === 'landed' ? born(cmds[i]!, end.seen, end.prepared) : undefined
+            const report =
+              end.state === 'landed' ? born(cmds[i]!, end.seen, end.prepared) : undefined
             return settleEnd(cmds[i]!, end, report, (state) => {
               if (end.state !== 'unsure') return undefined
               // Stable only: a survey also lists the closed paddocks' rides, which `known` never had.
-              const stable = new Map(state.rides.filter((r) => r.location.kind === 'stable').map((r) => [r.uuid, r.sex]))
+              const stable = new Map(
+                state.rides.filter((r) => r.location.kind === 'stable').map((r) => [r.uuid, r.sex])
+              )
               const children = childrenOf([...stable.keys()], end.known, end.result)
-              return children && born(cmds[i]!, children.map((uuid) => ({ uuid, sex: stable.get(uuid)! })), end.prepared)
+              return (
+                children &&
+                born(
+                  cmds[i]!,
+                  children.map((uuid) => ({ uuid, sex: stable.get(uuid)! })),
+                  end.prepared
+                )
+              )
             })
           },
           opts
@@ -407,7 +458,9 @@ const runBridge = async () => {
             heard.add(i)
             const { a, b } = cmds[i]!.payload
             const report =
-              end.state === 'landed' ? cloned(end.seen.listed, new Set(end.result ? [end.result.uuid] : []), end.result) : undefined
+              end.state === 'landed'
+                ? cloned(end.seen.listed, new Set(end.result ? [end.result.uuid] : []), end.result)
+                : undefined
             return settleEnd(cmds[i]!, end, report, (state) => {
               if (end.state !== 'unsure') return undefined
               const uuids = new Set(state.rides.map((r) => r.uuid))
@@ -421,8 +474,13 @@ const runBridge = async () => {
       // Not one of the pairs: the window or the bridge itself, before or after them.
       console.warn(`✗ ${breed ? 'breeding' : 'cloning'} session: ${(err as Error).message}`)
     }
-    await giveBack(cmds.filter((_, i) => !heard.has(i)), 'the session ended before it')
-    console.log(`⚭ ${made} of ${cmds.length} ${breed ? 'cross(es)' : 'cloning(s)'} in ${Date.now() - begun} ms${keepLabTab ? ' (tab kept open)' : ''}`)
+    await giveBack(
+      cmds.filter((_, i) => !heard.has(i)),
+      'the session ended before it'
+    )
+    console.log(
+      `⚭ ${made} of ${cmds.length} ${breed ? 'cross(es)' : 'cloning(s)'} in ${Date.now() - begun} ms${keepLabTab ? ' (tab kept open)' : ''}`
+    )
     return made === cmds.length ? 'done' : 'failed'
   }
 
@@ -434,7 +492,12 @@ const runBridge = async () => {
       await backend.ack(cmd.id, false, 'not supported by the bridge transport').catch(() => {})
       return 'failed'
     }
-    const out = await job.run().catch((err: Error) => ({ ok: false as const, already: false, error: err.message, calls: [] }))
+    const out = await job.run().catch((err: Error) => ({
+      ok: false as const,
+      already: false,
+      error: err.message,
+      calls: []
+    }))
     logCalls(out.calls)
     if (!out.ok) {
       console.warn(`✗ ${job.label}: ${out.error}`)
@@ -442,7 +505,9 @@ const runBridge = async () => {
       return 'failed'
     }
     if (job.proven || out.already || dryRun) {
-      console.log(`${out.already || dryRun ? '·' : '✓'} ${job.label}${out.already ? ' already so' : dryRun ? ' dry run' : ''}`)
+      console.log(
+        `${out.already || dryRun ? '·' : '✓'} ${job.label}${out.already ? ' already so' : dryRun ? ' dry run' : ''}`
+      )
       await backend.ack(cmd.id, true).catch(() => {})
     } else {
       console.log(`→ ${job.label}`)
@@ -451,10 +516,18 @@ const runBridge = async () => {
     return 'done'
   }
 
-  const isMove = (c: LeasedCommand): c is LeasedCommand & { payload: MoveAsk & Record<string, unknown> } =>
-    c.kind === 'move' && typeof c.payload.uuid === 'string' && typeof c.payload.destination === 'number'
-  const isLab = (c: LeasedCommand): c is LeasedCommand & { payload: { a: string; b: string } & Record<string, unknown> } =>
-    (c.kind === 'breed' || c.kind === 'clone') && typeof c.payload.a === 'string' && typeof c.payload.b === 'string'
+  const isMove = (
+    c: LeasedCommand
+  ): c is LeasedCommand & { payload: MoveAsk & Record<string, unknown> } =>
+    c.kind === 'move' &&
+    typeof c.payload.uuid === 'string' &&
+    typeof c.payload.destination === 'number'
+  const isLab = (
+    c: LeasedCommand
+  ): c is LeasedCommand & { payload: { a: string; b: string } & Record<string, unknown> } =>
+    (c.kind === 'breed' || c.kind === 'clone') &&
+    typeof c.payload.a === 'string' &&
+    typeof c.payload.b === 'string'
 
   /** Run the next queued job. 'idle': nothing to run, or one still waits for a read. */
   const act = async (): Promise<Ran> => {
@@ -467,7 +540,8 @@ const runBridge = async () => {
     }
     try {
       if (cmds.every(isMove)) return await runMoves(cmds)
-      if (cmds.every(isLab) && cmds.every((c) => c.kind === cmds[0]!.kind)) return await runLab(cmds)
+      if (cmds.every(isLab) && cmds.every((c) => c.kind === cmds[0]!.kind))
+        return await runLab(cmds)
       // An older backend leases without regard to jobs: the rest is planned again.
       await giveBack(cmds.slice(1), 'leased with another action')
       return await runOne(cmds[0]!)
@@ -509,7 +583,8 @@ const runBridge = async () => {
   // on observed stats only, so the enclos must stay close to real time.
   const WAVE_SURVEY_MS = 30_000
   let waveRunning = false
-  const surveyEvery = () => (waveRunning ? Math.min(surveyMs || WAVE_SURVEY_MS, WAVE_SURVEY_MS) : surveyMs)
+  const surveyEvery = () =>
+    waveRunning ? Math.min(surveyMs || WAVE_SURVEY_MS, WAVE_SURVEY_MS) : surveyMs
   const surveyDue = (calm: boolean) =>
     calm && surveyEvery() > 0 && Date.now() - lastSurvey >= surveyEvery()
   const barSurveyDue = (calm: boolean) =>
@@ -536,7 +611,9 @@ const runBridge = async () => {
     if (!execute || !refuel || dryRun || inFlight || keep?.dead) return undefined
     const seen = [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]
     const low = seen.find(
-      (p) => (refuelRest.get(p.index) ?? 0) <= Date.now() && p.bars.some((b) => b.value <= refuelAt && b.value < refuelTo)
+      (p) =>
+        (refuelRest.get(p.index) ?? 0) <= Date.now() &&
+        p.bars.some((b) => b.value <= refuelAt && b.value < refuelTo)
     )
     return low?.index
   }
@@ -546,7 +623,11 @@ const runBridge = async () => {
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
     if (out.ok) {
-      if (shortBars.length) lacking.set(paddock, shortBars.map(([k]) => BAR_NAMES[Number(k)] ?? k))
+      if (shortBars.length)
+        lacking.set(
+          paddock,
+          shortBars.map(([k]) => BAR_NAMES[Number(k)] ?? k)
+        )
       else lacking.delete(paddock)
       await sayLacking()
     }
@@ -555,13 +636,16 @@ const runBridge = async () => {
     if (!out.ok) {
       const before = out.before ? ` · bars before ${JSON.stringify(out.before)}` : ''
       console.warn(`✗ refuel enclos ${paddock}: ${out.error}${before} · retry in ${restMin} min`)
-      for (const c of out.calls.slice(-6)) console.warn(`  call ${c.what} → ${JSON.stringify(c.result)}`)
+      for (const c of out.calls.slice(-6))
+        console.warn(`  call ${c.what} → ${JSON.stringify(c.result)}`)
       return
     }
     const filled = out.filled.map((f) => `bar ${f.kind} ${f.from}→${f.to}`).join(', ')
     console.log(
       `⛽ refuel enclos ${paddock}: ${filled || 'nothing to fill'}` +
-        (shortBars.length ? ` · short of extracts: ${shortBars.map(([k, n]) => `bar ${k} −${n}`).join(', ')}` : '')
+        (shortBars.length
+          ? ` · short of extracts: ${shortBars.map(([k, n]) => `bar ${k} −${n}`).join(', ')}`
+          : '')
     )
   }
 
@@ -623,7 +707,9 @@ const runBridge = async () => {
       const res = await backend.bridge(species, state)
       if (!!res.pipeline !== waveRunning) {
         waveRunning = !!res.pipeline
-        console.log(waveRunning ? '  raising wave running: surveying every 30 s' : '  raising wave over')
+        console.log(
+          waveRunning ? '  raising wave running: surveying every 30 s' : '  raising wave over'
+        )
       }
       const open = state.openPaddock ? ` · enclos ${state.openPaddock.index} open` : ''
       const seen = readIsComplete(state) ? 'whole herd' : 'partial herd'
@@ -639,7 +725,9 @@ const runBridge = async () => {
       if (stopping) return 0
       // A survey that is due goes before the next action: an action leased now would block it
       // again on the next tick.
-      const ran = surveyDue(execute && !dryRun && Date.now() - lastPlayerSwitch >= 30_000) ? false : await drain()
+      const ran = surveyDue(execute && !dryRun && Date.now() - lastPlayerSwitch >= 30_000)
+        ? false
+        : await drain()
       const low = refuelDue(state)
       if (low !== undefined && !stopping) await runRefuel(low)
       // Something waits on what the game shows next (an action to confirm, a run to go on, a queue

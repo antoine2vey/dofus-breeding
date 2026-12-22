@@ -166,7 +166,11 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
   }
 
   /** objdump one object (by class or address) and return its root, or throw. */
-  const dump = async (target: { klass: string } | { addr: string }, depth: number, maxItems = 300) => {
+  const dump = async (
+    target: { klass: string } | { addr: string },
+    depth: number,
+    maxItems = 300
+  ) => {
     const res = await rpc({ cmd: 'objdump', ...target, depth, maxItems })
     if (res.ok !== true) throw new Error(`objdump failed: ${JSON.stringify(res).slice(0, 200)}`)
     const root = (Array.isArray(res.objects) ? res.objects[0] : res) as Json | undefined
@@ -180,7 +184,11 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
    * one of them cannot be read, like `dump`.
    */
   let batches = true
-  const dumpMany = async (addrs: ReadonlyArray<string>, depth: number, maxItems = 300): Promise<Json[]> => {
+  const dumpMany = async (
+    addrs: ReadonlyArray<string>,
+    depth: number,
+    maxItems = 300
+  ): Promise<Json[]> => {
     const out: Json[] = []
     const one = (addr: string) => ({ cmd: 'objdump', addr, depth, maxItems })
     for (let i = 0; i < addrs.length && batches; i += BATCH) {
@@ -188,17 +196,20 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
       const res = await rpc({ cmd: 'batch', cmds: part.map(one) })
       if (res.ok !== true) {
         // A bridge from before `batch`, still in a running game: it stays until the game restarts.
-        if (!String(res.error).startsWith('unknown cmd')) throw new Error(`batch failed: ${String(res.error)}`)
+        if (!String(res.error).startsWith('unknown cmd'))
+          throw new Error(`batch failed: ${String(res.error)}`)
         batches = false
         break
       }
       for (const [k, r] of (res.results as Json[]).entries()) {
-        const root = r.ok === true && Array.isArray(r.objects) ? (r.objects[0] as Json | undefined) : undefined
+        const root =
+          r.ok === true && Array.isArray(r.objects) ? (r.objects[0] as Json | undefined) : undefined
         if (!root) throw new Error(`objdump ${part[k]} failed: ${JSON.stringify(r).slice(0, 200)}`)
         out.push(root)
       }
     }
-    while (out.length < addrs.length) out.push(await dump({ addr: addrs[out.length]! }, depth, maxItems))
+    while (out.length < addrs.length)
+      out.push(await dump({ addr: addrs[out.length]! }, depth, maxItems))
     return out
   }
 
@@ -210,7 +221,11 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
    */
   const live = new Map<string, string>()
   const nativeOf = async (addr: string) => {
-    const r = await rpc({ cmd: 'readmem', addr: `0x${(BigInt(addr) + 0x10n).toString(16)}`, len: 8 })
+    const r = await rpc({
+      cmd: 'readmem',
+      addr: `0x${(BigInt(addr) + 0x10n).toString(16)}`,
+      len: 8
+    })
     return typeof r.hex === 'string' && /[1-9a-f]/i.test(r.hex)
   }
   const liveInstance = async (klass: string): Promise<string> => {
@@ -218,7 +233,9 @@ export const createBridgeClient = (opts: BridgeClientOptions = {}) => {
     if (cached && (await nativeOf(cached))) return cached
     const res = await rpc({ cmd: 'objdump', klass, depth: 0, maxInstances: 16, maxItems: 1 })
     const addrs = (Array.isArray(res.objects) ? res.objects : [])
-      .map((o) => (typeof o === 'object' && o ? ((o as Json).$addr as string | undefined) : undefined))
+      .map((o) =>
+        typeof o === 'object' && o ? ((o as Json).$addr as string | undefined) : undefined
+      )
       .filter((a): a is string => !!a)
     for (const a of addrs)
       if (await nativeOf(a)) {
@@ -350,7 +367,9 @@ export async function readBridgeState(client: BridgeClient): Promise<BridgeState
     if (attempt >= 1) {
       const open = new Set(read.openUuids)
       // A ride the stable line lists too is in the stable (its own line flag said so): kept.
-      const rides = read.state.rides.filter((r) => !(open.has(r.uuid) && r.location.kind === 'paddock'))
+      const rides = read.state.rides.filter(
+        (r) => !(open.has(r.uuid) && r.location.kind === 'paddock')
+      )
       return { ...read.state, rides, openPaddock: null }
     }
   }
@@ -404,14 +423,18 @@ async function readBridgeStateOnce(
   const line = await client.dump({ addr: stableAddr }, 3)
   const list = line[LAYOUT.line.list]
   if (!list) throw layoutChanged(`${LAYOUT.line.list} missing on BreedingLine`)
-  const stableAddrs = listItems(list).map(addrOf).filter((a): a is string => !!a)
+  const stableAddrs = listItems(list)
+    .map(addrOf)
+    .filter((a): a is string => !!a)
   const rides = await readRides(client, stableAddrs, (o, g) =>
     rideFrom(o, g, (u) => openUuids.has(u), openIndex, true)
   )
   // A ride listed only by the open paddock (not by the stable line) is still part of the herd.
   const seen = new Set(rides.map((r) => r.uuid))
   const openOnly = [...openUuids].filter(([uuid]) => !seen.has(uuid)).map(([, a]) => a)
-  rides.push(...(await readRides(client, openOnly, (o, g) => rideFrom(o, g, () => true, openIndex, false))))
+  rides.push(
+    ...(await readRides(client, openOnly, (o, g) => rideFrom(o, g, () => true, openIndex, false)))
+  )
 
   return {
     state: {
@@ -546,7 +569,11 @@ export async function openPaddock(
     sig: a.sig,
     args: [tabOf(paddock)]
   })
-  const done = (o: { ok: boolean; seen: boolean; open?: number }) => ({ ...o, result, ms: Date.now() - begun })
+  const done = (o: { ok: boolean; seen: boolean; open?: number }) => ({
+    ...o,
+    result,
+    ms: Date.now() - begun
+  })
   if (result.ok !== true) return done({ ok: false, seen: false })
   const loaded = (v: PaddockView) => {
     const otherInfo = !!v.info && v.info !== before.info && v.bars !== ''
@@ -597,7 +624,8 @@ export async function surveyBars(
 ): Promise<{ readonly surveyed?: BridgeOpenPaddock[]; readonly error?: string }> {
   const first = await readOpenBars(client)
   const back = first?.index
-  const select = (paddock: number) => openPaddock(client, paddock, { settleMs: opts.settleMs ?? 700 })
+  const select = (paddock: number) =>
+    openPaddock(client, paddock, { settleMs: opts.settleMs ?? 700 })
   const surveyed: BridgeOpenPaddock[] = []
   let error: string | undefined
   for (const p of paddocks.filter((x) => x.enabled && x.index !== back)) {
@@ -615,7 +643,8 @@ export async function surveyBars(
   }
   if (back !== undefined) await select(back)
   if (error) return { error }
-  if (back !== undefined && (await readOpenBars(client))?.index !== back) return { error: `paddock ${back} did not reopen` }
+  if (back !== undefined && (await readOpenBars(client))?.index !== back)
+    return { error: `paddock ${back} did not reopen` }
   return { surveyed }
 }
 
@@ -633,8 +662,16 @@ export const ACTIONS = {
     method: 'Init',
     sig: ['Core.UILogic.Mount.BreedingLineType', 'System.String', 'System.String']
   },
-  renameText: { klass: 'Core.UILogic.Breeding.RideRenameUi', method: 'Init', sig: ['System.String'] },
-  renameSend: { klass: 'Core.UILogic.Breeding.RideRenameUi', method: 'Validate', sig: [] as string[] },
+  renameText: {
+    klass: 'Core.UILogic.Breeding.RideRenameUi',
+    method: 'Init',
+    sig: ['System.String']
+  },
+  renameSend: {
+    klass: 'Core.UILogic.Breeding.RideRenameUi',
+    method: 'Validate',
+    sig: [] as string[]
+  },
   gaugeClick: {
     klass: LAYOUT.paddockUi,
     method: 'OnGaugeClicked',
@@ -669,7 +706,9 @@ export function planMove(where: RideWhere, destination: number, from?: number): 
   }
   if (where.inStable) {
     if (destination === 0) return { kind: 'done' }
-    return open === destination ? { kind: 'click', from: 'stable' } : { kind: 'select', paddock: destination }
+    return open === destination
+      ? { kind: 'click', from: 'stable' }
+      : { kind: 'select', paddock: destination }
   }
   if (from !== undefined && from > 0 && from !== open) return { kind: 'select', paddock: from }
   return { kind: 'refuse', reason: 'not in the stable nor the open paddock' }
@@ -788,7 +827,11 @@ export interface MovesDone {
   readonly outcomes: ReadonlyArray<MoveOutcome>
   /** Clicks sent before each check. */
   readonly groups: ReadonlyArray<number>
-  readonly opened: ReadonlyArray<{ readonly paddock: number; readonly ms: number; readonly seen: boolean }>
+  readonly opened: ReadonlyArray<{
+    readonly paddock: number
+    readonly ms: number
+    readonly seen: boolean
+  }>
   readonly ramp: ClickRamp
 }
 
@@ -832,7 +875,10 @@ export async function moveRides(
     readonly clicks: { stable: number; paddock: number }
   }
   const todo = new Map<string, Moving>(
-    asks.map((ask) => [ask.uuid, { ask, calls: [], selected: new Set(), clicks: { stable: 0, paddock: 0 } }])
+    asks.map((ask) => [
+      ask.uuid,
+      { ask, calls: [], selected: new Set(), clicks: { stable: 0, paddock: 0 } }
+    ])
   )
   const outcomes = new Map<string, MoveOutcome>()
   const finish = (uuid: string, o: Omit<MoveOutcome, 'calls'>) => {
@@ -857,7 +903,8 @@ export async function moveRides(
   const clickAndWait = async (rides: ReadonlyArray<string>, from: 'stable' | 'paddock') => {
     const paddock = herd.openIndex
     if (paddock === undefined) {
-      for (const uuid of rides) finish(uuid, { ok: false, error: 'the client says no paddock is open' })
+      for (const uuid of rides)
+        finish(uuid, { ok: false, error: 'the client says no paddock is open' })
       return
     }
     const line = (from === 'stable' ? herd.stableLine : herd.paddockLine)!
@@ -901,7 +948,10 @@ export async function moveRides(
       const at = Date.now()
       const r = await open(paddock)
       for (const u of missing())
-        todo.get(u)!.calls.push({ what: `open paddock ${paddock} again to reload the lists`, result: r.result })
+        todo.get(u)!.calls.push({
+          what: `open paddock ${paddock} again to reload the lists`,
+          result: r.result
+        })
       deadline += Date.now() - at
     }
     for (;;) {
@@ -909,7 +959,11 @@ export async function moveRides(
       herd = await find().catch(() => herd) // a list changing under the read: the next one tells
       const late = missing()
       if (!late.length || Date.now() >= deadline) break
-      if (!reloaded && Date.now() - begun >= Math.min(3000, landMs / 2) && late.some((u) => !herd.at.has(u)))
+      if (
+        !reloaded &&
+        Date.now() - begun >= Math.min(3000, landMs / 2) &&
+        late.some((u) => !herd.at.has(u))
+      )
         await reload()
     }
     ramp = rampAfter(ramp, sent.length, missing().length)
@@ -937,7 +991,8 @@ export async function moveRides(
         ...(herd.openIndex ? { openIndex: herd.openIndex } : {})
       }
       const step = planMove(where, m.ask.destination, m.ask.from)
-      if (step.kind === 'done') finish(uuid, { ok: true, ...(m.calls.length ? {} : { already: true }) })
+      if (step.kind === 'done')
+        finish(uuid, { ok: true, ...(m.calls.length ? {} : { already: true }) })
       else if (step.kind === 'refuse') lost.push({ uuid, reason: step.reason })
       else if (opts.dryRun) {
         m.calls.push({ what: `dry: next ${JSON.stringify(step)}`, result: null })
@@ -958,7 +1013,8 @@ export async function moveRides(
       continue
     }
     if (opts.stopped?.()) {
-      for (const uuid of [...todo.keys()]) finish(uuid, { ok: false, unsent: true, error: 'asked to stop' })
+      for (const uuid of [...todo.keys()])
+        finish(uuid, { ok: false, unsent: true, error: 'asked to stop' })
       break
     }
     // Out before in: it frees the slots.
@@ -966,7 +1022,8 @@ export async function moveRides(
     if (ready[from].length) {
       const room = from === 'stable' ? PADDOCK_SLOTS - herd.inPaddock - adrift : ready[from].length
       if (room <= 0)
-        for (const uuid of ready[from]) finish(uuid, { ok: false, error: `paddock ${herd.openIndex} is full` })
+        for (const uuid of ready[from])
+          finish(uuid, { ok: false, error: `paddock ${herd.openIndex} is full` })
       else await clickAndWait(ready[from].slice(0, Math.min(ramp.size, room)), from)
       continue
     }
@@ -975,7 +1032,8 @@ export async function moveRides(
     const waiting = hidden.filter((h) => h.paddock === paddock).map((h) => h.uuid)
     const again = waiting.filter((u) => todo.get(u)!.selected.has(paddock))
     if (again.length) {
-      for (const uuid of again) finish(uuid, { ok: false, error: `paddock ${paddock} already selected once` })
+      for (const uuid of again)
+        finish(uuid, { ok: false, error: `paddock ${paddock} already selected once` })
       continue
     }
     const r = await open(paddock)
@@ -983,7 +1041,8 @@ export async function moveRides(
       const m = todo.get(uuid)!
       m.selected.add(paddock)
       m.calls.push({ what: `open paddock ${paddock}`, result: r.result })
-      if (!r.ok) finish(uuid, { ok: false, error: `paddock ${paddock} did not open (open: ${r.open})` })
+      if (!r.ok)
+        finish(uuid, { ok: false, error: `paddock ${paddock} did not open (open: ${r.open})` })
     }
     adrift = 0
     herd = await find()
@@ -1005,7 +1064,10 @@ export const GAUGE_OF: Readonly<Record<FuelKey, number>> = {
 }
 
 /** Gauge enums to click so that the app bars checked are exactly `want`. Pure. */
-export function planFocus(checkedKinds: ReadonlyArray<number>, want: ReadonlyArray<FuelKey>): number[] {
+export function planFocus(
+  checkedKinds: ReadonlyArray<number>,
+  want: ReadonlyArray<FuelKey>
+): number[] {
   const on = new Set(checkedKinds.map((k) => k + 1))
   const target = new Set(want.map((b) => GAUGE_OF[b]))
   return Object.values(GAUGE_OF)
@@ -1038,17 +1100,22 @@ export async function setFocus(
   let bars = await readOpenBars(client)
   if (bars?.index !== paddock) {
     if (opts.dryRun)
-      return { ok: true, calls: [{ what: `dry: select ${paddock}, then set ${want}`, result: null }] }
+      return {
+        ok: true,
+        calls: [{ what: `dry: select ${paddock}, then set ${want}`, result: null }]
+      }
     const r = await openPaddock(client, paddock, opts)
     calls.push({ what: `open paddock ${paddock}`, result: r.result })
-    if (!r.ok) return { ok: false, error: `paddock ${paddock} did not open (open: ${r.open})`, calls }
+    if (!r.ok)
+      return { ok: false, error: `paddock ${paddock} did not open (open: ${r.open})`, calls }
     bars = await readOpenBars(client)
     if (bars?.index !== paddock)
       return { ok: false, error: `paddock ${paddock} did not open (open: ${bars?.index})`, calls }
   }
   const clicks = planFocus(bars.checked, want)
   if (!clicks.length) return { ok: true, already: true, calls }
-  if (opts.dryRun) return { ok: true, calls: [{ what: `dry: click gauges ${clicks}`, result: null }] }
+  if (opts.dryRun)
+    return { ok: true, calls: [{ what: `dry: click gauges ${clicks}`, result: null }] }
   // The handler dereferences PaddockInfo; never click without it.
   const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   if (!addrOf(ui[LAYOUT.ui.info])) return { ok: false, error: 'paddock details not loaded', calls }
@@ -1062,7 +1129,8 @@ export async function setFocus(
   for (const gauge of ordered) {
     const now0 = await readOpenBars(client)
     // Another paddock opened since (the player browsing the enclos): the click would land there.
-    if (now0?.index !== paddock) return { ok: false, error: `paddock ${paddock} no longer open (open: ${now0?.index})`, calls }
+    if (now0?.index !== paddock)
+      return { ok: false, error: `paddock ${paddock} no longer open (open: ${now0?.index})`, calls }
     const before = JSON.stringify(now0.checked)
     const r = await client.rpc({
       cmd: 'call',
@@ -1164,7 +1232,10 @@ export async function renameRide(
   if (ride.name === name) return { ok: true, already: true, calls }
   const source = ride.location.kind === 'stable' ? 0 : 1
   if (opts.dryRun)
-    return { ok: true, calls: [{ what: `dry: rename ${ride.name} → ${name} (source ${source})`, result: null }] }
+    return {
+      ok: true,
+      calls: [{ what: `dry: rename ${ride.name} → ${name} (source ${source})`, result: null }]
+    }
   // The game's own path: the opener shows the window (creating it if the breeding window was
   // reopened) aimed at the ride. It ignores a window that is already showing, so then fall back
   // to aiming that one with Init(3).
@@ -1172,8 +1243,19 @@ export async function renameRide(
   const aimed = dlgAddr !== undefined
   dlgAddr ??= await client.liveInstance(ACTIONS.renameTarget.klass).catch(() => undefined)
   if (!dlgAddr) return { ok: false, error: 'could not open the rename window', calls }
-  const call = async (a: { klass: string; method: string; sig: readonly string[] }, args: unknown[]) => {
-    const r = await client.rpc({ cmd: 'call', klass: a.klass, method: a.method, this: dlgAddr, argc: args.length, sig: a.sig, args })
+  const call = async (
+    a: { klass: string; method: string; sig: readonly string[] },
+    args: unknown[]
+  ) => {
+    const r = await client.rpc({
+      cmd: 'call',
+      klass: a.klass,
+      method: a.method,
+      this: dlgAddr,
+      argc: args.length,
+      sig: a.sig,
+      args
+    })
     calls.push({ what: `${a.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
     return r.ok === true
   }
@@ -1181,10 +1263,13 @@ export async function renameRide(
     if (!(await call(ACTIONS.renameTarget, [source, uuid, ride.name])))
       return { ok: false, error: 'rename target failed', calls }
     const check = await client.dump({ addr: dlgAddr }, 1)
-    if (check.m_rideId !== uuid) return { ok: false, error: 'rename window did not take the ride', calls }
+    if (check.m_rideId !== uuid)
+      return { ok: false, error: 'rename window did not take the ride', calls }
   }
-  if (!(await call(ACTIONS.renameText, [name]))) return { ok: false, error: 'rename text failed', calls }
-  if (!(await call(ACTIONS.renameSend, []))) return { ok: false, error: 'rename send failed', calls }
+  if (!(await call(ACTIONS.renameText, [name])))
+    return { ok: false, error: 'rename text failed', calls }
+  if (!(await call(ACTIONS.renameSend, [])))
+    return { ok: false, error: 'rename send failed', calls }
   return { ok: true, calls }
 }
 
@@ -1201,10 +1286,22 @@ export async function renameRide(
 export const MATING = {
   breedingUi: 'Core.UILogic.Breeding.BreedingUi',
   matingUi: 'Core.UILogic.Breeding.MatingUi',
-  openMating: { klass: 'Core.UILogic.Breeding.BreedingUi', method: 'OpenMatingTab', sig: [] as string[] },
-  openPaddock: { klass: 'Core.UILogic.Breeding.BreedingUi', method: 'OpenPaddockTab', sig: ['System.Int32'] },
+  openMating: {
+    klass: 'Core.UILogic.Breeding.BreedingUi',
+    method: 'OpenMatingTab',
+    sig: [] as string[]
+  },
+  openPaddock: {
+    klass: 'Core.UILogic.Breeding.BreedingUi',
+    method: 'OpenPaddockTab',
+    sig: ['System.Int32']
+  },
   setRide: { klass: 'Core.UILogic.Breeding.MatingUi', method: 'TrySetRide', sig: ['mh'] },
-  action: { klass: 'Core.UILogic.Breeding.MatingUi', method: 'OnBreedingAction', sig: [] as string[] },
+  action: {
+    klass: 'Core.UILogic.Breeding.MatingUi',
+    method: 'OnBreedingAction',
+    sig: [] as string[]
+  },
   reset: {
     klass: 'Core.UILogic.Breeding.MatingUi',
     method: 'ResetDisplay',
@@ -1228,9 +1325,17 @@ export const MATING = {
  */
 export const CLONING = {
   cloningUi: 'Core.UILogic.Breeding.CloningUi',
-  openCloning: { klass: 'Core.UILogic.Breeding.BreedingUi', method: 'OpenCloningTab', sig: [] as string[] },
+  openCloning: {
+    klass: 'Core.UILogic.Breeding.BreedingUi',
+    method: 'OpenCloningTab',
+    sig: [] as string[]
+  },
   setRide: { klass: 'Core.UILogic.Breeding.CloningUi', method: 'TrySetRide', sig: ['mh'] },
-  action: { klass: 'Core.UILogic.Breeding.CloningUi', method: 'OnBreedingAction', sig: [] as string[] },
+  action: {
+    klass: 'Core.UILogic.Breeding.CloningUi',
+    method: 'OnBreedingAction',
+    sig: [] as string[]
+  },
   reset: {
     klass: 'Core.UILogic.Breeding.CloningUi',
     method: 'ResetDisplay',
@@ -1278,7 +1383,11 @@ export interface CloneResult {
  * lives in the heap with a native object too but no owner (seen 2026-12-15): rides set there show
  * nowhere. The same check is used for every tab.
  */
-const labTabOf = async (client: BridgeClient, klass: string, breedingUi: string): Promise<string | undefined> => {
+const labTabOf = async (
+  client: BridgeClient,
+  klass: string,
+  breedingUi: string
+): Promise<string | undefined> => {
   const r = await client.rpc({ cmd: 'objdump', klass, depth: 1, maxInstances: 8, maxItems: 1 })
   const objs = (Array.isArray(r.objects) ? r.objects : []) as Json[]
   return objs.find((o) => addrOf(o[MATING.owner]) === breedingUi)?.$addr as string | undefined
@@ -1365,7 +1474,11 @@ type LabPrepare = (ctx: {
 type Prepared =
   | { readonly kind: 'equipped'; readonly note: unknown }
   | { readonly kind: 'refused'; readonly slots: 'clean' | 'changed'; readonly note: unknown }
-const refused = (slots: 'clean' | 'changed', note: unknown): Prepared => ({ kind: 'refused', slots, note })
+const refused = (slots: 'clean' | 'changed', note: unknown): Prepared => ({
+  kind: 'refused',
+  slots,
+  note
+})
 
 /**
  * The Animakina: a makina item that lets the player choose the child's sex (Dofus 3, 2026-12-15).
@@ -1387,7 +1500,11 @@ export const ANIMAKINA = {
   switchOffset: 0x1a8n,
   switchType: 'Core.UILogic.Components.Figma.Switch',
   switchName: 'switch_gender',
-  setChecked: { klass: 'Core.UILogic.Components.Figma.Switch', method: 'set_isChecked', sig: ['System.Boolean'] },
+  setChecked: {
+    klass: 'Core.UILogic.Components.Figma.Switch',
+    method: 'set_isChecked',
+    sig: ['System.Boolean']
+  },
   checked: 'm_isChecked'
 } as const
 
@@ -1453,8 +1570,12 @@ export async function readMakinas(client: BridgeClient): Promise<MakinaStack[]> 
 }
 
 /** The breeding inventory's Animakina stacks (makina items with the choose-the-sex effect). */
-export async function readAnimakinas(client: BridgeClient): Promise<Array<{ entry: string; id: number; qty: number }>> {
-  return (await readMakinas(client)).filter((m) => m.sexChoice).map(({ entry, id, qty }) => ({ entry, id, qty }))
+export async function readAnimakinas(
+  client: BridgeClient
+): Promise<Array<{ entry: string; id: number; qty: number }>> {
+  return (await readMakinas(client))
+    .filter((m) => m.sexChoice)
+    .map(({ entry, id, qty }) => ({ entry, id, qty }))
 }
 
 /** The breeding inventory's Optimakina stacks, lowest generation first (spent first). */
@@ -1489,13 +1610,17 @@ const optimakinaStep =
       })
     const tried: unknown[] = []
     for (const [i, stack] of stacks.entries()) {
-      if (i > 0 && !(await replace())) return refused('changed', { optimakina: 'pair refused after a try', tried })
+      if (i > 0 && !(await replace()))
+        return refused('changed', { optimakina: 'pair refused after a try', tried })
       if (!(await until(3000, async () => (await read(self))[ANIMAKINA.useful] === false)))
         return refused('clean', { optimakina: 'preview not fresh', tried })
       if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }])))
         return refused('changed', { optimakina: 'equip failed', tried })
       if (await until(6000, async () => (await read(self))[ANIMAKINA.useful] === true))
-        return { kind: 'equipped', note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried } }
+        return {
+          kind: 'equipped',
+          note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried }
+        }
       tried.push({ id: stack.id, gen: stack.gen })
     }
     return refused('changed', { optimakina: 'refused by the game for this cross', tried })
@@ -1508,22 +1633,45 @@ const animakinaStep =
     const stacks = await readAnimakinas(client)
     if (!stacks.length) return refused('clean', { makina: 'none in the inventory' })
     const stack = stacks[0]!
-    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return refused('changed', { makina: 'equip failed' })
+    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }])))
+      return refused('changed', { makina: 'equip failed' })
     // The server's preview decides whether the makina applies to this cross.
     let o: Json = {}
-    if (!(await until(8000, async () => (o = await read(self))[ANIMAKINA.canChoose] === true)))
-      return refused('changed', { makina: 'refused by the game for this cross', useful: o[ANIMAKINA.useful] ?? null, item: stack.id })
+    const chosen = await until(8000, async () => {
+      o = await read(self)
+      return o[ANIMAKINA.canChoose] === true
+    })
+    if (!chosen)
+      return refused('changed', {
+        makina: 'refused by the game for this cross',
+        useful: o[ANIMAKINA.useful] ?? null,
+        item: stack.id
+      })
     // The sex switch: read from the live window, checked by type and name before any call.
-    const raw = await client.rpc({ cmd: 'readmem', addr: `0x${(BigInt(self) + ANIMAKINA.switchOffset).toString(16)}`, len: 8 })
-    const sw = typeof raw.hex === 'string' ? `0x${Buffer.from(raw.hex, 'hex').readBigUInt64LE().toString(16)}` : '0x0'
+    const raw = await client.rpc({
+      cmd: 'readmem',
+      addr: `0x${(BigInt(self) + ANIMAKINA.switchOffset).toString(16)}`,
+      len: 8
+    })
+    const sw =
+      typeof raw.hex === 'string'
+        ? `0x${Buffer.from(raw.hex, 'hex').readBigUInt64LE().toString(16)}`
+        : '0x0'
     if (sw === '0x0') return refused('changed', { makina: 'no sex switch' })
     const swObj = await client.dump({ addr: sw }, 1, 1)
     if (swObj.$type !== ANIMAKINA.switchType || swObj.m_Name !== ANIMAKINA.switchName)
-      return refused('changed', { makina: `sex switch not found (${String(swObj.$type)} ${String(swObj.m_Name)})` })
+      return refused('changed', {
+        makina: `sex switch not found (${String(swObj.$type)} ${String(swObj.m_Name)})`
+      })
     const want = sex === SWITCH_CHECKED_IS
     if (swObj[ANIMAKINA.checked] !== want && !(await call(ANIMAKINA.setChecked, sw, [want])))
       return refused('changed', { makina: 'sex switch refused' })
-    if (!(await until(300, async () => (await client.dump({ addr: sw }, 1, 1))[ANIMAKINA.checked] === want)))
+    if (
+      !(await until(
+        300,
+        async () => (await client.dump({ addr: sw }, 1, 1))[ANIMAKINA.checked] === want
+      ))
+    )
       return refused('changed', { makina: 'sex switch did not move' })
     return { kind: 'equipped', note: { makina: stack.id, left: stack.qty - 1, sex, checked: want } }
   }
@@ -1537,7 +1685,10 @@ interface LabJob {
 }
 
 /** How one cross or cloning of a session ended. Only `failed` and `unsent` may be asked again. */
-export type LabEnd<Seen, Result> = { readonly calls: MoveOutcome['calls']; readonly prepared?: unknown } & (
+export type LabEnd<Seen, Result> = {
+  readonly calls: MoveOutcome['calls']
+  readonly prepared?: unknown
+} & (
   | { readonly state: 'landed'; readonly seen: Seen; readonly result?: Result }
   /** Refused before Validate, or answered with an error by the game. */
   | { readonly state: 'failed'; readonly error: string }
@@ -1617,14 +1768,30 @@ async function labSession<Seen, Result>(
   client: BridgeClient,
   tab: LabTab<Result>,
   jobs: ReadonlyArray<LabJob>,
-  outcome: (job: LabJob, now: StableRead, known: ReadonlySet<string>, result?: Result) => Seen | undefined,
+  outcome: (
+    job: LabJob,
+    now: StableRead,
+    known: ReadonlySet<string>,
+    result?: Result
+  ) => Seen | undefined,
   onEnd: (index: number, end: LabEnd<Seen, Result>) => Promise<boolean>,
   opts: LabOptions
 ): Promise<void> {
   let calls: Array<{ what: string; result: unknown }> = []
   const call: LabCall = async (act, self, args) => {
-    const r = await client.rpc({ cmd: 'call', klass: act.klass, method: act.method, this: self, argc: args.length, sig: act.sig, args })
-    calls.push({ what: `${act.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
+    const r = await client.rpc({
+      cmd: 'call',
+      klass: act.klass,
+      method: act.method,
+      this: self,
+      argc: args.length,
+      sig: act.sig,
+      args
+    })
+    calls.push({
+      what: `${act.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`,
+      result: r
+    })
     return r.ok === true
   }
   const read = async (addr: string) => client.dump({ addr }, 1)
@@ -1641,7 +1808,12 @@ async function labSession<Seen, Result>(
     if (!away) return
     self = undefined
     await call(MATING.openPaddock, ui, [back]).catch(() => false)
-    await until(10_000, () => client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false))
+    await until(10_000, () =>
+      client.liveInstance(LAYOUT.paddockUi).then(
+        () => true,
+        () => false
+      )
+    )
     away = false
   }
 
@@ -1663,15 +1835,19 @@ async function labSession<Seen, Result>(
     // Start from empty slots: a leftover (a finished result, a ride a player put there) is cleared
     // through the reset the tab's own button calls.
     const o = await read(shown)
-    if (o[MATING.awaiting] === true) throw new LabRefusal(`the ${tab.name} window is still waiting for a result`)
+    if (o[MATING.awaiting] === true)
+      throw new LabRefusal(`the ${tab.name} window is still waiting for a result`)
     if (stateOf(o) !== 0 || (await slotRides(client, o)).length) await empty(shown)
     return shown
   }
   const empty = async (at: string) => {
     if (!(await call(tab.reset, at, [null]))) throw new LabRefusal(`${tab.name} reset failed`)
     let state: number | undefined
-    if (!(await until(500, async () => (state = stateOf(await read(at))) === 0)))
-      throw new LabRefusal(`${tab.name} window not empty (state ${state})`)
+    const emptied = await until(500, async () => {
+      state = stateOf(await read(at))
+      return state === 0
+    })
+    if (!emptied) throw new LabRefusal(`${tab.name} window not empty (state ${state})`)
   }
 
   /** The two rides' objects as the stable lists them now. */
@@ -1701,20 +1877,30 @@ async function labSession<Seen, Result>(
   }
 
   /** One pair up to its result. Throws LabRefusal while Validate has not been pressed. */
-  const run = async (job: LabJob, progress: { pressed: boolean; prepared?: unknown }): Promise<Result | undefined> => {
+  const run = async (
+    job: LabJob,
+    progress: { pressed: boolean; prepared?: unknown }
+  ): Promise<Result | undefined> => {
     if (job.a === job.b) throw new LabRefusal('same ride twice')
     let pair = await find(job)
-    let at = self ?? (self = await showTab(false))
+    let at = self ?? (await showTab(false))
+    self = at
     let placedAt = 0
     /** Put the two rides in. False: the tab took nothing (state 0). */
     const place = async (): Promise<boolean> => {
-      if (!(await call(tab.setRide, at, [{ obj: pair[0] }]))) throw new LabRefusal('first ride refused')
+      if (!(await call(tab.setRide, at, [{ obj: pair[0] }])))
+        throw new LabRefusal('first ride refused')
       await until(400, async () => (await slotRides(client, await read(at))).includes(pair[0]))
-      if (!(await call(tab.setRide, at, [{ obj: pair[1] }]))) throw new LabRefusal('second ride refused')
+      if (!(await call(tab.setRide, at, [{ obj: pair[1] }])))
+        throw new LabRefusal('second ride refused')
       placedAt = Date.now()
       let o: Json = {}
-      const ok = await until(1000, async () => previews((o = await read(at)), pair))
-      if (!ok && stateOf(o) !== 0) throw new LabRefusal(`the game refused the pair (state ${stateOf(o)})`)
+      const ok = await until(1000, async () => {
+        o = await read(at)
+        return previews(o, pair)
+      })
+      if (!ok && stateOf(o) !== 0)
+        throw new LabRefusal(`the game refused the pair (state ${stateOf(o)})`)
       return ok
     }
     // The first cross after a wave's moves finds the tab shown but not taking rides: both
@@ -1740,13 +1926,16 @@ async function labSession<Seen, Result>(
       notes.push(pr.note)
       progress.prepared = notes.length === 1 ? notes[0] : notes
       if (pr.kind === 'equipped') break
-      if (pr.slots === 'changed' && !(await replace())) throw new LabRefusal('the game refused the pair (state 0)')
+      if (pr.slots === 'changed' && !(await replace()))
+        throw new LabRefusal('the game refused the pair (state 0)')
     }
 
     await sleep(Math.max(0, placedAt + PREVIEW_MS - Date.now()))
     const last = await read(at)
     if (!(await previews(last, pair)))
-      throw new LabRefusal(`the ${tab.name} window no longer shows the pair (state ${stateOf(last)})`)
+      throw new LabRefusal(
+        `the ${tab.name} window no longer shows the pair (state ${stateOf(last)})`
+      )
     // From here on it may have taken place, whatever the call answers: a call that timed out still
     // runs on the game's next frame.
     progress.pressed = true
@@ -1758,11 +1947,15 @@ async function labSession<Seen, Result>(
     })
     if (state !== tab.done) {
       if (state === tab.error) progress.pressed = false
-      throw new LabRefusal(state === tab.error ? 'the game answered with an error' : 'no result in time')
+      throw new LabRefusal(
+        state === tab.error ? 'the game answered with an error' : 'no result in time'
+      )
     }
     let result: Result | undefined
     await until(500, async () => {
-      result = await read(at).then((x) => tab.result(client, x)).catch(() => undefined)
+      result = await read(at)
+        .then((x) => tab.result(client, x))
+        .catch(() => undefined)
       return result !== undefined
     })
     // Done: the slots are emptied for the next pair, through the reset and never the Validate button.
@@ -1773,7 +1966,10 @@ async function labSession<Seen, Result>(
   const attempt = async (job: LabJob): Promise<LabEnd<Seen, Result>> => {
     calls = []
     const progress: { pressed: boolean; prepared?: unknown } = { pressed: false }
-    const end = () => ({ calls, ...(progress.prepared !== undefined ? { prepared: progress.prepared } : {}) })
+    const end = () => ({
+      calls,
+      ...(progress.prepared !== undefined ? { prepared: progress.prepared } : {})
+    })
     let result: Result | undefined
     try {
       const now = await readStable(client)
@@ -1786,23 +1982,42 @@ async function labSession<Seen, Result>(
           seen = now && outcome(job, now, known, result)
           return seen !== undefined
         })
-      const readable = () => client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false)
+      const readable = () =>
+        client.liveInstance(LAYOUT.paddockUi).then(
+          () => true,
+          () => false
+        )
       if (keepTab && !((await readable()) && (await shows(TAB_READ_MS)))) {
         keepTab = false
-        calls.push({ what: `the stable does not show the outcome behind the ${tab.name} tab`, result: 'handing the window back between pairs' })
+        calls.push({
+          what: `the stable does not show the outcome behind the ${tab.name} tab`,
+          result: 'handing the window back between pairs'
+        })
       }
       if (!keepTab) await handBack()
       if (seen === undefined) await shows(opts.showMs ?? 8000)
       if (seen !== undefined)
         return { state: 'landed', seen, ...(result !== undefined ? { result } : {}), ...end() }
-      return { state: 'unsure', error: 'the stable does not show the outcome yet', known, ...(result !== undefined ? { result } : {}), ...end() }
+      return {
+        state: 'unsure',
+        error: 'the stable does not show the outcome yet',
+        known,
+        ...(result !== undefined ? { result } : {}),
+        ...end()
+      }
     } catch (err) {
       const error = (err as Error).message
       if (!progress.pressed) {
         if (self) await call(tab.reset, self, [null]).catch(() => false)
         return { state: 'failed', error, ...end() }
       }
-      return { state: 'unsure', error, known, ...(result !== undefined ? { result } : {}), ...end() }
+      return {
+        state: 'unsure',
+        error,
+        known,
+        ...(result !== undefined ? { result } : {}),
+        ...end()
+      }
     }
   }
 
@@ -1909,7 +2124,9 @@ export const clonePairs = (
     asks.map(({ a, b }) => ({ a, b, prepare: [] })),
     (job, now, _known, result) => {
       const listed = [job.a, job.b].filter((u) => now.stable.has(u))
-      return listed.length < 2 && (result ? now.stable.has(result.uuid) : listed.length === 1) ? { listed } : undefined
+      return listed.length < 2 && (result ? now.stable.has(result.uuid) : listed.length === 1)
+        ? { listed }
+        : undefined
     },
     onEnd,
     opts
@@ -1993,11 +2210,20 @@ export interface ExtractStack extends Extract {
 const breedingStorage = async (client: BridgeClient) => {
   const F = LAYOUT.fill
   const owner = await client.liveInstance(F.breedingUi)
-  const r = await client.rpc({ cmd: 'objdump', klass: F.storage, depth: 1, maxInstances: 16, maxItems: 1 })
-  const st = (Array.isArray(r.objects) ? (r.objects as Json[]) : []).find((o) => addrOf(o[F.owner]) === owner)
+  const r = await client.rpc({
+    cmd: 'objdump',
+    klass: F.storage,
+    depth: 1,
+    maxInstances: 16,
+    maxItems: 1
+  })
+  const st = (Array.isArray(r.objects) ? (r.objects as Json[]) : []).find(
+    (o) => addrOf(o[F.owner]) === owner
+  )
   const storage = addrOf(st)
   const list = addrOf(st?.[F.items])
-  if (!storage || !list) throw layoutChanged('breeding inventory panel (StorageUI.m_owner / m_itemsInventoryItems)')
+  if (!storage || !list)
+    throw layoutChanged('breeding inventory panel (StorageUI.m_owner / m_itemsInventoryItems)')
   return { storage, list }
 }
 
@@ -2049,12 +2275,19 @@ export async function fillPaddock(
   paddock: number,
   items: ReadonlyArray<{ readonly id: number; readonly qty: number }>,
   stock: ReadonlyArray<ExtractStack>
-): Promise<MoveOutcome & { readonly before?: Record<number, number>; readonly after?: Record<number, number> }> {
+): Promise<
+  MoveOutcome & {
+    readonly before?: Record<number, number>
+    readonly after?: Record<number, number>
+  }
+> {
   const F = LAYOUT.fill
   const calls: Array<{ what: string; result: unknown }> = []
-  const barsOf = (s: BridgeState) => Object.fromEntries((s.openPaddock?.bars ?? []).map((b) => [b.kind, b.value]))
+  const barsOf = (s: BridgeState) =>
+    Object.fromEntries((s.openPaddock?.bars ?? []).map((b) => [b.kind, b.value]))
   const state = await readBridgeState(client)
-  if (state.openPaddock?.index !== paddock) return { ok: false, error: `paddock ${paddock} is not open`, calls }
+  if (state.openPaddock?.index !== paddock)
+    return { ok: false, error: `paddock ${paddock} is not open`, calls }
   const before = barsOf(state)
   const { storage, list } = await breedingStorage(client)
   const paddockUi = await client.liveInstance(LAYOUT.paddockUi)
@@ -2062,37 +2295,113 @@ export async function fillPaddock(
   for (const want of items) {
     const s = stock.find((x) => x.id === want.id)
     if (!s) return { ok: false, error: `extract ${want.id} not carried`, calls }
-    if (want.qty > s.qty) return { ok: false, error: `extract ${want.id}: ${want.qty} wanted, ${s.qty} carried`, calls }
-    const fake = await client.rpc({ cmd: 'newobj', klass: F.entry, fields: { [F.qty]: want.qty, [F.data]: { obj: s.data }, [F.ref]: { obj: s.ref } } })
-    if (fake.ok !== true || typeof fake.addr !== 'string') return { ok: false, error: 'newobj entry failed', calls: [...calls, { what: 'newobj', result: fake }] }
+    if (want.qty > s.qty)
+      return { ok: false, error: `extract ${want.id}: ${want.qty} wanted, ${s.qty} carried`, calls }
+    const fake = await client.rpc({
+      cmd: 'newobj',
+      klass: F.entry,
+      fields: { [F.qty]: want.qty, [F.data]: { obj: s.data }, [F.ref]: { obj: s.ref } }
+    })
+    if (fake.ok !== true || typeof fake.addr !== 'string')
+      return {
+        ok: false,
+        error: 'newobj entry failed',
+        calls: [...calls, { what: 'newobj', result: fake }]
+      }
     if (!mine) {
       // A copy of the inventory list gives a List of the right element type; then swap its entry.
-      const idx = listItems(await client.dump({ addr: list }, 2, 256)).findIndex((x) => addrOf(x) === s.entry)
-      const g = await client.rpc({ cmd: 'call', klass: '@this', method: 'GetRange', this: list, argc: 2, args: [Math.max(0, idx), 1] })
-      if (g.ok !== true || typeof g.returned !== 'string') return { ok: false, error: 'copy of the item list failed', calls: [...calls, { what: 'GetRange', result: g }] }
+      const idx = listItems(await client.dump({ addr: list }, 2, 256)).findIndex(
+        (x) => addrOf(x) === s.entry
+      )
+      const g = await client.rpc({
+        cmd: 'call',
+        klass: '@this',
+        method: 'GetRange',
+        this: list,
+        argc: 2,
+        args: [Math.max(0, idx), 1]
+      })
+      if (g.ok !== true || typeof g.returned !== 'string')
+        return {
+          ok: false,
+          error: 'copy of the item list failed',
+          calls: [...calls, { what: 'GetRange', result: g }]
+        }
       mine = g.returned
-      const r = await client.rpc({ cmd: 'call', klass: '@this', method: 'set_Item', this: mine, argc: 2, args: [0, { obj: fake.addr }] })
-      if (r.ok !== true) return { ok: false, error: 'set_Item failed', calls: [...calls, { what: 'set_Item', result: r }] }
+      const r = await client.rpc({
+        cmd: 'call',
+        klass: '@this',
+        method: 'set_Item',
+        this: mine,
+        argc: 2,
+        args: [0, { obj: fake.addr }]
+      })
+      if (r.ok !== true)
+        return {
+          ok: false,
+          error: 'set_Item failed',
+          calls: [...calls, { what: 'set_Item', result: r }]
+        }
     } else {
-      const r = await client.rpc({ cmd: 'call', klass: '@this', method: 'Add', this: mine, argc: 1, args: [{ obj: fake.addr }] })
-      if (r.ok !== true) return { ok: false, error: 'Add failed', calls: [...calls, { what: 'Add', result: r }] }
+      const r = await client.rpc({
+        cmd: 'call',
+        klass: '@this',
+        method: 'Add',
+        this: mine,
+        argc: 1,
+        args: [{ obj: fake.addr }]
+      })
+      if (r.ok !== true)
+        return { ok: false, error: 'Add failed', calls: [...calls, { what: 'Add', result: r }] }
     }
     calls.push({ what: `item ${want.id} × ${want.qty}`, result: { uid: s.uid } })
   }
   if (!mine) return { ok: true, already: true, calls }
   const req = await client.rpc({ cmd: 'newobj', klass: F.request })
   if (typeof req.addr !== 'string') return { ok: false, error: 'newobj request failed', calls }
-  const c = await client.rpc({ cmd: 'call', klass: F.request, method: '.ctor', this: req.addr, argc: 3, sig: ['System.Collections.Generic.List`1', 'Core.UILogic.Inventory.Uis.StorageUI', LAYOUT.paddockUi], args: [{ obj: mine }, { obj: storage }, { obj: paddockUi }] })
-  if (c.ok !== true) return { ok: false, error: 'fill request ctor failed', calls: [...calls, { what: 'cep.ctor', result: c }] }
+  const c = await client.rpc({
+    cmd: 'call',
+    klass: F.request,
+    method: '.ctor',
+    this: req.addr,
+    argc: 3,
+    sig: [
+      'System.Collections.Generic.List`1',
+      'Core.UILogic.Inventory.Uis.StorageUI',
+      LAYOUT.paddockUi
+    ],
+    args: [{ obj: mine }, { obj: storage }, { obj: paddockUi }]
+  })
+  if (c.ok !== true)
+    return {
+      ok: false,
+      error: 'fill request ctor failed',
+      calls: [...calls, { what: 'cep.ctor', result: c }]
+    }
   const service = addrOf(await client.dump({ klass: F.service }, 0))
   if (!service) return { ok: false, error: 'no fill window service', calls }
-  const o = await client.rpc({ cmd: 'call', klass: F.service, method: F.opener, this: service, argc: 1, sig: [F.request], args: [{ obj: req.addr }] })
+  const o = await client.rpc({
+    cmd: 'call',
+    klass: F.service,
+    method: F.opener,
+    this: service,
+    argc: 1,
+    sig: [F.request],
+    args: [{ obj: req.addr }]
+  })
   calls.push({ what: `${F.service}.${F.opener}(request)`, result: o })
   if (o.ok !== true) return { ok: false, error: 'fill window did not open', calls }
   await sleep(600)
   const w = await client.liveInstance(F.window).catch(() => undefined)
   if (!w) return { ok: false, error: 'no live fill window', calls }
-  const sim = await client.rpc({ cmd: 'call', klass: F.window, method: 'SendSimulationRequest', this: w, argc: 0, args: [] })
+  const sim = await client.rpc({
+    cmd: 'call',
+    klass: F.window,
+    method: 'SendSimulationRequest',
+    this: w,
+    argc: 0,
+    args: []
+  })
   calls.push({ what: 'SendSimulationRequest()', result: sim })
   let simulated = false
   for (let t = 0; t < 12 && !simulated; t++) {
@@ -2101,7 +2410,15 @@ export async function fillPaddock(
     simulated = Number(dict?._count) > 0
   }
   if (!simulated) return { ok: false, error: 'the server sent no simulation', calls }
-  const a = await client.rpc({ cmd: 'call', klass: F.window, method: 'OnApply', this: w, argc: 1, sig: ['UnityEngine.UIElements.VisualElement'], args: [{ obj: w }] })
+  const a = await client.rpc({
+    cmd: 'call',
+    klass: F.window,
+    method: 'OnApply',
+    this: w,
+    argc: 1,
+    sig: ['UnityEngine.UIElements.VisualElement'],
+    args: [{ obj: w }]
+  })
   calls.push({ what: 'OnApply()', result: a })
   if (a.ok !== true) return { ok: false, error: 'apply failed', calls }
   for (let t = 0; t < 16; t++) {
@@ -2109,15 +2426,20 @@ export async function fillPaddock(
     const s = await readBridgeState(client)
     if (s.openPaddock?.index !== paddock) continue
     const after = barsOf(s)
-    if (Object.keys(after).some((k) => (after[Number(k)] ?? 0) > (before[Number(k)] ?? 0))) return { ok: true, calls, before, after }
+    if (Object.keys(after).some((k) => (after[Number(k)] ?? 0) > (before[Number(k)] ?? 0)))
+      return { ok: true, calls, before, after }
   }
   return { ok: false, error: 'no bar rose after the apply', calls, before }
 }
 
 export interface RefuelOutcome {
   readonly ok: boolean
-  readonly error?: string
-  readonly filled: ReadonlyArray<{ readonly kind: number; readonly from: number; readonly to: number }>
+  readonly error?: string | undefined
+  readonly filled: ReadonlyArray<{
+    readonly kind: number
+    readonly from: number
+    readonly to: number
+  }>
   readonly short: Readonly<Record<number, number>>
   /** The inventory panel listed no extract at all: a panel we could not read, not an empty stock. */
   readonly unreadable?: boolean
@@ -2144,7 +2466,8 @@ export async function refuelPaddock(
     return r.ok
   }
   const done = (o: Omit<RefuelOutcome, 'calls'>) => ({ ...o, calls })
-  if (back !== paddock && !(await select(paddock))) return done({ ok: false, error: `paddock ${paddock} did not open`, filled: [], short: {} })
+  if (back !== paddock && !(await select(paddock)))
+    return done({ ok: false, error: `paddock ${paddock} did not open`, filled: [], short: {} })
   try {
     let state = await readBridgeState(client)
     const start = state.openPaddock?.bars ?? []
@@ -2152,14 +2475,27 @@ export async function refuelPaddock(
     // 2026-12-16: just before a client freeze the panel listed a single mount item and no extract,
     // and both refuels then rested an hour on a false "short". No stack at all means unreadable.
     if (stock.length === 0)
-      return done({ ok: false, error: 'the inventory panel lists no extract at all (unreadable)', filled: [], short: {}, unreadable: true })
+      return done({
+        ok: false,
+        error: 'the inventory panel lists no extract at all (unreadable)',
+        filled: [],
+        short: {},
+        unreadable: true
+      })
     const plan = planRefuel(start, stock, opts)
     if (opts.dryRun || plan.passes.length === 0)
       return done({ ok: true, filled: [], short: plan.short })
     for (const pass of plan.passes) {
       const out = await fillPaddock(client, paddock, pass, stock)
       calls.push(...out.calls)
-      if (!out.ok) return done({ ok: false, error: out.error, filled: [], short: plan.short, ...('before' in out && out.before ? { before: out.before } : {}) })
+      if (!out.ok)
+        return done({
+          ok: false,
+          error: out.error,
+          filled: [],
+          short: plan.short,
+          ...('before' in out && out.before ? { before: out.before } : {})
+        })
       stock = await readExtracts(client)
     }
     state = await readBridgeState(client)

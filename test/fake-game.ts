@@ -451,7 +451,7 @@ export class FakeGame {
     if (addr === BigInt(UI.mating) + 0x1a8n) return le(BigInt(UI.sexSwitch))
     if (addr === BigInt(UI.detector)) {
       const mem = Buffer.alloc(len)
-      TIMERS.forEach((off, i) => mem.writeBigUInt64LE(BigInt(this.timers[i]!), off))
+      for (const [i, off] of TIMERS.entries()) mem.writeBigUInt64LE(BigInt(this.timers[i]!), off)
       return mem
     }
     if (at === '0x800000' || at === '0x800100') {
@@ -467,23 +467,28 @@ export class FakeGame {
     const obj = (args[0] as { obj?: string } | null)?.obj ?? ''
     switch (`${String(m.klass).split('.').pop()}.${String(m.method)}`) {
       case 'PaddockUi.OnPaddockSelected':
-        return this.select(Number(args[0]) + 1)
+        this.select(Number(args[0]) + 1)
+        return
       case 'BreedingLine.OnDoubleClick':
-        return this.doubleClick(obj)
+        this.doubleClick(obj)
+        return
       case 'PaddockUi.OnGaugeClicked': {
         const bars = this.bars.get(this.open)!
         if (this.pending) return
         this.pending++
-        return this.later(this.lat.gauge, () => {
+        this.later(this.lat.gauge, () => {
           this.pending--
           const g = Number(args[0])
           if (!bars.delete(g)) bars.add(g)
         })
+        return
       }
       case 'BreedingUi.OpenMatingTab':
-        return this.showTab('mating')
+        this.showTab('mating')
+        return
       case 'BreedingUi.OpenCloningTab':
-        return this.showTab('cloning')
+        this.showTab('cloning')
+        return
       case 'BreedingUi.OpenPaddockTab':
         this.clear()
         this.shown = 'paddock'
@@ -491,17 +496,21 @@ export class FakeGame {
         return
       case 'MatingUi.TrySetRide':
       case 'CloningUi.TrySetRide':
-        return this.setRide(obj)
+        this.setRide(obj)
+        return
       case 'MatingUi.ResetDisplay':
       case 'CloningUi.ResetDisplay':
         this.resets++
-        return this.clear()
+        this.clear()
+        return
       case 'MatingUi.OnBreedingAction':
       case 'CloningUi.OnBreedingAction':
-        return this.action()
+        this.action()
+        return
       case 'MatingUi.OnEquipObject':
         this.makina = this.makinas.find((x) => `0x6${x.id}0` === obj) ?? null
-        return this.preview()
+        this.preview()
+        return
       case 'Switch.set_isChecked':
         this.checked = args[0] === true
         return

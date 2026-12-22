@@ -31,7 +31,10 @@ export interface Injector {
   maybeInject(): Promise<void>
 }
 
-export function createInjector(hostExe: string, opts: { minUptimeS?: number; retryMs?: number } = {}): Injector {
+export function createInjector(
+  hostExe: string,
+  opts: { minUptimeS?: number; retryMs?: number } = {}
+): Injector {
   const minUptime = opts.minUptimeS ?? 90
   const retryMs = opts.retryMs ?? 120_000
   let lastAttempt = 0
@@ -50,7 +53,9 @@ export function createInjector(hostExe: string, opts: { minUptimeS?: number; ret
       lastSkip = ''
       console.log(`bridge down, game up ${up} s — injecting with ${hostExe}`)
       const r = await run(hostExe, ['inject'], dirname(hostExe), 90_000)
-      console[r.ok ? 'log' : 'error'](`  inject ${r.ok ? 'done' : 'failed'}: ${r.out.split('\n').slice(-2).join(' | ')}`)
+      console[r.ok ? 'log' : 'error'](
+        `  inject ${r.ok ? 'done' : 'failed'}: ${r.out.split('\n').slice(-2).join(' | ')}`
+      )
     }
   }
 }
