@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { colorsOf, SPECIES_LIST } from '@dd/core'
 import {
   classify,
   colourIdToName,
@@ -14,9 +15,9 @@ import {
   frame,
   maskToPositions,
   mountDetails,
+  mountMove,
   mountMoveIn,
   mountMoveOut,
-  mountMove,
   mountRename,
   nameToColourId,
   positionsToMask,
@@ -234,6 +235,18 @@ describe('colours', () => {
     expect(colourIdToName('dragodinde', 999)).toBeUndefined()
     expect(colourIdToName('muldo', 33)).toBeUndefined()
   })
+
+  it('names every colour of every species with exactly one id (from the client data)', () => {
+    for (const species of SPECIES_LIST) {
+      for (const c of colorsOf(species)) {
+        const id = nameToColourId(species, c.name)
+        expect(id, `${species} ${c.name}`).toBeDefined()
+        expect(colourIdToName(species, id)).toBe(c.name)
+      }
+    }
+    expect(colourIdToName('volkorne', 176)).toBe('Indigo')
+    expect(colourIdToName('muldo', 307)).toBe('Ambre et Roux')
+  })
 })
 
 describe('wire', () => {
@@ -299,7 +312,11 @@ describe('mount moves (the real message is the details one)', () => {
   const uuid = '5bfdea39-38cf-4ab3-a6f8-45d780c921b8'
 
   it('moves into the open enclos with the plain body', () => {
-    expect(mountMoveIn(uuid).toString('hex')).toBe(body('c2s-mount-move-in.body').toString('hex').slice(0, 0) + '1224' + Buffer.from(uuid).toString('hex'))
+    expect(mountMoveIn(uuid).toString('hex')).toBe(
+      body('c2s-mount-move-in.body').toString('hex').slice(0, 0) +
+        '1224' +
+        Buffer.from(uuid).toString('hex')
+    )
   })
 
   it('moves back to the étable with field 1 = 1', () => {
@@ -309,7 +326,11 @@ describe('mount moves (the real message is the details one)', () => {
   it('matches the captured bodies byte for byte', () => {
     const plain = body('c2s-mount-details.body')
     const fromEnclos = body('c2s-mount-details-enclos.body')
-    expect(mountMoveIn(decodeMountDetailsRequest(plain)!.uuid).toString('hex')).toBe(plain.toString('hex'))
-    expect(mountMoveOut(decodeMountDetailsRequest(fromEnclos)!.uuid).toString('hex')).toBe(fromEnclos.toString('hex'))
+    expect(mountMoveIn(decodeMountDetailsRequest(plain)!.uuid).toString('hex')).toBe(
+      plain.toString('hex')
+    )
+    expect(mountMoveOut(decodeMountDetailsRequest(fromEnclos)!.uuid).toString('hex')).toBe(
+      fromEnclos.toString('hex')
+    )
   })
 })
