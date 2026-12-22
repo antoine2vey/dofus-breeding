@@ -33,6 +33,9 @@ export interface BreedPick {
   readonly sexWhy?: string
 }
 
+/** The most crosses, or clonings, queued at once: the planner is asked again after them. */
+export const LAB_GROUP = 4
+
 export interface BreedChoice {
   /** The cross to make now, when both parents are ready in the étable. */
   readonly pick?: BreedPick
@@ -92,4 +95,24 @@ export function pickBreed(
     }
   }
   return { passed }
+}
+
+/**
+ * Did an Animakina cross give another sex than the one asked (what the companion reports of it)?
+ * Then the sex switch is read the wrong way round and every later child would come out wrong.
+ */
+export const wrongSex = (report: {
+  readonly asked?: unknown
+  /** The makina steps' notes: one, or a list when an Optimakina was refused before the Animakina. */
+  readonly makina?: unknown
+  readonly sexes?: unknown
+}): { readonly asked: string; readonly got: string } | undefined => {
+  const notes = (Array.isArray(report.makina) ? report.makina : [report.makina]) as Array<{
+    sex?: unknown
+  } | null>
+  const chosen = notes.some((n) => typeof n?.sex === 'string')
+  const got = Array.isArray(report.sexes) ? report.sexes[0] : undefined
+  return chosen && typeof report.asked === 'string' && got !== undefined && got !== report.asked
+    ? { asked: report.asked, got: String(got) }
+    : undefined
 }

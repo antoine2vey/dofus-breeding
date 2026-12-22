@@ -1,20 +1,26 @@
 // Backend side of the breeding run (packages/core/src/breeding.ts): start, stop, and one step on
-// every bridge read. A step queues at most one game breeding, and only when the game is idle:
-// no command open that could touch it, no closed raising wave under way, and the last breeding's child already
-// seen and given its parents. The planner is asked again after every child, so each cross is
-// chosen on the herd the game shows now (parents' new status, the child itself). The run ends
-// by itself when the planner has no cross left the game can make.
+// every bridge read. A step queues at most LAB_GROUP game breedings that share no mount, and only
+// when the game is idle: no command open that could touch them, no closed raising wave under way,
+// and every child of the last group already seen and given its parents. The planner is asked again
+// after every group, so its crosses are chosen on the herd the game shows now (parents' new status,
+// the children themselves). The run ends by itself when the planner has no cross left the game can
+// make.
 //
 // The run is stored in the database: a backend restart resumes it.
 
 import {
   assistantPlan,
+  type BreedChoice,
   type BreedMount,
+  type BreedPick,
   breedPairKey,
+  LAB_GROUP,
+  type OptimakinaAsk,
   optimakinaAsk,
   pickBreed,
   pickClone,
-  type Species
+  type Species,
+  wrongSex
 } from '@dd/core'
 import { Effect } from 'effect'
 import { type Mount, PARENT_LEVEL } from './domain.js'
@@ -78,6 +84,56 @@ export const shownSince = (
   return !!mount && at !== null && at > since && ok(mount)
 }
 
+/** What of a mount the planner looks at. */
+type PlanMount = Parameters<typeof assistantPlan>[1]['mounts'][number]
+
+/** The planner on this herd, with the store's enclos and achievements. */
+const planFor = (species: Species) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const enclos = yield* repo.all
+    const achievements = yield* repo.getAchievements(species)
+    return (mounts: ReadonlyArray<PlanMount>) =>
+      assistantPlan(species, {
+        mounts,
+        enclos: enclos.map((e) => ({
+          id: e.id,
+          name: e.name,
+          focus: [...e.focus],
+          count: e.mounts.length
+        })),
+        targetGen: 10,
+        level: PARENT_LEVEL,
+        optimakina: false,
+        // An Animakina on every cross: the planner picks each child's sex (the companion falls back
+        // to a random sex when the game has none to use or refuses it for that cross).
+        animakina: true,
+        achievements
+      })
+  })
+
+const planMounts = (herd: ReadonlyArray<Mount>): PlanMount[] =>
+  herd.map((m) => ({
+    id: m.id,
+    name: m.name,
+    color: m.color,
+    sex: m.sex,
+    status: m.status,
+    keeper: m.keeper,
+    enclosId: m.enclosId,
+    grandparents: [...m.grandparents]
+  }))
+
+const labMounts = (uid: string, herd: ReadonlyArray<Mount>): BreedMount[] =>
+  herd.map((m) => ({
+    id: m.id,
+    gameUuid: m.gameUuid ?? null,
+    status: m.status,
+    keeper: m.keeper,
+    enclosId: m.enclosId,
+    seenAt: seenAt(uid, m.gameUuid ?? null)
+  }))
+
 /**
  * Ask the planner now, on the herd as stored: its crosses and clonings filtered by what the game
  * can make (pickBreed, pickClone), and how many mounts it wants raised.
@@ -93,57 +149,72 @@ export const planNow = (
     const repo = yield* Repo
     const uid = yield* requireUserId
     const herd = herdIn ?? (yield* repo.herd).filter((m) => m.species === species)
-    const enclos = yield* repo.all
-    const plan = assistantPlan(species, {
-      mounts: herd.map((m) => ({
-        id: m.id,
-        name: m.name,
-        color: m.color,
-        sex: m.sex,
-        status: m.status,
-        keeper: m.keeper,
-        enclosId: m.enclosId,
-        grandparents: [...m.grandparents]
-      })),
-      enclos: enclos.map((e) => ({
-        id: e.id,
-        name: e.name,
-        focus: [...e.focus],
-        count: e.mounts.length
-      })),
-      targetGen: 10,
-      level: PARENT_LEVEL,
-      optimakina: false,
-      // An Animakina on every cross: the planner picks each child's sex (the companion falls back
-      // to a random sex when the game has none to use or refuses it for that cross).
-      animakina: true,
-      achievements: yield* repo.getAchievements(species)
-    })
-    const mounts: BreedMount[] = herd.map((m) => ({
-      id: m.id,
-      gameUuid: m.gameUuid ?? null,
-      status: m.status,
-      keeper: m.keeper,
-      enclosId: m.enclosId,
-      seenAt: seenAt(uid, m.gameUuid ?? null)
-    }))
+    const plan = (yield* planFor(species))(planMounts(herd))
+    const mounts = labMounts(uid, herd)
     const choice = pickBreed(plan.nextStep.breed, mounts, { now, skip })
     const clone = pickClone(plan.nextStep.clone, mounts, { now, skip: cloneSkip })
     const toRaise = plan.nextStep.raise.reduce((n, r) => n + r.mountIds.length, 0)
-    // The Optimakina goes to the highest target generation first (core optimakina.ts): what this
-    // cross asks of the stock, given the run's other crosses the game can make and what the roadmap
-    // still has to produce in each generation.
-    const passed = new Set(choice.passed.map((x) => breedPairKey(x.aId, x.bId)))
+    return { choice, clone, toRaise }
+  })
+
+/** A cross to queue, and what it asks of the Optimakina stock. */
+export interface PlannedCross extends BreedPick {
+  readonly optimakina: OptimakinaAsk | false
+}
+
+/**
+ * The next crosses to make together, at most LAB_GROUP, no mount in two of them. Each is planned as
+ * if those before it had given the child they aim for: asked for all at once, crosses toward the
+ * same colour would all choose the same sex. `choice`: how the first one was picked.
+ */
+export const planCrosses = (
+  species: Species,
+  herd: ReadonlyArray<Mount>,
+  now: number,
+  skip: ReadonlySet<string>
+) =>
+  Effect.gen(function* () {
+    const uid = yield* requireUserId
+    const planOn = yield* planFor(species)
+    const real = labMounts(uid, herd)
+    const crosses: PlannedCross[] = []
+    let mounts = planMounts(herd)
+    let first: BreedChoice | undefined
     const needByGen: Record<number, number> = {}
-    for (const g of plan.roadmap.gens) needByGen[g.gen] = g.rows.reduce((n, r) => n + r.need, 0)
-    const optimakina = choice.pick
-      ? optimakinaAsk(
-          plan.nextStep.breed.filter((b) => !passed.has(breedPairKey(b.aId, b.bId))),
-          choice.pick,
-          needByGen
-        )
-      : false
-    return { choice, clone, toRaise, optimakina }
+    while (crosses.length < LAB_GROUP) {
+      const plan = planOn(mounts)
+      const choice = pickBreed(plan.nextStep.breed, real, { now, skip })
+      // The Optimakina goes to the highest target generation first (core optimakina.ts): what each
+      // cross asks of the stock, given the run's other crosses the game can make and what the
+      // roadmap has to produce in each generation, on the herd as it is: no child is counted before
+      // it is born.
+      if (!first)
+        for (const g of plan.roadmap.gens) needByGen[g.gen] = g.rows.reduce((n, r) => n + r.need, 0)
+      first ??= choice
+      const pick = choice.pick
+      const used = new Set(crosses.flatMap((c) => [c.aId, c.bId]))
+      if (!pick || used.has(pick.aId) || used.has(pick.bId)) break
+      const passed = new Set(choice.passed.map((x) => breedPairKey(x.aId, x.bId)))
+      const left = plan.nextStep.breed.filter((b) => !passed.has(breedPairKey(b.aId, b.bId)))
+      crosses.push({ ...pick, optimakina: optimakinaAsk(left, pick, needByGen) })
+      const colorOf = (id: number) => mounts.find((m) => m.id === id)?.color ?? ''
+      mounts = [
+        ...mounts.map((m) =>
+          m.id === pick.aId || m.id === pick.bId ? { ...m, status: 'sterile' as const } : m
+        ),
+        {
+          id: -crosses.length,
+          name: '',
+          color: pick.intended,
+          sex: pick.sex ?? 'F',
+          status: 'fertile',
+          keeper: false,
+          enclosId: null,
+          grandparents: [colorOf(pick.aId), colorOf(pick.bId)]
+        }
+      ]
+    }
+    return { choice: first!, crosses }
   })
 
 interface Cmd {
@@ -153,7 +224,13 @@ interface Cmd {
   readonly acked_at?: number | null
   readonly last_error: string | null
   readonly result?: string | null
+  /** The same for every command queued together. */
+  readonly created_at?: number
 }
+
+/** The commands of the last group queued (newest first in `recent`) that the game did. */
+export const lastDone = <C extends Cmd>(recent: ReadonlyArray<C>): ReadonlyArray<C> =>
+  recent.filter((c) => c.created_at === recent[0]!.created_at && c.state === 'done')
 
 /**
  * One step of the run. `open`: the unsettled commands it must wait for (Engine.ts); `recent`: breed commands settled
@@ -193,60 +270,56 @@ export const runBreeding = (
       }
     }
     const skip = new Set([...failures].filter(([, n]) => n >= 2).map(([k]) => k))
-    const last = q.recent[0]
+    const last = lastDone(q.recent)
     // An Animakina cross must give the sex asked; otherwise the switch mapping is wrong and every
     // later child would be the wrong sex: stop the run and say so.
-    if (last?.state === 'done' && last.result) {
-      const r = JSON.parse(last.result) as { asked?: string; makina?: unknown; sexes?: unknown[] }
-      // The makina note is one object, or a list when an Optimakina was refused before the Animakina.
-      const notes = (Array.isArray(r.makina) ? r.makina : [r.makina]) as Array<{
-        sex?: string
-      } | null>
-      const sexSet = notes.some((n) => typeof n?.sex === 'string')
-      if (r.asked && sexSet && Array.isArray(r.sexes) && r.sexes.length && r.sexes[0] !== r.asked) {
-        const why = `animakina : ${r.asked} demandé, ${String(r.sexes[0])} obtenu — l'interrupteur du sexe est mal lu, arrêt`
-        yield* save({ ...run, on: false, bred, skip: [...skip], message: why, halted: why })
-        yield* Effect.logError(
-          `breeding ${species}: animakina sex mismatch (asked ${r.asked}, got ${String(r.sexes[0])}): run stopped`
-        )
-        return null
-      }
+    for (const c of last) {
+      const wrong = c.result ? wrongSex(JSON.parse(c.result)) : undefined
+      if (!wrong) continue
+      const why = `animakina : ${wrong.asked} demandé, ${wrong.got} obtenu — l'interrupteur du sexe est mal lu, arrêt`
+      yield* save({ ...run, on: false, bred, skip: [...skip], message: why, halted: why })
+      yield* Effect.logError(
+        `breeding ${species}: animakina sex mismatch (asked ${wrong.asked}, got ${wrong.got}): run stopped`
+      )
+      return null
     }
 
     const herd = (yield* repo.herd).filter((m) => m.species === species)
     // The parents must show as stérile before planning on: a parent still read as féconde would be
     // picked again. Usually the very next read; past SETTLE_MS, go on with what the reads say.
-    if (last?.state === 'done' && last.acked_at && now - last.acked_at < SETTLE_MS) {
-      const p = JSON.parse(last.payload) as { aId?: number; bId?: number }
-      const settled = [p.aId, p.bId].every((id) =>
+    const settled = last.every((c) => {
+      if (!c.acked_at || now - c.acked_at >= SETTLE_MS) return true
+      const p = JSON.parse(c.payload) as { aId?: number; bId?: number }
+      return [p.aId, p.bId].every((id) =>
         shownSince(
           uid,
           herd.find((m) => m.id === id),
-          last.acked_at!,
+          c.acked_at!,
           (m) => m.status !== 'feconde'
         )
       )
-      if (!settled) {
-        yield* save({
-          ...run,
-          bred,
-          skip: [...skip],
-          message: 'en attente de la lecture des parents'
-        })
-        return null
-      }
+    })
+    if (!settled) {
+      yield* save({
+        ...run,
+        bred,
+        skip: [...skip],
+        message: 'en attente de la lecture des parents'
+      })
+      return null
     }
-    // The last child must be in the database, with its parents, before planning on.
-    if (last?.state === 'done' && last.result) {
-      const children = (JSON.parse(last.result) as { children?: unknown }).children
-      const known = new Set(herd.map((m) => m.gameUuid))
-      if (Array.isArray(children) && children.some((c) => typeof c === 'string' && !known.has(c))) {
-        yield* save({ ...run, bred, skip: [...skip], message: 'en attente de la lecture du petit' })
-        return null
-      }
+    // The last children must be in the database, with their parents, before planning on.
+    const known = new Set(herd.map((m) => m.gameUuid))
+    const awaited = last.some((c) => {
+      const children = c.result && (JSON.parse(c.result) as { children?: unknown }).children
+      return Array.isArray(children) && children.some((u) => typeof u === 'string' && !known.has(u))
+    })
+    if (awaited) {
+      yield* save({ ...run, bred, skip: [...skip], message: 'en attente de la lecture du petit' })
+      return null
     }
 
-    const { choice, optimakina } = yield* planNow(species, herd, now, skip)
+    const { choice, crosses } = yield* planCrosses(species, herd, now, skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
       yield* save({
@@ -271,26 +344,30 @@ export const runBreeding = (
       yield* Effect.logInfo(`breeding ${species}: run over after ${bred} cross(es)${why}`)
       return null
     }
-    const { aId, bId, a, b, intended, sex, sexWhy } = choice.pick
-    yield* repo.enqueueCommands(species, [
-      {
+    yield* repo.enqueueCommands(
+      species,
+      crosses.map(({ aId, bId, a, b, intended, sex, sexWhy, optimakina }) => ({
         kind: 'breed',
         payload: { a, b, aId, bId, intended, optimakina, ...(sex ? { sex, sexWhy } : {}) }
-      }
-    ])
-    const sexed = sex ? ` ${sex === 'M' ? '♂' : '♀'} (${sexWhy})` : ''
+      }))
+    )
     const nameOf = (id: number) => herd.find((m) => m.id === id)?.name ?? `#${id}`
+    const sexed = (c: PlannedCross) => (c.sex ? ` ${c.sex === 'M' ? '♂' : '♀'} (${c.sexWhy})` : '')
     yield* save({
       ...run,
       bred,
       skip: [...skip],
-      message: `${nameOf(aId)} × ${nameOf(bId)} pour ${intended}${sexed}`
+      message: crosses
+        .map((c) => `${nameOf(c.aId)} × ${nameOf(c.bId)} pour ${c.intended}${sexed(c)}`)
+        .join(' · ')
     })
-    const opti = optimakina
-      ? ` · Optimakina (gen ${optimakina.targetGen}+) after ${optimakina.ahead.length} owed to higher crosses`
-      : ' · no Optimakina (fallback cross)'
-    yield* Effect.logInfo(
-      `breeding ${species}: crossing ${aId} × ${bId} for ${intended}${sexed}${opti}`
-    )
-    return { pick: choice.pick }
+    for (const c of crosses) {
+      const opti = c.optimakina
+        ? ` · Optimakina (gen ${c.optimakina.targetGen}+) after ${c.optimakina.ahead.length} owed to higher crosses`
+        : ' · no Optimakina (fallback cross)'
+      yield* Effect.logInfo(
+        `breeding ${species}: crossing ${c.aId} × ${c.bId} for ${c.intended}${sexed(c)}${opti}`
+      )
+    }
+    return { crosses }
   })

@@ -1,4 +1,4 @@
-import { type BreedAction, type BreedMount, breedPairKey, pickBreed } from '@dd/core'
+import { type BreedAction, type BreedMount, breedPairKey, pickBreed, wrongSex } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
 const now = 1_000_000
@@ -21,6 +21,17 @@ const br = (aId: number, bId: number): BreedAction => ({
   intended: 'Orchidée',
   score: 1,
   rationale: ''
+})
+
+describe('wrongSex', () => {
+  it('compares the child with the sex chosen, only when an Animakina chose it', () => {
+    const makina = [{ optimakina: 'none' }, { makina: 11, sex: 'F' }]
+    expect(wrongSex({ asked: 'F', makina, sexes: ['M'] })).toEqual({ asked: 'F', got: 'M' })
+    expect(wrongSex({ asked: 'F', makina, sexes: ['F'] })).toBeUndefined()
+    expect(
+      wrongSex({ asked: 'F', makina: { makina: 'none in the inventory' }, sexes: ['M'] })
+    ).toBeUndefined()
+  })
 })
 
 describe('pickBreed', () => {
