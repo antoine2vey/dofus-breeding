@@ -94,7 +94,10 @@ export class WaveEngine implements Engine {
       this.wave = r.wave
       for (const m of r.moves) if (m.to === null) v.queue(moveOf(v, m.id, null))
       for (const f of r.focus) v.queue({ kind: 'focus', enclosId: f.enclosId, bars: f.bars })
-      for (const m of r.moves) if (m.to !== null) v.queue(moveOf(v, m.id, m.to))
+      // A mount goes in once the game confirmed the enclos's bars (src/Pipeline.ts).
+      const changing = new Set(r.focus.map((f) => f.enclosId))
+      for (const m of r.moves)
+        if (m.to !== null && !changing.has(m.to)) v.queue(moveOf(v, m.id, m.to))
     }
     const raising = !!this.wave && this.wave.phase !== 'done'
     const byId = new Map(v.rides.map((r) => [r.id, r]))

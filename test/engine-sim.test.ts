@@ -6,7 +6,6 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import { MULDO_COLOUR_IDS, nameToColourId } from '../packages/protocol/src/colors.js'
 import { cycleStatus, holdCycle, startCycle } from '../src/Cycle.js'
 import { ingest } from '../src/Engine.js'
-import { waveStatus } from '../src/Pipeline.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -295,14 +294,46 @@ it.effect('no mount goes into an enclos whose bars the game will not change', ()
         })
       yield* play(game)
       yield* startCycle('muldo')
-      for (let i = 0; i < 25; i++) yield* play(game)
-      const status = yield* waveStatus('muldo')
-      expect(status.enclos.map((e) => e.enclosId)).toHaveLength(2)
-      // The other enclos builds; the one that is stuck took nobody more once that was known.
-      const inside = game.rides.filter((r) => r.at === 1).length
-      for (let i = 0; i < 4; i++) yield* play(game)
-      expect(game.rides.filter((r) => r.at === 1).length).toBeLessThanOrEqual(inside)
-      expect(game.rides.filter((r) => r.at === 2).every((r) => r.s.endurance > 0)).toBe(true)
+      for (let i = 0; i < 25; i++) {
+        yield* play(game)
+        expect(game.rides.filter((r) => r.at === 1)).toEqual([])
+      }
+      // The other enclos raises its ten to the end meanwhile.
+      const wave = yield* (yield* Repo).getWave('muldo')
+      expect(wave?.groups?.map((g) => [g.enclosId, g.phase])).toEqual([
+        [1, 'build'],
+        [2, 'done']
+      ])
+      expect(game.born.length).toBeGreaterThan(0)
+    })
+  )
+)
+
+it.effect('a mount féconde before the others of its enclos is not crossed until they all are', () =>
+  withStore(
+    'u-early',
+    Effect.gen(function* () {
+      const game = new Game(1)
+      for (let i = 0; i < 10; i++)
+        game.add({
+          sex: i % 2 ? 'M' : 'F',
+          colourId: i % 2 ? doree! : indigo!,
+          s: { endurance: 20000, maturite: 20000, amour: i < 4 ? 12000 : 0, serenity: 200 }
+        })
+      yield* play(game)
+      yield* startCycle('muldo')
+      let early = 0
+      for (let i = 0; i < 40 && !game.born.length; i++) {
+        // Of the ten raised, not of a newborn.
+        const full = game.rides.filter((r) => r.s.amour === 20000).length
+        yield* play(game)
+        if (full < 4 || full === 10) continue
+        early++
+        expect(game.born).toEqual([])
+        expect(game.rides.every((r) => r.fertile)).toBe(true)
+      }
+      expect(early).toBeGreaterThan(0)
+      expect(game.born.length).toBeGreaterThan(0)
     })
   )
 )

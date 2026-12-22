@@ -444,4 +444,16 @@ describe('pipeline — a mount the game keeps failing to move', () => {
     )
     expect(love.moves).toEqual([])
   })
+
+  it('stuck in the étable, it is left behind once the others are calm', () => {
+    const ms = [mount(1, { serenity: -400 }, 1), mount(2, { serenity: -300 })]
+    const w: Wave = {
+      ...wave('calm', [1, 2]),
+      groups: [{ enclosId: 1, phase: 'calm', phaseAt: 0, mountIds: [1, 2] }]
+    }
+    const r = waveStep(w, ms, pens(1, ['serenityMinus', 'xp']), NOW, { frozen: [2] })
+    expect(r.wave.groups).toMatchObject([{ phase: 'build', mountIds: [1] }])
+    expect(r.log).toContain('enclos 1: goes on without m2')
+    expect(r.focus).toEqual([{ enclosId: 1, bars: ['endurance', 'maturite'] }])
+  })
 })

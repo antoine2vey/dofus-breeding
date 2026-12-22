@@ -327,24 +327,21 @@ export const runWave = (
     // A move or bar change that failed 3 times in 15 min is not asked again until those failures
     // age out, but only its mount or enclos waits: the rest of the wave goes on. (2026-12-20 the
     // whole wave held 15 min on one mount removed by hand, and calm mounts kept their serenity−
-    // bar down to −3000 with nobody withdrawn.) Nor does a mount go into an enclos whose bars will
-    // not change: it would land under the previous ones.
+    // bar down to −3000 with nobody withdrawn.)
     const { frozen, frozenPaddocks } = stuckTargets(opts.stuck ?? [], herd)
     const step0 = waveStep(wave, mounts, waveEnclos, opts.now ?? Date.now(), {
       ...(riders ? { riders } : {}),
       frozen: [...frozen],
       ...(opts.refill ? { refill: true } : {})
     })
-    const unset = new Set(
-      enclos
-        .filter((e) => frozenPaddocks.has(Number(e.gameId)))
-        .map((e) => e.id)
-        .filter((id) => step0.focus.some((f) => f.enclosId === id))
-    )
+    // A mount goes into an enclos the step after its bars changed, once the game confirmed them: when
+    // the click fails, nobody lands under the previous bars.
+    const changing = new Set(step0.focus.map((f) => f.enclosId))
+    const paddockOf = new Map(enclos.map((e) => [e.id, Number(e.gameId)]))
     const step: WaveStepResult = {
       ...step0,
-      focus: step0.focus.filter((f) => !unset.has(f.enclosId)),
-      moves: step0.moves.filter((m) => m.to === null || !unset.has(m.to))
+      focus: step0.focus.filter((f) => !frozenPaddocks.has(paddockOf.get(f.enclosId) ?? -1)),
+      moves: step0.moves.filter((m) => m.to === null || !changing.has(m.to))
     }
     // A finished wave keeps stepping only to take its members out (one withdrawal may fail).
     if (wave.phase === 'done' && !step.moves.length && !step.focus.length) return null
