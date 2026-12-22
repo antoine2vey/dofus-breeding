@@ -1,15 +1,16 @@
 // Backend side of the cloning run (packages/core/src/cloning.ts): start, stop, and one step on
-// every bridge read. A step queues at most one game cloning, and only when the game is idle: no
-// command open that could touch it, no closed raising wave under way, no breeding run, and the last cloning's
-// outcome applied (which row the game kept, which one is gone: Repo.trackClones). The planner is
-// asked again after every cloning, so each pair is chosen on the herd the game shows now. The run
-// ends by itself when the planner has no cloning left the game can make.
+// every bridge read. A step queues at most LAB_GROUP game clonings that share no ride, and only when
+// the game is idle: no command open that could touch them, no closed raising wave under way, no
+// breeding run, and every outcome of the last group applied (which row the game kept, which one is
+// gone: Repo.trackClones). The planner is asked again after every group, so its pairs are chosen on
+// the herd the game shows now. The run ends by itself when the planner has no cloning left the game
+// can make.
 //
 // The run is stored in the database: a backend restart resumes it.
 
 import { clonePairKey, type Species } from '@dd/core'
 import { Effect } from 'effect'
-import { planNow, shownSince } from './Breeding.js'
+import { lastDone, planNow, shownSince } from './Breeding.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -53,12 +54,19 @@ export const cloningStatus = (species: Species) =>
   })
 
 interface Cmd {
+  readonly kind: string
   readonly payload: string
   readonly state: string
   readonly acked_at?: number | null
   readonly last_error: string | null
   readonly result?: string | null
+  readonly created_at?: number
 }
+
+const appliedOf = (c: Cmd) =>
+  c.result
+    ? (JSON.parse(c.result) as { applied?: { survivorId?: number; error?: string } }).applied
+    : undefined
 
 /**
  * One step of the run. `open`: the commands not yet settled; `recent`: clone commands of the run
@@ -95,33 +103,28 @@ export const runCloning = (
       const p = JSON.parse(c.payload) as { aId?: number; bId?: number }
       const pair =
         typeof p.aId === 'number' && typeof p.bId === 'number' ? clonePairKey(p.aId, p.bId) : null
-      const applied = c.result
-        ? (JSON.parse(c.result) as { applied?: { error?: string } }).applied
-        : undefined
       if (c.state === 'done') {
         cloned++
-        if (applied?.error && pair) skip.add(pair)
+        if (appliedOf(c)?.error && pair) skip.add(pair)
       } else if (c.state === 'failed' && !c.last_error?.startsWith('expired') && pair)
         skip.add(pair)
     }
-    const last = q.recent[0]
-    const applied =
-      last?.state === 'done' && last.result
-        ? (JSON.parse(last.result) as { applied?: { survivorId?: number } }).applied
-        : undefined
-    if (last?.state === 'done' && last.result && applied === undefined)
+    const last = lastDone(q.recent)
+    if (last.some((c) => c.result && appliedOf(c) === undefined))
       return yield* hold('en attente du résultat du dernier clonage', { cloned, skip: [...skip] })
 
     const herd = (yield* repo.herd).filter((m) => m.species === species)
-    // The kept ride must show as fertile again before planning on; usually the very next read.
-    if (last?.state === 'done' && last.acked_at && now - last.acked_at < SETTLE_MS) {
-      const kept = herd.find((m) => m.id === applied?.survivorId)
-      if (!shownSince(uid, kept, last.acked_at, (m) => m.status !== 'sterile'))
-        return yield* hold('en attente de la lecture de la monture gardée', {
-          cloned,
-          skip: [...skip]
-        })
-    }
+    // The kept rides must show as fertile again before planning on; usually the very next read.
+    const settled = last.every((c) => {
+      if (!c.acked_at || now - c.acked_at >= SETTLE_MS) return true
+      const kept = herd.find((m) => m.id === appliedOf(c)?.survivorId)
+      return shownSince(uid, kept, c.acked_at, (m) => m.status !== 'sterile')
+    })
+    if (!settled)
+      return yield* hold('en attente de la lecture de la monture gardée', {
+        cloned,
+        skip: [...skip]
+      })
     const { clone: choice } = yield* planNow(species, herd, now, new Set(), skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
@@ -147,15 +150,23 @@ export const runCloning = (
       yield* Effect.logInfo(`cloning ${species}: run over after ${cloned} cloning(s)${why}`)
       return null
     }
-    const { aId, bId, a, b, color } = choice.pick
     const nameOf = (id: number) => herd.find((m) => m.id === id)?.name ?? `#${id}`
-    yield* repo.enqueueCommands(species, [{ kind: 'clone', payload: { a, b, aId, bId, color } }])
+    yield* repo.enqueueCommands(
+      species,
+      choice.picks.map(({ aId, bId, a, b, color }) => ({
+        kind: 'clone',
+        payload: { a, b, aId, bId, color }
+      }))
+    )
     yield* save({
       ...run,
       cloned,
       skip: [...skip],
-      message: `${nameOf(aId)} + ${nameOf(bId)} (${color})`
+      message: choice.picks
+        .map((p) => `${nameOf(p.aId)} + ${nameOf(p.bId)} (${p.color})`)
+        .join(' · ')
     })
-    yield* Effect.logInfo(`cloning ${species}: cloning ${aId} × ${bId} (${color})`)
-    return { pick: choice.pick }
+    for (const p of choice.picks)
+      yield* Effect.logInfo(`cloning ${species}: cloning ${p.aId} × ${p.bId} (${p.color})`)
+    return { picks: choice.picks }
   })

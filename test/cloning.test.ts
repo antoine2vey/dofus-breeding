@@ -46,6 +46,16 @@ describe('pickClone', () => {
     ])
   })
 
+  it('takes several pairs at once, no ride in two of them', () => {
+    const c = pickClone([cl(1, 2), cl(2, 3), cl(4, 5)], [m(1), m(2), m(3), m(4), m(5)], {
+      now: NOW
+    })
+    expect(c.picks.map((p) => [p.aId, p.bId])).toEqual([
+      [1, 2],
+      [4, 5]
+    ])
+  })
+
   it('takes rides out of their enclos first', () => {
     expect(pickClone([cl(1, 2)], [m(1, { enclosId: 4 }), m(2)], { now: NOW }).withdraw).toEqual([1])
   })

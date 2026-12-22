@@ -325,10 +325,15 @@ export const runWave = (
     // Withdrawals, then bar changes, then placements: a mount must never land in an enclos still
     // running the bars of the mounts before it. 2026-12-21: at calm → build, 50 members went in
     // under the riders' serenity bars for 6 min before endurance + maturité came on, and 12 were
-    // pushed out of the calm band.
-    for (const m of step.moves) if (m.to === null) yield* repo.moveDrago(m.id, null)
+    // pushed out of the calm band. Moves in and out go paddock by paddock: the companion runs those
+    // of one paddock together, and opens it once.
+    const placeOf = new Map(mounts.map((m) => [m.id, m.enclosId ?? 0]))
+    const out = step.moves.filter((m) => m.to === null)
+    out.sort((a, b) => (placeOf.get(a.id) ?? 0) - (placeOf.get(b.id) ?? 0))
+    const into = step.moves.filter((m) => m.to !== null).sort((a, b) => a.to! - b.to!)
+    for (const m of out) yield* repo.moveDrago(m.id, null)
     for (const f of step.focus) yield* repo.patchEnclos(f.enclosId, { focus: [...f.bars] })
-    for (const m of step.moves) if (m.to !== null) yield* repo.moveDrago(m.id, m.to)
+    for (const m of into) yield* repo.moveDrago(m.id, m.to)
     if (JSON.stringify(step.wave) !== JSON.stringify(wave)) yield* repo.setWave(species, step.wave)
     lastStep.set(key, step)
     for (const l of step.log) yield* Effect.logInfo(`pipeline ${species}: ${l}`)

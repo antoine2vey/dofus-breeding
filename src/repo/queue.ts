@@ -6,6 +6,16 @@ import type { SqlClient } from '@effect/sql'
 import { Effect } from 'effect'
 import { requireUserId } from '../tenant.js'
 
+/** What makes commands one job for the companion, or null for one that goes alone: moves out of one
+ *  paddock, moves into one, crosses, clonings. */
+const jobOf = (kind: string, payload: Record<string, unknown>): string | null => {
+  if (kind === 'breed' || kind === 'clone') return kind
+  if (kind !== 'move') return null
+  const from = typeof payload.from === 'number' ? payload.from : 0
+  if (payload.destination === 0) return from > 0 ? `out of ${from}` : null
+  return from > 0 ? null : `into ${payload.destination}`
+}
+
 export const makeQueue = (sql: SqlClient.SqlClient) => {
   const enqueueCommands = (
     species: Species,
@@ -36,8 +46,9 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
       return ids
     })
 
-  /** Lease the next pending commands for this agent (single writer per user). A cross or cloning
-   *  goes before the moves of the open wave: the newborn or clone is one more mount to place. */
+  /** Lease the next job for this agent (single writer per user): the first pending command and, up
+   *  to `limit`, those right after it that go with it (jobOf). A cross or cloning goes before the
+   *  moves of the open wave: the newborn or clone is one more mount to place. */
   const leaseCommands = (limit: number) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
@@ -46,15 +57,19 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
         WHERE user_id = ${uid} AND state = 'pending'
         ORDER BY CASE WHEN kind IN ('breed', 'clone') THEN 0 WHEN kind = 'rename' THEN 1 ELSE 2 END, id LIMIT ${Math.max(1, Math.min(limit, 20))}
       `
-      for (const r of rows) {
-        yield* sql`UPDATE live_command SET state = 'sent', attempts = attempts + 1, leased_at = ${Date.now()} WHERE id = ${r.id}`
-      }
-      return rows.map((r) => ({
+      const next = rows.map((r) => ({
         id: r.id,
         species: r.species,
         kind: r.kind,
-        payload: JSON.parse(r.payload)
+        payload: JSON.parse(r.payload) as Record<string, unknown>
       }))
+      const job = next[0] && jobOf(next[0].kind, next[0].payload)
+      const end = next.findIndex((c, i) => i > 0 && (!job || jobOf(c.kind, c.payload) !== job))
+      const leased = end < 0 ? next : next.slice(0, end)
+      for (const c of leased) {
+        yield* sql`UPDATE live_command SET state = 'sent', attempts = attempts + 1, leased_at = ${Date.now()} WHERE id = ${c.id}`
+      }
+      return leased
     })
 
   const ackCommand = (id: number, state: 'done' | 'failed', error?: string, result?: unknown) =>
@@ -90,8 +105,9 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
         acked_at: number | null
         last_error: string | null
         result: string | null
+        created_at: number
       }>`
-        SELECT kind, payload, state, acked_at, last_error, result FROM live_command
+        SELECT kind, payload, state, acked_at, last_error, result, created_at FROM live_command
         WHERE user_id = ${uid} AND kind = 'breed' AND created_at >= ${since} ORDER BY id DESC
       `
     })
@@ -107,8 +123,9 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
         acked_at: number | null
         last_error: string | null
         result: string | null
+        created_at: number
       }>`
-        SELECT kind, payload, state, acked_at, last_error, result FROM live_command
+        SELECT kind, payload, state, acked_at, last_error, result, created_at FROM live_command
         WHERE user_id = ${uid} AND kind = 'clone' AND created_at >= ${since} ORDER BY id DESC
       `
     })

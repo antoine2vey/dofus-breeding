@@ -14,7 +14,7 @@
 //      the two differ), then sex, then parent colours, then level and XP, then the first of the pair.
 
 import type { CloneAction } from './assistant.js'
-import { breedPairKey } from './breeding.js'
+import { breedPairKey, LAB_GROUP } from './breeding.js'
 import type { ReproStatus } from './recommend.js'
 
 export interface CloneMount {
@@ -38,6 +38,8 @@ export interface ClonePick {
 export interface CloneChoice {
   /** The cloning to make now, when both rides are ready in the étable. */
   readonly pick?: ClonePick
+  /** The clonings to make now, the pick first; no ride is in two of them. */
+  readonly picks: ReadonlyArray<ClonePick>
   /** Rides of the first usable pair still in an enclos: take them back first. */
   readonly withdraw?: ReadonlyArray<number>
   /** Why the pairs ahead of the pick were passed over (for the app). */
@@ -53,12 +55,21 @@ export const clonePairKey = breedPairKey
 export function pickClone(
   clones: ReadonlyArray<CloneAction>,
   mounts: ReadonlyArray<CloneMount>,
-  opts: { readonly now: number; readonly freshMs?: number; readonly skip?: ReadonlySet<string> }
+  opts: {
+    readonly now: number
+    readonly freshMs?: number
+    readonly skip?: ReadonlySet<string>
+    readonly max?: number
+  }
 ): CloneChoice {
   const freshMs = opts.freshMs ?? 180_000
   const byId = new Map(mounts.map((m) => [m.id, m]))
   const passed: Array<{ aId: number; bId: number; why: string }> = []
+  const picks: ClonePick[] = []
+  const used = new Set<number>()
   for (const cl of clones) {
+    if (picks.length >= (opts.max ?? LAB_GROUP)) break
+    if (used.has(cl.aId) || used.has(cl.bId)) continue
     const why = (() => {
       if (cl.aId === cl.bId) return 'deux fois la même monture'
       if (opts.skip?.has(clonePairKey(cl.aId, cl.bId))) return 'a échoué plus tôt dans cette série'
@@ -80,13 +91,12 @@ export function pickClone(
     const a = byId.get(cl.aId)!
     const b = byId.get(cl.bId)!
     const away = [a, b].filter((m) => m.enclosId !== null).map((m) => m.id)
-    if (away.length) return { withdraw: away, passed }
-    return {
-      pick: { aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, color: cl.color },
-      passed
-    }
+    if (away.length && !picks.length) return { withdraw: away, picks, passed }
+    if (away.length) break // the pairs after it could use up its other ride
+    used.add(a.id).add(b.id)
+    picks.push({ aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, color: cl.color })
   }
-  return { passed }
+  return { ...(picks[0] ? { pick: picks[0] } : {}), picks, passed }
 }
 
 /** What the companion reports once a cloning landed. */

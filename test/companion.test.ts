@@ -3,6 +3,7 @@ import { createServer as createHttp, type Server } from 'node:http'
 import { createServer, type Server as TcpServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
+import { FAST, FakeGame } from './fake-game.js'
 
 // The companion as the desktop app runs it (from its sources), against a bridge that answers pings
 // and nothing else, and a backend that only records what it is asked.
@@ -11,12 +12,14 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 let child: ChildProcess | undefined
 let backend: Server | undefined
 let bridge: TcpServer | undefined
+let game: FakeGame | undefined
 afterEach(() => {
+  game?.close()
   child?.kill()
   backend?.closeAllConnections()
   backend?.close()
   bridge?.close()
-  child = backend = bridge = undefined
+  child = backend = bridge = game = undefined
 })
 
 const portOf = (s: Server | TcpServer) => (s.address() as { port: number }).port
@@ -101,3 +104,111 @@ it('stops at once when asked while it waits for the game', async () => {
   expect(await c.exited).toBe(0)
   expect(Date.now() - asked).toBeLessThan(2000)
 }, 30_000)
+
+type Cmd = { id: number; kind: string; payload: Record<string, unknown> }
+type Ack = { id: number; ok: boolean; error?: string; result?: Record<string, unknown> }
+/** A backend with these jobs to lease, one after the other. */
+const serve = async (jobs: Cmd[][]) => {
+  const acks: Ack[] = []
+  backend = await listen(
+    createHttp((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        const m = body ? JSON.parse(body) : {}
+        res.setHeader('content-type', 'application/json')
+        const id = /commands\/(\d+)\/ack/.exec(req.url ?? '')?.[1]
+        if (id) acks.push({ id: Number(id), ...m })
+        res.end(
+          JSON.stringify(
+            req.url?.endsWith('/lease')
+              ? { commands: jobs.shift() ?? [] }
+              : { ok: true, expired: 0 }
+          )
+        )
+      })
+    })
+  )
+  return acks
+}
+
+it('confirms each move of a group and gives each cross its own child', async () => {
+  game = new FakeGame()
+  const rides = game.many(12)
+  const [lost] = rides.splice(0, 1)
+  const asks = Array.from({ length: 3 }, () => ({
+    a: game!.add({ sex: 'M' }).uuid,
+    b: game!.add({ sex: 'F' }).uuid
+  }))
+  game.rides.delete(lost!) // sold since the backend planned
+  const moved = [lost!, ...rides.slice(0, 5)]
+  const acks = await serve([
+    moved.map((uuid, i) => ({ id: i + 1, kind: 'move', payload: { uuid, destination: 2 } })),
+    asks.map((p, i) => ({ id: i + 11, kind: 'breed', payload: { ...p, optimakina: false } }))
+  ])
+  const c = start(portOf(backend!), await game.listen())
+  await c.until(/3 of 3 cross/)
+  child!.stdin!.end()
+  expect(await c.exited).toBe(0)
+
+  expect(game.in(2).sort()).toEqual(rides.slice(0, 5).sort())
+  expect(acks.filter((a) => a.id < 10 && a.ok).map((a) => a.id)).toEqual([2, 3, 4, 5, 6])
+  expect(acks.find((a) => a.id === 1)).toMatchObject({ ok: false })
+  const born = [...game.rides.keys()].filter((u) => u.endsWith('c111'))
+  expect(acks.filter((a) => a.id > 10)).toMatchObject(
+    born.map((u, i) => ({ id: i + 11, ok: true, result: { children: [u] } }))
+  )
+  expect(game.validated.map(({ a, b }) => ({ a, b }))).toEqual(asks)
+  expect(game.idleResets).toBeGreaterThan(0)
+}, 40_000)
+
+it('sends nothing after a child of the wrong sex, and gives the later crosses back', async () => {
+  game = new FakeGame()
+  game.switchWorks = false
+  game.makinas = [{ id: 7, qty: 5, gen: 1, sexChoice: true }]
+  const asks = Array.from({ length: 3 }, () => ({
+    a: game!.add({ sex: 'M' }).uuid,
+    b: game!.add({ sex: 'F' }).uuid
+  }))
+  const acks = await serve([
+    asks.map((p, i) => ({
+      id: i + 1,
+      kind: 'breed',
+      payload: { ...p, sex: 'F', optimakina: false }
+    }))
+  ])
+  const c = start(portOf(backend!), await game.listen())
+  await c.until(/1 of 3 cross/)
+  child!.stdin!.end()
+  expect(await c.exited).toBe(0)
+  expect(game.validated).toHaveLength(1)
+  expect(acks).toMatchObject([
+    { id: 1, ok: true, result: { asked: 'F', sexes: ['M'] } },
+    { id: 2, ok: false, error: expect.stringMatching(/^expired: /) },
+    { id: 3, ok: false, error: expect.stringMatching(/^expired: /) }
+  ])
+  expect(game.shown).toBe('paddock')
+}, 40_000)
+
+it('asked to stop in a session, ends the cross under way and leaves the later ones', async () => {
+  game = new FakeGame(5, { ...FAST, result: 1500 })
+  const asks = Array.from({ length: 3 }, () => ({
+    a: game!.add({ sex: 'M' }).uuid,
+    b: game!.add({ sex: 'F' }).uuid
+  }))
+  const acks = await serve([asks.map((p, i) => ({ id: i + 1, kind: 'breed', payload: p }))])
+  const c = start(portOf(backend!), await game.listen())
+  for (let i = 0; i < 400 && !game.validated.length; i++)
+    await new Promise((r) => setTimeout(r, 50))
+  child!.stdin!.end()
+  expect(await c.exited).toBe(0)
+  expect(game.validated).toHaveLength(1)
+  const born = [...game.rides.keys()].filter((u) => u.endsWith('c111'))
+  expect(born).toHaveLength(1)
+  expect(acks).toMatchObject([
+    { id: 1, ok: true, result: { children: born } },
+    { id: 2, ok: false, error: expect.stringMatching(/^expired: /) },
+    { id: 3, ok: false, error: expect.stringMatching(/^expired: /) }
+  ])
+  expect(game.shown).toBe('paddock')
+}, 40_000)

@@ -6,7 +6,8 @@
 //                                   the herd + open enclosure to /api/live/bridge
 //   --bridge --print                read once and print the state (no backend, no token)
 //   --bridge --execute              also carry out queued `move` commands through the client's own
-//                                   double-click handler, one at a time, verified on later reads
+//                                   double-click handler, those of one paddock together, each
+//                                   verified in the client's own lists
 //                                   (add --dry-run to log the plan without calling anything)
 //   --bridge --inject <dofus-host.exe>  load the bridge into the game by itself whenever the game
 //                                   runs (90 s or more) and the bridge does not answer
@@ -19,26 +20,30 @@
 //                                   the inventory has one the game accepts; the Animakina (sex) after.
 //                                   Spends items.
 
-import { type FuelKey, parseOptimakinaAsk, readIsComplete } from '@dd/core'
+import { type FuelKey, parseOptimakinaAsk, readIsComplete, wrongSex } from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
 import {
-  breedRides,
-  cloneRides,
+  breedPairs,
+  type Child,
+  childrenOf,
+  CLICK_RAMP,
+  type CloneEnd,
+  clonePairs,
   type CloneResult,
   createBridgeClient,
+  type CrossEnd,
   focusIsAt,
-  newRides,
   GAUGE_OF,
-  moveRide,
+  type MoveAsk,
+  moveRides,
   nameIsAt,
   renameRide,
   readBridgeState,
   REFUEL_AT,
   REFUEL_TO,
   refuelPaddock,
-  rideIsAt,
   setFocus,
   surveyBars,
   surveyPaddocks
@@ -55,7 +60,6 @@ const flag = (name: string): boolean => args.includes(`--${name}`)
 const backendUrl = process.env.DD_LIVE_BACKEND ?? 'http://localhost:3000'
 const token = process.env.DD_LIVE_TOKEN ?? ''
 const verifyMs = Number(opt('verify', '20000'))
-const minGapMs = Number(opt('gap', '900'))
 const dryRun = flag('dry-run')
 const bridgeMode = flag('bridge')
 const printOnly = flag('print')
@@ -74,6 +78,9 @@ const refuel = flag('refuel')
 const optimakina = flag('optimakina')
 const refuelAt = Number(opt('refuel-at', String(REFUEL_AT)))
 const refuelTo = Number(opt('refuel-to', String(REFUEL_TO)))
+// Keep the mating or cloning tab open from one pair to the next (bridge.ts, LabOptions.keepTab). Off
+// until tried live: whether the client keeps the stable list up to date behind the tab is not known.
+const keepLabTab = process.env.DD_KEEP_LAB_TAB === '1'
 const injectWith = opt('inject', process.env.DD_BRIDGE_HOST ?? '')
 
 if (!token && !(bridgeMode && printOnly)) {
@@ -195,87 +202,12 @@ const runBridge = async () => {
    *  `proven`: the action itself waits until the client shows it done, so no later read is needed. */
   const plan = (cmd: LeasedCommand) => {
     const p = cmd.payload as Record<string, unknown>
-    if (cmd.kind === 'move' && typeof p.uuid === 'string' && typeof p.destination === 'number') {
-      const { uuid, destination } = p as { uuid: string; destination: number }
-      const from = typeof p.from === 'number' ? p.from : undefined
-      return {
-        label: `move #${cmd.id} ${uuid.slice(0, 8)} → ${destination || 'stable'}`,
-        proven: true,
-        run: () => moveRide(client, uuid, destination, { dryRun, ...(from !== undefined ? { from } : {}) }),
-        observed: (state: ReadState) => rideIsAt(state, uuid, destination)
-      }
-    }
     if (cmd.kind === 'rename' && typeof p.uuid === 'string' && typeof p.name === 'string') {
       const { uuid, name } = p as { uuid: string; name: string }
       return {
         label: `rename #${cmd.id} ${uuid.slice(0, 8)} → ${name}`,
         run: () => renameRide(client, uuid, name, { dryRun }),
         observed: (state: ReadState) => nameIsAt(state, uuid, name)
-      }
-    }
-    if (cmd.kind === 'breed' && typeof p.a === 'string' && typeof p.b === 'string') {
-      const { a, b } = p as { a: string; b: string }
-      // With an Animakina the engine asks for the child's sex.
-      const sex = p.sex === 'M' || p.sex === 'F' ? p.sex : undefined
-      // The backend's ranking of this cross for the Optimakina stock; a backend that sends none
-      // (older) gets one tried on every cross, as before.
-      const ask = parseOptimakinaAsk(p.optimakina)
-      const opti = optimakina && ask !== false ? (ask ?? true) : false
-      // The children are the rides the game lists after the breeding that it did not list before.
-      let before: ReadonlySet<string> = new Set()
-      let makina: unknown
-      return {
-        label: `breed #${cmd.id} ${a.slice(0, 8)} × ${b.slice(0, 8)}${sex ? ` (♂♀ ${sex})` : ''}`,
-        run: async () => {
-          try {
-            before = new Set((await readBridgeState(client)).rides.map((r) => r.uuid))
-            const out = await breedRides(client, a, b, { dryRun, optimakina: opti, ...(sex ? { sex } : {}) })
-            makina = out.makina
-            if (out.result) console.log(`  mating result: ${JSON.stringify(out.result)}`)
-            if (out.makina !== undefined) console.log(`  makina: ${JSON.stringify(out.makina)}`)
-            return out
-          } catch (err) {
-            return { ok: false, error: (err as Error).message, calls: [] }
-          }
-        },
-        observed: (state: ReadState) => newRides(state, before).length > 0,
-        report: (state: ReadState) => {
-          const children = newRides(state, before)
-          return {
-            children,
-            ...(sex ? { asked: sex } : {}),
-            ...(sex || makina !== undefined ? { makina: makina ?? null } : {}),
-            sexes: children.map((u) => state.rides.find((r) => r.uuid === u)?.sex ?? null)
-          }
-        }
-      }
-    }
-    if (cmd.kind === 'clone' && typeof p.a === 'string' && typeof p.b === 'string') {
-      const { a, b } = p as { a: string; b: string }
-      // The game keeps one ride under the same name and drops the other: landed once a read no
-      // longer lists both. The ack says which uuids are still listed and what the cloning window
-      // showed as the kept ride, so the backend keeps the right row (names do not tell them apart).
-      let result: CloneResult | undefined
-      const listed = (state: ReadState) => [a, b].filter((u) => state.rides.some((r) => r.uuid === u))
-      return {
-        label: `clone #${cmd.id} ${a.slice(0, 8)} × ${b.slice(0, 8)}`,
-        run: async () => {
-          try {
-            const out = await cloneRides(client, a, b, { dryRun })
-            result = out.result
-            if (out.result) console.log(`  cloning result: ${JSON.stringify(out.result)}`)
-            return out
-          } catch (err) {
-            return { ok: false, error: (err as Error).message, calls: [] }
-          }
-        },
-        observed: (state: ReadState) => listed(state).length < 2,
-        report: (state: ReadState) => ({
-          listed: listed(state),
-          ...(result ? { result } : {}),
-          // The kept ride, when the read agrees with the window: the window's uuid is still listed.
-          ...(result && state.rides.some((r) => r.uuid === result?.uuid) ? { kept: result.uuid } : {})
-        })
       }
     }
     const bars = Array.isArray(p.bars) ? p.bars.filter((b): b is FuelKey => b in GAUGE_OF) : null
@@ -294,17 +226,17 @@ const runBridge = async () => {
   for (const key of [...said.keys()]) await notice(key, null)
 
   // Keep the character out of the inactive state ("Vous êtes en état inactif"): our calls are not
-  // player input, so the client's idle detector is reset from inside the game (keepalive.ts) — in
-  // a random 0.2–1 s pause before every game action, and every 5 min while nothing else happens
-  // (waiting on the enclos). Fail closed: when the reset cannot be identified or does not take,
-  // no game action runs any more (reads go on) until the companion restarts.
+  // player input, so the client's idle detector is reset from inside the game (keepalive.ts):
+  // before an action once a minute (its timers run 20 and 30 min), and every 5 min while nothing
+  // else happens (waiting on the enclos). Fail closed: when the reset cannot be identified or does
+  // not take, no game action runs any more (reads go on) until the companion restarts.
   const keep = execute && !dryRun ? createKeepAlive(() => client, (m) => console.log(m)) : undefined
   const KEEP_ALIVE_MS = 5 * 60_000
+  const KEEP_ACTING_MS = 60_000
   let lastKeep = 0
   let keepWarned = false
   const alive = async (): Promise<boolean> => {
-    if (!keep) return true
-    if (!keep.dead) await new Promise((r) => setTimeout(r, 200 + Math.random() * 800))
+    if (!keep || (!keep.dead && Date.now() - lastKeep < KEEP_ACTING_MS)) return true
     const ok = await keep.ping()
     if (ok) lastKeep = Date.now()
     else if (!keepWarned) {
@@ -315,51 +247,236 @@ const runBridge = async () => {
     return ok
   }
 
-  /** Run the next queued action. 'idle': nothing to run, or one still waits for a read. */
-  const act = async (): Promise<'idle' | 'done' | 'failed'> => {
-    if (!execute || inFlight || keep?.dead) return 'idle'
-    const rest = minGapMs - (Date.now() - lastCall)
-    if (rest > 0) await new Promise((r) => setTimeout(r, rest))
-    const [cmd] = await backend.lease(1)
-    if (!cmd) return 'idle'
+  type Ran = 'idle' | 'done' | 'failed'
+  const JOB_MAX = 10
+  /** Give back commands that were not started: `expired` ones are planned again, and never count as
+   *  failures of their mounts. */
+  const giveBack = (cmds: ReadonlyArray<LeasedCommand>, why: string) =>
+    Promise.all(cmds.map((c) => backend.ack(c.id, false, `expired: ${why}`).catch(() => {})))
+  const logCalls = (calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>) => {
+    for (const c of calls) console.log(`  call ${c.what} → ${JSON.stringify(c.result)}`)
+  }
+
+  /** Moves queued together (the lease gives those of one paddock and direction). */
+  let ramp = CLICK_RAMP
+  const runMoves = async (cmds: ReadonlyArray<LeasedCommand & { payload: MoveAsk & Record<string, unknown> }>): Promise<Ran> => {
+    const asks = cmds.map(({ payload: p }) => ({
+      uuid: p.uuid,
+      destination: p.destination,
+      ...(typeof p.from === 'number' ? { from: p.from } : {})
+    }))
+    const label = (i: number) => `move #${cmds[i]!.id} ${asks[i]!.uuid.slice(0, 8)} → ${asks[i]!.destination || 'stable'}`
+    const begun = Date.now()
+    let failed = 0
+    try {
+      const run = await moveRides(client, asks, { dryRun, ramp, stopped: () => stopping })
+      ramp = run.ramp
+      for (const [i, out] of run.outcomes.entries()) {
+        logCalls(out.calls)
+        if (out.unsent) {
+          await giveBack([cmds[i]!], 'companion stopping')
+          continue
+        }
+        if (out.ok) console.log(`${out.already || dryRun ? '·' : '✓'} ${label(i)}${out.already ? ' already so' : dryRun ? ' dry run' : ''}`)
+        else console.warn(`✗ ${label(i)}: ${out.error}`)
+        if (!out.ok) failed++
+        await backend.ack(cmds[i]!.id, out.ok, out.error).catch(() => {})
+      }
+      const opened = run.opened.map((o) => ` · enclos ${o.paddock} opened in ${o.ms} ms (${o.seen ? 'list seen' : 'full wait'})`)
+      console.log(
+        `⇄ ${asks.length} move(s) ${asks[0]!.destination ? `into enclos ${asks[0]!.destination}` : `out of enclos ${asks[0]!.from ?? '?'}`}` +
+          ` in ${Date.now() - begun} ms · clicks ${run.groups.join('+') || 'none'} · ${failed} failed · next group ${ramp.size}${opened.join('')}`
+      )
+    } catch (err) {
+      // The bridge, not these mounts: whatever was clicked shows in the next read, and the backend
+      // plans on that.
+      console.warn(`✗ ${asks.length} move(s) from ${label(0)}: ${(err as Error).message}`)
+      await giveBack(cmds, (err as Error).message)
+      failed = asks.length
+    }
+    return failed ? 'failed' : 'done'
+  }
+
+  /** Crosses, or clonings, queued together. */
+  const runLab = async (cmds: ReadonlyArray<LeasedCommand & { payload: { a: string; b: string } & Record<string, unknown> }>): Promise<Ran> => {
+    const breed = cmds[0]!.kind === 'breed'
+    const askedSex = (c: LeasedCommand) => (c.payload.sex === 'M' || c.payload.sex === 'F' ? c.payload.sex : undefined)
+    const label = (c: (typeof cmds)[number]) => {
+      const sex = askedSex(c)
+      return `${c.kind} #${c.id} ${c.payload.a.slice(0, 8)} × ${c.payload.b.slice(0, 8)}${sex ? ` (♂♀ ${sex})` : ''}`
+    }
+    if (dryRun) {
+      for (const c of cmds) {
+        console.log(`· ${label(c)} dry run`)
+        await backend.ack(c.id, true).catch(() => {})
+      }
+      return 'done'
+    }
+    /** What a cross gave, for its ack. The children are the ones the game showed after it alone. */
+    const born = (c: LeasedCommand, children: ReadonlyArray<Child>, makina: unknown) => {
+      const asked = askedSex(c)
+      return {
+        children: children.map((x) => x.uuid),
+        ...(asked ? { asked } : {}),
+        ...(asked || makina !== undefined ? { makina: makina ?? null } : {}),
+        sexes: children.map((x) => x.sex)
+      }
+    }
+    /** What a cloning left. The game keeps one ride under the same name and drops the other: the ack
+     *  says which uuids are still listed and what the cloning window showed as the kept ride, so the
+     *  backend keeps the right row (names do not tell them apart). */
+    const cloned = (listed: ReadonlyArray<string>, uuids: ReadonlySet<string>, result?: CloneResult) => ({
+      listed,
+      ...(result ? { result } : {}),
+      // The kept ride, when the read agrees with the window: the window's uuid is still listed.
+      ...(result && uuids.has(result.uuid) ? { kept: result.uuid } : {})
+    })
+    const begun = Date.now()
+    let at = begun
+    let made = 0
+    /** Shared by both kinds: log and ack one end. `report`: what was seen; `watch`: how a later read
+     *  shows the outcome of a pair whose Validate went out without one. */
+    const settleEnd = async (
+      c: (typeof cmds)[number],
+      end: CrossEnd | CloneEnd,
+      report: unknown,
+      watch: (state: ReadState) => unknown
+    ): Promise<boolean> => {
+      logCalls(end.calls)
+      if ('result' in end && end.result) console.log(`  ${breed ? 'mating' : 'cloning'} result: ${JSON.stringify(end.result)}`)
+      if (end.prepared !== undefined) console.log(`  makina: ${JSON.stringify(end.prepared)}`)
+      const took = `${Date.now() - at} ms`
+      at = Date.now()
+      switch (end.state) {
+        case 'landed':
+          made++
+          console.log(`✓ ${label(c)} in ${took} ${JSON.stringify(report)}`)
+          await backend.ack(c.id, true, undefined, report).catch(() => {})
+          return !(breed && wrongSex(report as Parameters<typeof wrongSex>[0]))
+        case 'failed':
+          console.warn(`✗ ${label(c)}: ${end.error}`)
+          await backend.ack(c.id, false, end.error).catch(() => {})
+          return false
+        case 'unsure':
+          // Sent, with no answer: never again by itself. The next reads tell what came of it.
+          console.warn(`→ ${label(c)}: ${end.error}, waiting for a read that shows it`)
+          inFlight = {
+            cmd: c,
+            label: label(c),
+            observed: (state) => watch(state) !== undefined,
+            report: watch,
+            deadline: Date.now() + verifyMs
+          }
+          return false
+        case 'unsent':
+          await giveBack([c], stopping ? 'companion stopping' : 'the one before it did not go through')
+          return false
+      }
+    }
+    const opts = { keepTab: keepLabTab, stopped: () => stopping }
+    const heard = new Set<number>()
+    try {
+      if (breed)
+        await breedPairs(
+          client,
+          cmds.map((c) => {
+            const sex = askedSex(c)
+            // The backend's ranking of this cross for the Optimakina stock; a backend that sends
+            // none (older) gets one tried on every cross, as before.
+            const ask = parseOptimakinaAsk(c.payload.optimakina)
+            return { a: c.payload.a, b: c.payload.b, optimakina: optimakina && ask !== false ? (ask ?? true) : false, ...(sex ? { sex } : {}) }
+          }),
+          (i, end) => {
+            heard.add(i)
+            const report = end.state === 'landed' ? born(cmds[i]!, end.seen, end.prepared) : undefined
+            return settleEnd(cmds[i]!, end, report, (state) => {
+              if (end.state !== 'unsure') return undefined
+              // Stable only: a survey also lists the closed paddocks' rides, which `known` never had.
+              const stable = new Map(state.rides.filter((r) => r.location.kind === 'stable').map((r) => [r.uuid, r.sex]))
+              const children = childrenOf([...stable.keys()], end.known, end.result)
+              return children && born(cmds[i]!, children.map((uuid) => ({ uuid, sex: stable.get(uuid)! })), end.prepared)
+            })
+          },
+          opts
+        )
+      else
+        await clonePairs(
+          client,
+          cmds.map((c) => ({ a: c.payload.a, b: c.payload.b })),
+          (i, end) => {
+            heard.add(i)
+            const { a, b } = cmds[i]!.payload
+            const report =
+              end.state === 'landed' ? cloned(end.seen.listed, new Set(end.result ? [end.result.uuid] : []), end.result) : undefined
+            return settleEnd(cmds[i]!, end, report, (state) => {
+              if (end.state !== 'unsure') return undefined
+              const uuids = new Set(state.rides.map((r) => r.uuid))
+              const listed = [a, b].filter((u) => uuids.has(u))
+              return listed.length < 2 ? cloned(listed, uuids, end.result) : undefined
+            })
+          },
+          opts
+        )
+    } catch (err) {
+      // Not one of the pairs: the window or the bridge itself, before or after them.
+      console.warn(`✗ ${breed ? 'breeding' : 'cloning'} session: ${(err as Error).message}`)
+    }
+    await giveBack(cmds.filter((_, i) => !heard.has(i)), 'the session ended before it')
+    console.log(`⚭ ${made} of ${cmds.length} ${breed ? 'cross(es)' : 'cloning(s)'} in ${Date.now() - begun} ms${keepLabTab ? ' (tab kept open)' : ''}`)
+    return made === cmds.length ? 'done' : 'failed'
+  }
+
+  /** A bar change or a rename. */
+  const runOne = async (cmd: LeasedCommand): Promise<Ran> => {
     const job = plan(cmd)
     if (!job) {
       console.warn(`✗ ${cmd.kind} #${cmd.id}: not supported by the bridge transport`)
       await backend.ack(cmd.id, false, 'not supported by the bridge transport').catch(() => {})
       return 'failed'
     }
-    if (!(await alive())) {
-      await backend.ack(cmd.id, false, 'keep-alive unavailable').catch(() => {})
-      return 'failed'
-    }
-    const out = await job.run()
-    lastCall = Date.now()
-    for (const c of out.calls) console.log(`  call ${c.what} → ${JSON.stringify(c.result)}`)
+    const out = await job.run().catch((err: Error) => ({ ok: false as const, already: false, error: err.message, calls: [] }))
+    logCalls(out.calls)
     if (!out.ok) {
       console.warn(`✗ ${job.label}: ${out.error}`)
       await backend.ack(cmd.id, false, out.error).catch(() => {})
       return 'failed'
     }
-    if ('proven' in job && !out.already && !dryRun) {
-      console.log(`✓ ${job.label}`)
-      await backend.ack(cmd.id, true).catch(() => {})
-    } else if (out.already || dryRun) {
-      console.log(`· ${job.label} ${out.already ? 'already so' : 'dry run'}`)
+    if (job.proven || out.already || dryRun) {
+      console.log(`${out.already || dryRun ? '·' : '✓'} ${job.label}${out.already ? ' already so' : dryRun ? ' dry run' : ''}`)
       await backend.ack(cmd.id, true).catch(() => {})
     } else {
       console.log(`→ ${job.label}`)
-      inFlight = {
-        cmd,
-        label: job.label,
-        observed: job.observed,
-        ...('report' in job ? { report: job.report } : {}),
-        deadline: Date.now() + verifyMs
-      }
+      inFlight = { cmd, label: job.label, observed: job.observed, deadline: Date.now() + verifyMs }
     }
     return 'done'
   }
 
-  // The queue runs back to back between two reads: one action per 5 s read made a wave's 50
+  const isMove = (c: LeasedCommand): c is LeasedCommand & { payload: MoveAsk & Record<string, unknown> } =>
+    c.kind === 'move' && typeof c.payload.uuid === 'string' && typeof c.payload.destination === 'number'
+  const isLab = (c: LeasedCommand): c is LeasedCommand & { payload: { a: string; b: string } & Record<string, unknown> } =>
+    (c.kind === 'breed' || c.kind === 'clone') && typeof c.payload.a === 'string' && typeof c.payload.b === 'string'
+
+  /** Run the next queued job. 'idle': nothing to run, or one still waits for a read. */
+  const act = async (): Promise<Ran> => {
+    if (!execute || inFlight || keep?.dead) return 'idle'
+    const cmds = await backend.lease(JOB_MAX)
+    if (!cmds.length) return 'idle'
+    if (!(await alive())) {
+      for (const c of cmds) await backend.ack(c.id, false, 'keep-alive unavailable').catch(() => {})
+      return 'failed'
+    }
+    try {
+      if (cmds.every(isMove)) return await runMoves(cmds)
+      if (cmds.every(isLab) && cmds.every((c) => c.kind === cmds[0]!.kind)) return await runLab(cmds)
+      // An older backend leases without regard to jobs: the rest is planned again.
+      await giveBack(cmds.slice(1), 'leased with another action')
+      return await runOne(cmds[0]!)
+    } finally {
+      lastCall = Date.now()
+    }
+  }
+
+  // Jobs run back to back between two reads: one action per 5 s read made a wave's 50
   // withdrawals take 6 min. Bounded, so the reads and surveys the engine decides on stay close; two
   // failures in a row also hand over to a read, since something is not as the queue assumed.
   const DRAIN_MS = 20_000
@@ -467,6 +584,7 @@ const runBridge = async () => {
         console.log('bridge back')
         client = createBridgeClient()
         keep?.reset() // a new game process: find its idle detector again
+        lastKeep = 0
         keepWarned = false
         await notice('keep-alive', null)
         refuelRest.clear() // attempts made on the old process prove nothing about this one

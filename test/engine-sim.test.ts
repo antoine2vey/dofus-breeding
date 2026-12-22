@@ -4,13 +4,14 @@ import { expect, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { MULDO_COLOUR_IDS, nameToColourId } from '../packages/protocol/src/colors.js'
+import { breedingStatus, startBreeding } from '../src/Breeding.js'
 import { cycleStatus, startCycle } from '../src/Cycle.js'
 import { ingest } from '../src/Engine.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
 // The real engine and store against a small game: each turn the companion posts what the game shows,
-// then runs up to four queued commands, as packages/live does. Stats move fast (a phase takes a few
+// then runs up to four queued jobs, as packages/live does. Stats move fast (a phase takes a few
 // turns), the rules are the game's (serenity windows, 10 per enclos, a cross leaves both parents
 // stérile, a cloning keeps one of two stériles and makes it fertile again).
 
@@ -34,6 +35,8 @@ class Game {
   bars = new Map<number, FuelKey[]>()
   born: string[] = []
   log: string[] = []
+  /** The crosses and clonings leased together, as their mounts' uuids. */
+  sessions: string[][] = []
   n = 0
   constructor(readonly pens: number) {
     for (let i = 1; i <= pens; i++) this.bars.set(i, [])
@@ -180,14 +183,25 @@ it.effect('autopilot: the next wave fills the enclos while the crosses and cloni
         game.tick()
         vi.setSystemTime(Date.now() + TURN)
         yield* ingest('muldo', game.read(), null)
+        // The moves of one paddock and direction are queued together: it is opened once for them.
+        const trips = (yield* repo.listCommands('pending'))
+          .filter((c) => c.kind === 'move')
+          .map((c) => JSON.parse(c.payload) as { destination: number; from: number })
+          .map((m) => (m.destination ? `into ${m.destination}` : `out of ${m.from}`))
+        expect(trips.filter((t, i) => t !== trips[i - 1])).toHaveLength(new Set(trips).size)
         for (let i = 0; i < 4; i++) {
           vi.setSystemTime(Date.now() + 500)
-          const [cmd] = yield* repo.leaseCommands(1)
-          if (!cmd) break
-          const out = game.run(cmd.kind, cmd.payload as Record<string, unknown>)
-          yield* repo.ackCommand(cmd.id, out.error ? 'failed' : 'done', out.error, out.result)
-          // A breeding or a cloning waits for the read that shows it.
-          if (cmd.kind === 'breed' || cmd.kind === 'clone') break
+          const job = yield* repo.leaseCommands(10)
+          if (!job[0]) break
+          for (const cmd of job) {
+            const out = game.run(cmd.kind, cmd.payload)
+            yield* repo.ackCommand(cmd.id, out.error ? 'failed' : 'done', out.error, out.result)
+          }
+          // The next breedings or clonings wait for the read that shows these.
+          if (job[0].kind === 'breed' || job[0].kind === 'clone') {
+            game.sessions.push(job.flatMap((c) => [String(c.payload.a), String(c.payload.b)]))
+            break
+          }
         }
         for (const pen of game.bars.keys())
           expect(game.rides.filter((r) => r.at === pen).length).toBeLessThanOrEqual(10)
@@ -216,6 +230,12 @@ it.effect('autopilot: the next wave fills the enclos while the crosses and cloni
       expect((yield* repo.listCommands('failed')).map((c) => `${c.kind}: ${c.last_error}`)).toEqual(
         []
       )
+      // …several at once, no mount twice among those…
+      expect(Math.max(...game.sessions.map((s) => s.length / 2))).toBeGreaterThan(1)
+      for (const s of game.sessions) {
+        expect(s.length / 2).toBeLessThanOrEqual(4)
+        expect(new Set(s).size).toBe(s.length)
+      }
       // …while mounts were already going into the enclos, and newborns joined that same wave.
       expect(game.log.slice(firstCross, lastRun)).toContain('in')
       const herd = yield* repo.herd
@@ -228,6 +248,71 @@ it.effect('autopilot: the next wave fills the enclos while the crosses and cloni
       const bred = game.born.length
       for (let i = 0; i < 40 && game.born.length === bred; i++) yield* turn
       expect(game.born.length).toBeGreaterThan(bred)
+    })
+  ).pipe(
+    Effect.provide(Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' }))))
+  )
+)
+
+it.effect('one wrong sex anywhere in a group of crosses stops the run before it queues more', () =>
+  withUser(
+    'u-sex',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const game = new Game(3)
+      const full = { endurance: 20000, maturite: 20000, amour: 20000, serenity: 100 }
+      const [doree, indigo] = ['Doré', 'Indigo'].map((c) => nameToColourId('muldo', c)!)
+      for (let i = 0; i < 8; i++) {
+        game.add({ sex: 'F', colourId: doree!, s: { ...full } })
+        game.add({ sex: 'M', colourId: indigo!, s: { ...full } })
+      }
+      const read = Effect.gen(function* () {
+        vi.setSystemTime(Date.now() + 1000)
+        yield* ingest('muldo', game.read(), null)
+        for (;;) {
+          const job = yield* repo.leaseCommands(10)
+          if (!job[0] || job[0].kind === 'breed') return job
+          for (const c of job) {
+            game.run(c.kind, c.payload)
+            yield* repo.ackCommand(c.id, 'done')
+          }
+        }
+      })
+      const nextGroup = Effect.gen(function* () {
+        let job = yield* read
+        for (let i = 0; i < 5 && !job.length; i++) job = yield* read
+        return job
+      })
+      /** Do them all; the sexes come out as asked, but for the cross at `wrong`. */
+      const cross = (job: Effect.Effect.Success<typeof read>, wrong = -1) =>
+        Effect.gen(function* () {
+          for (const [i, c] of job.entries()) {
+            const { result } = game.run('breed', c.payload)
+            const asked = c.payload.sex as 'M' | 'F'
+            const got = i === wrong ? (asked === 'M' ? 'F' : 'M') : asked
+            const report = { ...(result as object), asked, makina: { sex: asked }, sexes: [got] }
+            vi.setSystemTime(Date.now() + 1000)
+            yield* repo.ackCommand(c.id, 'done', undefined, report)
+          }
+        })
+      yield* read // the names are put right first
+      yield* startBreeding('muldo')
+      const first = yield* nextGroup
+      expect(first.length).toBeGreaterThan(1)
+      // Children of the same colour: each is asked for with those before it counted.
+      expect(new Set(first.map((c) => c.payload.intended)).size).toBe(1)
+      expect(new Set(first.map((c) => c.payload.sex))).toEqual(new Set(['M', 'F']))
+      yield* cross(first.slice(0, 1))
+      expect(yield* read).toEqual([]) // the others are still to do
+      yield* cross(first.slice(1))
+      const second = yield* nextGroup
+      expect(second.length).toBeGreaterThan(1)
+      const mounts = [...first, ...second].flatMap((c) => [c.payload.a, c.payload.b])
+      expect(new Set(mounts).size).toBe(mounts.length)
+      yield* cross(second, 0)
+      expect(yield* read).toEqual([])
+      expect(yield* breedingStatus('muldo')).toMatchObject({ on: false })
+      expect((yield* breedingStatus('muldo'))?.halted).toMatch(/animakina/)
     })
   ).pipe(
     Effect.provide(Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' }))))

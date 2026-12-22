@@ -461,20 +461,82 @@ const openIndexOf = async (client: BridgeClient): Promise<number | undefined> =>
 
 /** How long a paddock may take to open before it counts as not opening. */
 const OPEN_WAIT_MS = 4000
+/** How often the client is read while something is awaited. */
+const POLL_MS = 100
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Read until `done`, for at most `ms`. Returns whether it came true. */
+const until = async (ms: number, done: () => Promise<boolean>): Promise<boolean> => {
+  for (const end = Date.now() + ms; ; await sleep(POLL_MS)) {
+    if (await done()) return true
+    if (Date.now() >= end) return false
+  }
+}
+
+/** What the client holds of the open paddock, to tell its own list from the one before the switch. */
+interface PaddockView {
+  readonly open?: number
+  readonly rides: ReadonlyArray<string>
+  /** Rides the service counts in the paddock asked about. */
+  readonly count?: number
+  /** Address of the PaddockInfo the bars come from. */
+  readonly info?: string
+  readonly bars: string
+}
+
+const viewPaddock = async (client: BridgeClient, paddock: number): Promise<PaddockView> => {
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
+  const at = async (o: Json | undefined, field: string, depth: number) => {
+    const addr = addrOf(o?.[field])
+    return addr ? client.dump({ addr }, depth) : undefined
+  }
+  const service = await at(ui, LAYOUT.ui.service, 1)
+  const counts = await at(service, LAYOUT.service.counts, 3)
+  const line = await at(ui, LAYOUT.ui.paddock, 3)
+  const info = await at(ui, LAYOUT.ui.info, 4)
+  const open = Number(service?.[LAYOUT.service.openPaddock])
+  const count = dictEntries(counts).find((e) => Number(e.key) === paddock)?.value
+  const bars = info ? paddockBars(paddock, info) : undefined
+  return {
+    ...(Number.isInteger(open) && open > 0 ? { open } : {}),
+    rides: listItems(line?.[LAYOUT.line.list])
+      .map(addrOf)
+      .filter((a): a is string => !!a),
+    ...(typeof count === 'number' ? { count } : {}),
+    ...(info ? { info: addrOf(ui[LAYOUT.ui.info])! } : {}),
+    bars: bars?.bars.length ? JSON.stringify(bars) : ''
+  }
+}
+
+export interface OpenedPaddock {
+  readonly ok: boolean
+  readonly result: Json
+  readonly open?: number
+  /** The client was seen to swap in this paddock's content; false: it was given `settleMs`. */
+  readonly seen: boolean
+  readonly ms: number
+}
 
 /**
- * Open a paddock and wait until the client has it open. The client needs `settleMs` to load the
- * paddock's list; when it is slower than that to switch, wait on, and give it that time again after
- * the switch. (One look after a fixed 0.7–0.9 s gave up on 146 moves and bar changes, and on 1550
- * surveys, by 2026-12-22.)
+ * Open a paddock and wait until the client has it open and loaded. The index moves first, the list
+ * and the bars follow, so the index alone proves nothing: a read torn by a switch once filed rides
+ * under the wrong enclos. It is taken as loaded early only when two reads in a row show a list made
+ * of other ride objects than before the switch, as many as the service counts there, and (unless
+ * only the rides matter, `rides`) bars from another PaddockInfo than before. Without that sign (an
+ * empty paddock after an empty one, or a client that refills its objects in place) it is given
+ * `settleMs` from the switch. (One look after a fixed 0.7–0.9 s gave up on 146 moves and bar
+ * changes, and on 1550 surveys, by 2026-12-22.)
  */
 export async function openPaddock(
   client: BridgeClient,
   paddock: number,
-  opts: { settleMs?: number; waitMs?: number } = {}
-): Promise<{ readonly ok: boolean; readonly result: Json; readonly open?: number }> {
+  opts: { settleMs?: number; waitMs?: number; rides?: boolean } = {}
+): Promise<OpenedPaddock> {
   const settle = opts.settleMs ?? 800
+  const before = await viewPaddock(client, paddock)
   const a = ACTIONS.selectPaddock
+  const begun = Date.now()
   const result = await client.rpc({
     cmd: 'call',
     klass: a.klass,
@@ -484,17 +546,31 @@ export async function openPaddock(
     sig: a.sig,
     args: [tabOf(paddock)]
   })
-  if (result.ok !== true) return { ok: false, result }
-  const until = Date.now() + (opts.waitMs ?? OPEN_WAIT_MS)
-  await sleep(settle)
-  for (let late = false; ; late = true) {
-    const open = await openIndexOf(client)
-    if (open === paddock) {
-      if (late) await sleep(settle)
-      return { ok: true, result, open }
+  const done = (o: { ok: boolean; seen: boolean; open?: number }) => ({ ...o, result, ms: Date.now() - begun })
+  if (result.ok !== true) return done({ ok: false, seen: false })
+  const loaded = (v: PaddockView) => {
+    const otherInfo = !!v.info && v.info !== before.info && v.bars !== ''
+    const otherRides = !v.rides.some((r) => before.rides.includes(r))
+    const swapped = v.rides.length + before.rides.length > 0 ? otherRides : otherInfo
+    return v.count === v.rides.length && swapped && (opts.rides === true || otherInfo)
+  }
+  let switchedAt: number | undefined
+  let last = ''
+  for (;;) {
+    await sleep(Math.min(POLL_MS, settle))
+    const v = await viewPaddock(client, paddock)
+    if (v.open !== paddock) {
+      if (Date.now() - begun >= (opts.waitMs ?? OPEN_WAIT_MS))
+        return done({ ok: false, seen: false, ...(v.open ? { open: v.open } : {}) })
+      switchedAt = undefined
+      last = ''
+      continue
     }
-    if (Date.now() >= until) return { ok: false, result, ...(open ? { open } : {}) }
-    await sleep(250)
+    switchedAt ??= Date.now()
+    const now = JSON.stringify(v)
+    if (loaded(v) && now === last) return done({ ok: true, seen: true, open: paddock })
+    last = now
+    if (Date.now() - switchedAt >= settle) return done({ ok: true, seen: false, open: paddock })
   }
 }
 
@@ -599,19 +675,24 @@ export function planMove(where: RideWhere, destination: number, from?: number): 
   return { kind: 'refuse', reason: 'not in the stable nor the open paddock' }
 }
 
-interface Located {
-  readonly where: RideWhere
+/** Where the rides asked about are, from one read of the client's two lists. */
+interface Herd {
+  /** Index of the paddock the client has open, if any. */
+  readonly openIndex?: number
   readonly stableLine: string
   readonly paddockLine?: string
-  readonly ride?: { readonly line: 'stable' | 'paddock'; readonly addr: string }
+  /** Rides the open paddock's list holds. */
+  readonly inPaddock: number
+  readonly at: ReadonlyMap<string, { readonly line: 'stable' | 'paddock'; readonly addr: string }>
 }
 
 /** Ride object address → uuid, so finding a ride again costs a list read, not a read per ride.
  *  Always confirmed on the object before use: an address can be reused after a collection. */
 const uuidAt = new Map<string, string>()
 
-/** Find one ride (by uuid) in the stable line and the open paddock's line. */
-export async function locate(client: BridgeClient, uuid: string): Promise<Located> {
+/** Find rides (by uuid) in the stable line and the open paddock's line. Listed in both (one list is
+ *  stale for a moment), a ride counts as in the stable. */
+export async function locate(client: BridgeClient, uuids: ReadonlyArray<string>): Promise<Herd> {
   const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
   const stableLine = addrOf(ui[LAYOUT.ui.stable])
   if (!stableLine) throw layoutChanged(`${LAYOUT.ui.stable} missing on PaddockUi`)
@@ -619,148 +700,295 @@ export async function locate(client: BridgeClient, uuid: string): Promise<Locate
   const serviceAddr = addrOf(ui[LAYOUT.ui.service])
   const service = serviceAddr ? await client.dump({ addr: serviceAddr }, 1) : undefined
   const rawOpen = Number(service?.[LAYOUT.service.openPaddock])
-  const openIndex = Number.isInteger(rawOpen) && rawOpen > 0 ? rawOpen : undefined
 
-  const scan = async (lineAddr: string | undefined) => {
-    if (!lineAddr) return undefined
-    const line = await client.dump({ addr: lineAddr }, 3)
-    const addrs = listItems(line[LAYOUT.line.list])
-      .map(addrOf)
-      .filter((a): a is string => !!a)
-    // Known addresses first (one call to confirm), then the unknown ones (read together, cached).
-    for (const a of addrs)
-      if (uuidAt.get(a) === uuid) {
-        const o = await client.dump({ addr: a }, 1)
-        if (o[LAYOUT.ride.uuid] === uuid) return a
-        uuidAt.delete(a)
-      }
-    const unknown = addrs.filter((a) => !uuidAt.has(a))
-    let found: string | undefined
-    for (const [i, o] of (await client.dumpMany(unknown, 1)).entries()) {
+  const wanted = new Set(uuids)
+  const at = new Map<string, { line: 'stable' | 'paddock'; addr: string }>()
+  /** Read these ride objects, remember whose they are, and note the wanted ones. */
+  const look = async (line: 'stable' | 'paddock', addrs: ReadonlyArray<string>) => {
+    for (const [i, o] of (await client.dumpMany(addrs, 1)).entries()) {
       const u = o[LAYOUT.ride.uuid]
-      if (typeof u === 'string') uuidAt.set(unknown[i]!, u)
-      if (u === uuid) found ??= unknown[i]!
+      if (typeof u === 'string') uuidAt.set(addrs[i]!, u)
+      else uuidAt.delete(addrs[i]!)
+      if (typeof u === 'string' && wanted.has(u) && !at.has(u)) at.set(u, { line, addr: addrs[i]! })
     }
-    if (found) return found
-    // Not found: an address cached for another ride may hold this one now (objects are reused
-    // after a collection — 2026-12-16, a ride in the open paddock was never found and its move
-    // failed until restart). Read the cached ones again before giving up.
-    for (const a of addrs) {
-      const cached = uuidAt.get(a)
-      if (cached === undefined || cached === uuid) continue
-      const o = await client.dump({ addr: a }, 1)
-      const u = o[LAYOUT.ride.uuid]
-      if (typeof u === 'string') uuidAt.set(a, u)
-      else uuidAt.delete(a)
-      if (u === uuid) return a
-    }
-    return undefined
   }
-  const inStable = await scan(stableLine)
-  const inPaddock = inStable ? undefined : await scan(paddockLine)
+  const listed = async (lineAddr: string | undefined) =>
+    lineAddr
+      ? listItems((await client.dump({ addr: lineAddr }, 3))[LAYOUT.line.list])
+          .map(addrOf)
+          .filter((a): a is string => !!a)
+      : []
+  const lines = [
+    { line: 'stable' as const, addrs: await listed(stableLine) },
+    { line: 'paddock' as const, addrs: await listed(paddockLine) }
+  ]
+  const passedOver: Array<{ line: 'stable' | 'paddock'; addrs: string[] }> = []
+  for (const { line, addrs } of lines) {
+    const likely = addrs.filter((a) => !uuidAt.has(a) || wanted.has(uuidAt.get(a)!))
+    const taken = new Set(likely)
+    passedOver.push({ line, addrs: addrs.filter((a) => !taken.has(a)) })
+    await look(line, likely)
+  }
+  // Not found: an address cached for another ride may hold this one now (objects are reused after a
+  // collection — 2026-12-16, a ride in the open paddock was never found and its move failed until
+  // restart). Read the cached ones again before giving up.
+  for (const { line, addrs } of passedOver) if (at.size < wanted.size) await look(line, addrs)
   return {
-    where: { inStable: !!inStable, inOpenPaddock: !!inPaddock, ...(openIndex ? { openIndex } : {}) },
+    ...(Number.isInteger(rawOpen) && rawOpen > 0 ? { openIndex: rawOpen } : {}),
     stableLine,
     ...(paddockLine ? { paddockLine } : {}),
-    ...(inStable
-      ? { ride: { line: 'stable' as const, addr: inStable } }
-      : inPaddock
-        ? { ride: { line: 'paddock' as const, addr: inPaddock } }
-        : {})
+    inPaddock: lines[1]!.addrs.length,
+    at
   }
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export interface MoveOutcome {
   readonly ok: boolean
   /** True when the ride was already where it was asked to go: nothing was called. */
   readonly already?: boolean
+  /** Given back untouched: the companion was asked to stop before its turn. */
+  readonly unsent?: boolean
   readonly error?: string
   /** Every call made, in order, with its raw result — for the log. */
   readonly calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>
 }
 
-/**
- * Carry out one move, one step at a time (planMove), re-reading the client between steps: at most
- * select → take out → select → put in. After a double-click that is not the last, waits until the
- * client lists the ride elsewhere before going on, so a slow server never earns a second click.
- * Never passes null; the only object argument is a ride object just read from the client's list.
- */
-export async function moveRide(
-  client: BridgeClient,
-  uuid: string,
-  destination: number,
-  opts: { dryRun?: boolean; settleMs?: number; from?: number } = {}
-): Promise<MoveOutcome> {
-  const calls: Array<{ what: string; result: unknown }> = []
-  const selected = new Set<number>()
-  let loc = await locate(client, uuid)
-  for (let i = 0; i < 6; i++) {
-    const step = planMove(loc.where, destination, opts.from)
-    if (step.kind === 'done') return i === 0 ? { ok: true, already: true, calls } : { ok: true, calls }
-    if (step.kind === 'refuse') return { ok: false, error: step.reason, calls }
-    if (opts.dryRun) return { ok: true, calls: [{ what: `dry: next ${JSON.stringify(step)}`, result: null }] }
-
-    if (step.kind === 'select') {
-      if (selected.has(step.paddock))
-        return { ok: false, error: `paddock ${step.paddock} already selected once`, calls }
-      selected.add(step.paddock)
-      const r = await openPaddock(client, step.paddock, opts)
-      calls.push({ what: `open paddock ${step.paddock}`, result: r.result })
-      if (!r.ok) return { ok: false, error: `paddock ${step.paddock} did not open (open: ${r.open})`, calls }
-      loc = await locate(client, uuid)
-      if (loc.where.openIndex !== step.paddock)
-        return { ok: false, error: `paddock ${step.paddock} did not open (open: ${loc.where.openIndex})`, calls }
-      continue
-    }
-
-    const ride = loc.ride
-    const lineAddr = step.from === 'stable' ? loc.stableLine : loc.paddockLine
-    if (!ride || ride.line !== step.from || !lineAddr)
-      return { ok: false, error: `ride no longer in the ${step.from} list`, calls }
-    const d = ACTIONS.doubleClick
-    const r = await client.rpc({
-      cmd: 'call',
-      klass: d.klass,
-      method: d.method,
-      this: lineAddr,
-      argc: 1,
-      sig: d.sig,
-      args: [{ obj: ride.addr }]
-    })
-    calls.push({ what: `${d.method}(${uuid.slice(0, 8)}) on ${step.from}`, result: r })
-    if (r.ok !== true) return { ok: false, error: 'double-click call failed', calls }
-    // Wait until the client lists it on the other side before planning on. Right after a paddock
-    // switch the client has been seen to drop the ride from one list without adding it to the
-    // other until the lists reload: if it is in neither, reselect the open paddock once.
-    const other = step.from === 'stable' ? 'paddock' : 'stable'
-    let refreshed = false
-    let landed = false
-    for (let t = 0; t < 16 && !landed; t++) {
-      await sleep(500)
-      loc = await locate(client, uuid)
-      landed = loc.ride?.line === other
-      if (!landed && !loc.ride && t >= 5 && !refreshed && loc.where.openIndex !== undefined) {
-        refreshed = true
-        const rr = await openPaddock(client, loc.where.openIndex, opts)
-        calls.push({ what: `open paddock ${loc.where.openIndex} again to reload the lists`, result: rr.result })
-      }
-    }
-    if (!landed) return { ok: false, error: `double-clicked but never listed in the ${other}`, calls }
-  }
-  return { ok: false, error: 'too many steps', calls }
+export interface MoveAsk {
+  readonly uuid: string
+  /** 0 = stable, n = paddock n. */
+  readonly destination: number
+  /** The app's word for where the ride was, to open that paddock when it cannot be seen. */
+  readonly from?: number
 }
 
-/** Does a bridge read show the ride at `destination`? Undefined when the read cannot tell
- *  (the ride sits in a paddock that is not open). */
-export function rideIsAt(state: BridgeState, uuid: string, destination: number): boolean | undefined {
-  const r = state.rides.find((x) => x.uuid === uuid)
-  if (!r) return undefined
-  if (destination === 0) return r.location.kind === 'stable'
-  if (r.location.kind === 'paddock' && r.location.index !== undefined)
-    return r.location.index === destination
-  return r.location.kind === 'stable' ? false : undefined
+/**
+ * How many double-clicks go out before the lists are checked. Whether the game takes them back to
+ * back is not known (gauge clicks sent so failed on 2026-12-15), so it starts at two and doubles
+ * after `need` groups that all landed. A miss goes back to one click at a time, and to a slower way
+ * up, until a whole group at the cap lands.
+ */
+export interface ClickRamp {
+  readonly size: number
+  readonly need: number
+  readonly landed: number
+}
+export const CLICK_RAMP: ClickRamp = { size: 2, need: 1, landed: 0 }
+const CLICKS_MAX = 10
+export const rampAfter = (r: ClickRamp, sent: number, missed: number): ClickRamp => {
+  if (missed) return { size: 1, need: r.size > 1 ? Math.min(r.need * 5, 50) : r.need, landed: 0 }
+  if (sent < r.size) return r // a short group says nothing about this size
+  if (r.size === CLICKS_MAX) return { ...r, need: 1 }
+  return r.landed + 1 >= r.need
+    ? { size: Math.min(r.size * 2, CLICKS_MAX), need: r.need, landed: 0 }
+    : { ...r, landed: r.landed + 1 }
+}
+
+export interface MovesDone {
+  /** One per ask, in order. */
+  readonly outcomes: ReadonlyArray<MoveOutcome>
+  /** Clicks sent before each check. */
+  readonly groups: ReadonlyArray<number>
+  readonly opened: ReadonlyArray<{ readonly paddock: number; readonly ms: number; readonly seen: boolean }>
+  readonly ramp: ClickRamp
+}
+
+const PADDOCK_SLOTS = 10
+/** How long a double-clicked ride may take to show on the other side before it counts as missed. */
+const LAND_MS = 8000
+
+/**
+ * Carry out moves together: open a paddock once, click every ride that can go now, then read the
+ * lists until all of them show on the other side. Each ride goes step by step (planMove), on what
+ * the client shows after the last step, and is confirmed on its own.
+ *
+ * OnDoubleClick is a toggle, so a ride is clicked again only once its first click has had LAND_MS,
+ * the lists were loaded again, and they still show it where it started; and only once.
+ * Never passes null; the only object argument is a ride object just read from the client's list.
+ */
+export async function moveRides(
+  client: BridgeClient,
+  asks: ReadonlyArray<MoveAsk>,
+  opts: {
+    dryRun?: boolean
+    settleMs?: number
+    landMs?: number
+    ramp?: ClickRamp
+    /** Asked before every group of clicks: true sends no more. */
+    stopped?: () => boolean
+  } = {}
+): Promise<MovesDone> {
+  const settleMs = opts.settleMs ?? 800
+  const landMs = opts.landMs ?? LAND_MS
+  let ramp = opts.ramp ?? CLICK_RAMP
+  const groups: number[] = []
+  const opened: Array<{ paddock: number; ms: number; seen: boolean }> = []
+
+  interface Moving {
+    readonly ask: MoveAsk
+    readonly calls: Array<{ what: string; result: unknown }>
+    /** Paddocks opened for it: each one once. */
+    readonly selected: Set<number>
+    /** Clicks out of each list. */
+    readonly clicks: { stable: number; paddock: number }
+  }
+  const todo = new Map<string, Moving>(
+    asks.map((ask) => [ask.uuid, { ask, calls: [], selected: new Set(), clicks: { stable: 0, paddock: 0 } }])
+  )
+  const outcomes = new Map<string, MoveOutcome>()
+  const finish = (uuid: string, o: Omit<MoveOutcome, 'calls'>) => {
+    outcomes.set(uuid, { ...o, calls: todo.get(uuid)!.calls })
+    todo.delete(uuid)
+  }
+  /** Clicked into a paddock and never seen there: they may still land, so they hold their slot. */
+  let adrift = 0
+  /** Until then the open paddock's list may not be loaded yet, whatever it looked like. */
+  let settledAt = 0
+  const open = async (paddock: number) => {
+    const r = await openPaddock(client, paddock, { settleMs, rides: true })
+    opened.push({ paddock, ms: r.ms, seen: r.seen })
+    settledAt = Date.now() - r.ms + settleMs
+    return r
+  }
+  const find = () => locate(client, [...todo.keys()])
+
+  let herd = await find()
+
+  /** Double-click these rides out of `from`, and wait for each to show on the other side. */
+  const clickAndWait = async (rides: ReadonlyArray<string>, from: 'stable' | 'paddock') => {
+    const paddock = herd.openIndex
+    if (paddock === undefined) {
+      for (const uuid of rides) finish(uuid, { ok: false, error: 'the client says no paddock is open' })
+      return
+    }
+    const line = (from === 'stable' ? herd.stableLine : herd.paddockLine)!
+    const d = ACTIONS.doubleClick
+    const sent: string[] = []
+    for (const uuid of rides) {
+      // The player browsing the enclos: a click would put the ride in the one just opened.
+      if ((await openIndexOf(client)) !== paddock) break
+      const m = todo.get(uuid)!
+      const r = await client.rpc({
+        cmd: 'call',
+        klass: d.klass,
+        method: d.method,
+        this: line,
+        argc: 1,
+        sig: d.sig,
+        args: [{ obj: herd.at.get(uuid)!.addr }]
+      })
+      m.clicks[from]++
+      m.calls.push({ what: `${d.method}(${uuid.slice(0, 8)}) on ${from}`, result: r })
+      if (r.ok === true) sent.push(uuid)
+      else {
+        if (from === 'stable') adrift++
+        finish(uuid, { ok: false, error: 'double-click call failed' })
+      }
+    }
+    if (!sent.length) {
+      herd = await find()
+      return
+    }
+    groups.push(sent.length)
+    const other = from === 'stable' ? 'paddock' : 'stable'
+    const missing = () => sent.filter((u) => herd.at.get(u)?.line !== other)
+    const begun = Date.now()
+    let deadline = begun + landMs
+    let reloaded = false
+    // Right after a paddock switch the client has been seen to drop a ride from one list without
+    // adding it to the other until the lists reload: in neither for a while, open the paddock again.
+    const reload = async () => {
+      reloaded = true
+      const at = Date.now()
+      const r = await open(paddock)
+      for (const u of missing())
+        todo.get(u)!.calls.push({ what: `open paddock ${paddock} again to reload the lists`, result: r.result })
+      deadline += Date.now() - at
+    }
+    for (;;) {
+      await sleep(POLL_MS)
+      herd = await find().catch(() => herd) // a list changing under the read: the next one tells
+      const late = missing()
+      if (!late.length || Date.now() >= deadline) break
+      if (!reloaded && Date.now() - begun >= Math.min(3000, landMs / 2) && late.some((u) => !herd.at.has(u)))
+        await reload()
+    }
+    ramp = rampAfter(ramp, sent.length, missing().length)
+    if (missing().length) {
+      await reload()
+      herd = await find()
+    }
+    for (const uuid of missing()) {
+      const back = herd.at.get(uuid)?.line === from
+      if (back && todo.get(uuid)!.clicks[from] < 2) continue // one more try, alone
+      if (from === 'stable') adrift++
+      finish(uuid, { ok: false, error: `double-clicked but never listed in the ${other}` })
+    }
+  }
+
+  while (todo.size) {
+    const ready = { stable: [] as string[], paddock: [] as string[] }
+    const hidden: Array<{ uuid: string; paddock: number }> = []
+    const lost: Array<{ uuid: string; reason: string }> = []
+    for (const [uuid, m] of [...todo]) {
+      const line = herd.at.get(uuid)?.line
+      const where = {
+        inStable: line === 'stable',
+        inOpenPaddock: line === 'paddock',
+        ...(herd.openIndex ? { openIndex: herd.openIndex } : {})
+      }
+      const step = planMove(where, m.ask.destination, m.ask.from)
+      if (step.kind === 'done') finish(uuid, { ok: true, ...(m.calls.length ? {} : { already: true }) })
+      else if (step.kind === 'refuse') lost.push({ uuid, reason: step.reason })
+      else if (opts.dryRun) {
+        m.calls.push({ what: `dry: next ${JSON.stringify(step)}`, result: null })
+        finish(uuid, { ok: true })
+      } else if (step.kind === 'click') ready[step.from].push(uuid)
+      else hidden.push({ uuid, paddock: step.paddock })
+    }
+    if (lost.length) {
+      // Not listed where it should be, in a paddock taken as loaded early: look once more when it
+      // has had its full time.
+      if (Date.now() < settledAt) {
+        await sleep(settledAt - Date.now())
+        settledAt = 0
+        herd = await find()
+        continue
+      }
+      for (const l of lost) finish(l.uuid, { ok: false, error: l.reason })
+      continue
+    }
+    if (opts.stopped?.()) {
+      for (const uuid of [...todo.keys()]) finish(uuid, { ok: false, unsent: true, error: 'asked to stop' })
+      break
+    }
+    // Out before in: it frees the slots.
+    const from = ready.paddock.length ? 'paddock' : 'stable'
+    if (ready[from].length) {
+      const room = from === 'stable' ? PADDOCK_SLOTS - herd.inPaddock - adrift : ready[from].length
+      if (room <= 0)
+        for (const uuid of ready[from]) finish(uuid, { ok: false, error: `paddock ${herd.openIndex} is full` })
+      else await clickAndWait(ready[from].slice(0, Math.min(ramp.size, room)), from)
+      continue
+    }
+    if (!hidden.length) continue
+    const { paddock } = hidden[0]!
+    const waiting = hidden.filter((h) => h.paddock === paddock).map((h) => h.uuid)
+    const again = waiting.filter((u) => todo.get(u)!.selected.has(paddock))
+    if (again.length) {
+      for (const uuid of again) finish(uuid, { ok: false, error: `paddock ${paddock} already selected once` })
+      continue
+    }
+    const r = await open(paddock)
+    for (const uuid of waiting) {
+      const m = todo.get(uuid)!
+      m.selected.add(paddock)
+      m.calls.push({ what: `open paddock ${paddock}`, result: r.result })
+      if (!r.ok) finish(uuid, { ok: false, error: `paddock ${paddock} did not open (open: ${r.open})` })
+    }
+    adrift = 0
+    herd = await find()
+  }
+  return { outcomes: asks.map((a) => outcomes.get(a.uuid)!), groups, opened, ramp }
 }
 
 // ── bars ─────────────────────────────────────────────────────────────────────
@@ -804,21 +1032,21 @@ export async function setFocus(
   client: BridgeClient,
   paddock: number,
   want: ReadonlyArray<FuelKey>,
-  opts: { dryRun?: boolean; settleMs?: number; gapMs?: number } = {}
+  opts: { dryRun?: boolean; settleMs?: number; waitMs?: number } = {}
 ): Promise<MoveOutcome> {
   const calls: Array<{ what: string; result: unknown }> = []
-  let state = await readBridgeState(client)
-  if (state.openPaddock?.index !== paddock) {
+  let bars = await readOpenBars(client)
+  if (bars?.index !== paddock) {
     if (opts.dryRun)
       return { ok: true, calls: [{ what: `dry: select ${paddock}, then set ${want}`, result: null }] }
     const r = await openPaddock(client, paddock, opts)
     calls.push({ what: `open paddock ${paddock}`, result: r.result })
     if (!r.ok) return { ok: false, error: `paddock ${paddock} did not open (open: ${r.open})`, calls }
-    state = await readBridgeState(client)
-    if (state.openPaddock?.index !== paddock)
-      return { ok: false, error: `paddock ${paddock} did not open (open: ${state.openPaddock?.index})`, calls }
+    bars = await readOpenBars(client)
+    if (bars?.index !== paddock)
+      return { ok: false, error: `paddock ${paddock} did not open (open: ${bars?.index})`, calls }
   }
-  const clicks = planFocus(state.openPaddock?.checked ?? [], want)
+  const clicks = planFocus(bars.checked, want)
   if (!clicks.length) return { ok: true, already: true, calls }
   if (opts.dryRun) return { ok: true, calls: [{ what: `dry: click gauges ${clicks}`, result: null }] }
   // The handler dereferences PaddockInfo; never click without it.
@@ -829,7 +1057,7 @@ export async function setFocus(
   // back to back in ascending order (serenity+ on while endurance and maturité were still on),
   // none of three clicks took, three times running (2026-12-15); one at a time, off before on,
   // they all did. The client handles one gauge request at a time, and likely refuses a third bar.
-  const isOn = new Set((state.openPaddock?.checked ?? []).map((k) => k + 1))
+  const isOn = new Set(bars.checked.map((k) => k + 1))
   const ordered = [...clicks.filter((c) => isOn.has(c)), ...clicks.filter((c) => !isOn.has(c))]
   for (const gauge of ordered) {
     const now0 = await readOpenBars(client)
@@ -847,12 +1075,10 @@ export async function setFocus(
     })
     calls.push({ what: `${g.method}(${gauge})`, result: r })
     if (r.ok !== true) return { ok: false, error: `gauge ${gauge} click failed`, calls }
-    let seen = false
-    for (let t = 0; t < 15 && !seen; t++) {
-      await sleep(opts.gapMs ?? 1000)
+    const seen = await until(opts.waitMs ?? 15_000, async () => {
       const now = await readOpenBars(client)
-      seen = now?.index === paddock && JSON.stringify(now.checked) !== before
-    }
+      return now?.index === paddock && JSON.stringify(now.checked) !== before
+    })
     if (!seen) return { ok: false, error: `gauge ${gauge}: no change seen in the game`, calls }
   }
   return { ok: true, calls }
@@ -1020,7 +1246,7 @@ const ERROR = 3
 type Act = { readonly klass: string; readonly method: string; readonly sig: readonly string[] }
 
 /** One tab of the breeding window that takes two rides and answers with a result. */
-interface LabTab {
+interface LabTab<Result> {
   readonly name: string
   readonly klass: string
   readonly open: Act
@@ -1032,14 +1258,7 @@ interface LabTab {
   /** The state of a failed request, when the tab has one. */
   readonly error?: number
   /** Reads what the tab reports as the result, from its object. */
-  readonly result: (client: BridgeClient, tab: Json) => Promise<unknown>
-}
-
-export interface BreedOutcome extends MoveOutcome {
-  /** What the mating window reported as the result (raw field values), when it got one. */
-  readonly result?: ReadonlyArray<unknown>
-  /** What happened with the Animakina, when a sex was asked. */
-  readonly makina?: unknown
+  readonly result: (client: BridgeClient, tab: Json) => Promise<Result | undefined>
 }
 
 /** What the cloning window shows as its result: the ride the game kept. */
@@ -1052,10 +1271,6 @@ export interface CloneResult {
   readonly fertile: boolean
   readonly colourId: number
   readonly parentColourIds: ReadonlyArray<number>
-}
-
-export interface CloneOutcome extends MoveOutcome {
-  readonly result?: CloneResult
 }
 
 /**
@@ -1107,7 +1322,7 @@ const rideFacts = async (client: BridgeClient, addr: string): Promise<CloneResul
   }
 }
 
-const MATING_TAB: LabTab = {
+const MATING_TAB: LabTab<ReadonlyArray<unknown>> = {
   name: 'mating',
   klass: MATING.matingUi,
   open: MATING.openMating,
@@ -1116,10 +1331,13 @@ const MATING_TAB: LabTab = {
   reset: MATING.reset,
   done: DONE,
   error: ERROR,
-  result: async (_client, o) => MATING.results.map((k) => o[k])
+  result: async (_client, o) => {
+    const named = MATING.results.map((k) => o[k])
+    return named.some((v) => typeof v === 'string' && v) ? named : undefined
+  }
 }
 
-const CLONING_TAB: LabTab = {
+const CLONING_TAB: LabTab<CloneResult> = {
   name: 'cloning',
   klass: CLONING.cloningUi,
   open: CLONING.openCloning,
@@ -1141,7 +1359,13 @@ type LabPrepare = (ctx: {
   readonly replace: () => Promise<boolean>
   readonly call: LabCall
   readonly read: (addr: string) => Promise<Json>
-}) => Promise<{ readonly ok: boolean; readonly note?: unknown }>
+}) => Promise<Prepared>
+/** What a step left behind. `slots` of a refused one: `clean`, it never put a makina in, so the
+ *  preview still stands; `changed`, they must be emptied and filled again. */
+type Prepared =
+  | { readonly kind: 'equipped'; readonly note: unknown }
+  | { readonly kind: 'refused'; readonly slots: 'clean' | 'changed'; readonly note: unknown }
+const refused = (slots: 'clean' | 'changed', note: unknown): Prepared => ({ kind: 'refused', slots, note })
 
 /**
  * The Animakina: a makina item that lets the player choose the child's sex (Dofus 3, 2026-12-15).
@@ -1253,38 +1477,28 @@ const optimakinaStep =
   (ask?: OptimakinaAsk): LabPrepare =>
   async ({ client, self, call, read, replace }) => {
     const all = await readOptimakinas(client)
-    if (!all.length) return { ok: false, note: { optimakina: 'none in the inventory' } }
+    if (!all.length) return refused('clean', { optimakina: 'none in the inventory' })
     const choice = ask ? optimakinaStacks(all, ask) : { use: all }
     const stacks = choice.use
     if (!stacks.length)
-      return {
-        ok: false,
-        note: {
-          optimakina: choice.why ?? 'none in the inventory',
-          targetGen: ask?.targetGen ?? null,
-          ahead: ask?.ahead.length ?? 0,
-          stock: all.map((s) => ({ gen: s.gen, qty: s.qty }))
-        }
-      }
+      return refused('clean', {
+        optimakina: choice.why ?? 'none in the inventory',
+        targetGen: ask?.targetGen ?? null,
+        ahead: ask?.ahead.length ?? 0,
+        stock: all.map((s) => ({ gen: s.gen, qty: s.qty }))
+      })
     const tried: unknown[] = []
     for (const [i, stack] of stacks.entries()) {
-      if (i > 0 && !(await replace())) return { ok: false, note: { optimakina: 'pair refused after a try', tried } }
-      let o = await read(self)
-      for (let t = 0; t < 10 && o[ANIMAKINA.useful] !== false; t++) {
-        await sleep(300)
-        o = await read(self)
-      }
-      if (o[ANIMAKINA.useful] !== false) return { ok: false, note: { optimakina: 'preview not fresh', tried } }
-      if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return { ok: false, note: { optimakina: 'equip failed', tried } }
-      for (let t = 0; t < 12; t++) {
-        await sleep(500)
-        o = await read(self)
-        if (o[ANIMAKINA.useful] === true) break
-      }
-      if (o[ANIMAKINA.useful] === true) return { ok: true, note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried } }
+      if (i > 0 && !(await replace())) return refused('changed', { optimakina: 'pair refused after a try', tried })
+      if (!(await until(3000, async () => (await read(self))[ANIMAKINA.useful] === false)))
+        return refused('clean', { optimakina: 'preview not fresh', tried })
+      if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }])))
+        return refused('changed', { optimakina: 'equip failed', tried })
+      if (await until(6000, async () => (await read(self))[ANIMAKINA.useful] === true))
+        return { kind: 'equipped', note: { optimakina: stack.id, gen: stack.gen, left: stack.qty - 1, tried } }
       tried.push({ id: stack.id, gen: stack.gen })
     }
-    return { ok: false, note: { optimakina: 'refused by the game for this cross', tried } }
+    return refused('changed', { optimakina: 'refused by the game for this cross', tried })
   }
 
 /** The prepare step that equips an Animakina and sets the child's sex. */
@@ -1292,230 +1506,414 @@ const animakinaStep =
   (sex: 'M' | 'F'): LabPrepare =>
   async ({ client, self, call, read }) => {
     const stacks = await readAnimakinas(client)
-    if (!stacks.length) return { ok: false, note: { makina: 'none in the inventory' } }
+    if (!stacks.length) return refused('clean', { makina: 'none in the inventory' })
     const stack = stacks[0]!
-    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return { ok: false, note: { makina: 'equip failed' } }
+    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }]))) return refused('changed', { makina: 'equip failed' })
     // The server's preview decides whether the makina applies to this cross.
     let o: Json = {}
-    for (let t = 0; t < 16; t++) {
-      await sleep(500)
-      o = await read(self)
-      if (o[ANIMAKINA.canChoose] === true) break
-    }
-    if (o[ANIMAKINA.canChoose] !== true)
-      return { ok: false, note: { makina: 'refused by the game for this cross', useful: o[ANIMAKINA.useful] ?? null, item: stack.id } }
+    if (!(await until(8000, async () => (o = await read(self))[ANIMAKINA.canChoose] === true)))
+      return refused('changed', { makina: 'refused by the game for this cross', useful: o[ANIMAKINA.useful] ?? null, item: stack.id })
     // The sex switch: read from the live window, checked by type and name before any call.
     const raw = await client.rpc({ cmd: 'readmem', addr: `0x${(BigInt(self) + ANIMAKINA.switchOffset).toString(16)}`, len: 8 })
     const sw = typeof raw.hex === 'string' ? `0x${Buffer.from(raw.hex, 'hex').readBigUInt64LE().toString(16)}` : '0x0'
-    if (sw === '0x0') return { ok: false, note: { makina: 'no sex switch' } }
+    if (sw === '0x0') return refused('changed', { makina: 'no sex switch' })
     const swObj = await client.dump({ addr: sw }, 1, 1)
     if (swObj.$type !== ANIMAKINA.switchType || swObj.m_Name !== ANIMAKINA.switchName)
-      return { ok: false, note: { makina: `sex switch not found (${String(swObj.$type)} ${String(swObj.m_Name)})` } }
+      return refused('changed', { makina: `sex switch not found (${String(swObj.$type)} ${String(swObj.m_Name)})` })
     const want = sex === SWITCH_CHECKED_IS
     if (swObj[ANIMAKINA.checked] !== want && !(await call(ANIMAKINA.setChecked, sw, [want])))
-      return { ok: false, note: { makina: 'sex switch refused' } }
-    await sleep(300)
-    const after = await client.dump({ addr: sw }, 1, 1)
-    if (after[ANIMAKINA.checked] !== want) return { ok: false, note: { makina: 'sex switch did not move' } }
-    return { ok: true, note: { makina: stack.id, left: stack.qty - 1, sex, checked: want } }
+      return refused('changed', { makina: 'sex switch refused' })
+    if (!(await until(300, async () => (await client.dump({ addr: sw }, 1, 1))[ANIMAKINA.checked] === want)))
+      return refused('changed', { makina: 'sex switch did not move' })
+    return { kind: 'equipped', note: { makina: stack.id, left: stack.qty - 1, sex, checked: want } }
   }
 
-/**
- * Put two rides through one tab of the game's breeding window, as a player would: switch the open
- * window to that tab, put each ride in a slot, press Validate, wait for the result, then switch
- * back to the paddock that was open. Both rides must be in the stable (the client's own objects are
- * used, never an address it did not list). Refuses rather than presses Validate unless the tab
- * shows exactly these two rides in state Preview, so the game's own checks decide.
- */
-async function labRun(
-  client: BridgeClient,
-  tab: LabTab,
-  a: string,
-  b: string,
-  opts: { dryRun?: boolean; waitMs?: number; prepare?: LabPrepare | ReadonlyArray<LabPrepare> }
-): Promise<MoveOutcome & { result?: unknown; prepared?: unknown }> {
-  const calls: Array<{ what: string; result: unknown }> = []
-  if (a === b) return { ok: false, error: 'same ride twice', calls }
-  const la = await locate(client, a)
-  const lb = await locate(client, b)
-  if (la.ride?.line !== 'stable') return { ok: false, error: `${a.slice(0, 8)} is not in the stable`, calls }
-  if (lb.ride?.line !== 'stable') return { ok: false, error: `${b.slice(0, 8)} is not in the stable`, calls }
-  const back = la.where.openIndex ?? 1
-  if (opts.dryRun)
-    return { ok: true, calls: [{ what: `dry: ${tab.name} ${a.slice(0, 8)} × ${b.slice(0, 8)}`, result: null }] }
+/** Two rides to put through a tab, and the optional steps before Validate, tried in order until one
+ *  takes. */
+interface LabJob {
+  readonly a: string
+  readonly b: string
+  readonly prepare: ReadonlyArray<LabPrepare>
+}
 
-  const ui = await client.liveInstance(MATING.breedingUi)
-  const call = async (act: Act, self: string, args: unknown[]) => {
+/** How one cross or cloning of a session ended. Only `failed` and `unsent` may be asked again. */
+export type LabEnd<Seen, Result> = { readonly calls: MoveOutcome['calls']; readonly prepared?: unknown } & (
+  | { readonly state: 'landed'; readonly seen: Seen; readonly result?: Result }
+  /** Refused before Validate, or answered with an error by the game. */
+  | { readonly state: 'failed'; readonly error: string }
+  /** Validate was pressed and the game has not shown what came of it: it may have taken place. Only
+   *  what the game shows next can tell; `known` is what it listed before. */
+  | {
+      readonly state: 'unsure'
+      readonly error: string
+      readonly known: ReadonlySet<string>
+      readonly result?: Result
+    }
+  /** The session ended before its turn. */
+  | { readonly state: 'unsent' }
+)
+
+export interface LabOptions {
+  /** Longest wait for the tab's answer after Validate. */
+  readonly waitMs?: number
+  /** Longest wait for the stable to show the outcome, before the caller's own reads take over. */
+  readonly showMs?: number
+  /**
+   * Leave the tab open from one pair to the next. Each outcome must be read in the stable before the
+   * next pair goes in, and whether the client keeps PaddockUi and its stable line up to date while
+   * a lab tab is shown is not established. So with this on, a stable that does not show an outcome
+   * within TAB_READ_MS sends the session back to handing the window over between pairs. Off: always.
+   */
+  readonly keepTab?: boolean
+  readonly stopped?: () => boolean
+}
+
+/** With the tab kept open, how long the stable list gets to show the outcome behind it. */
+const TAB_READ_MS = 2000
+/** The server's preview has no sign of its own in the tab: Validate never goes out sooner than this
+ *  after the last ride went in, as before. */
+const PREVIEW_MS = 600
+
+/** Every ride the stable lists, by uuid, and the uuids the open paddock lists. */
+interface StableRead {
+  readonly stable: ReadonlyMap<string, Json>
+  readonly paddock: ReadonlyArray<string>
+}
+const readStable = async (client: BridgeClient): Promise<StableRead> => {
+  const ui = await client.dump({ addr: await client.liveInstance(LAYOUT.paddockUi) }, 1)
+  const rides = async (field: string) => {
+    const line = addrOf(ui[field])
+    if (!line) return []
+    const addrs = listItems((await client.dump({ addr: line }, 3))[LAYOUT.line.list])
+      .map(addrOf)
+      .filter((a): a is string => !!a)
+    return (await client.dumpMany(addrs, 1)).flatMap((o) => {
+      const uuid = o[LAYOUT.ride.uuid]
+      return typeof uuid === 'string' ? [[uuid, o] as const] : []
+    })
+  }
+  return {
+    stable: new Map(await rides(LAYOUT.ui.stable)),
+    paddock: (await rides(LAYOUT.ui.paddock)).map(([u]) => u)
+  }
+}
+
+/**
+ * Put pairs of rides through one tab of the game's breeding window, one after the other, as a player
+ * would: switch the window to that tab, put each ride in a slot, press Validate, wait for the
+ * result, read in the stable what came of it, go on to the next pair. The window goes back to the
+ * paddock that was open at the end, on an error and on a stop (and between pairs without `keepTab`).
+ *
+ * Crosses and clonings consume mounts, so:
+ *   - Validate is pressed once per pair, and only when the tab shows exactly these two rides in
+ *     state Preview: the game's own checks decide. Both rides are the client's own objects, listed
+ *     in the stable just before;
+ *   - the next pair waits until the stable showed the outcome of this one (`outcome`), so what is new
+ *     in the stable can only come from the pair just made;
+ *   - anything else than an outcome seen ends the session, and the pairs left are given back unsent.
+ * `onEnd` hears each end as it comes; false ends the session too.
+ */
+async function labSession<Seen, Result>(
+  client: BridgeClient,
+  tab: LabTab<Result>,
+  jobs: ReadonlyArray<LabJob>,
+  outcome: (job: LabJob, now: StableRead, known: ReadonlySet<string>, result?: Result) => Seen | undefined,
+  onEnd: (index: number, end: LabEnd<Seen, Result>) => Promise<boolean>,
+  opts: LabOptions
+): Promise<void> {
+  let calls: Array<{ what: string; result: unknown }> = []
+  const call: LabCall = async (act, self, args) => {
     const r = await client.rpc({ cmd: 'call', klass: act.klass, method: act.method, this: self, argc: args.length, sig: act.sig, args })
     calls.push({ what: `${act.method}(${args.map((x) => JSON.stringify(x)).join(', ')})`, result: r })
     return r.ok === true
   }
   const read = async (addr: string) => client.dump({ addr }, 1)
+  const ui = await client.liveInstance(MATING.breedingUi)
+  const back = (await openIndexOf(client)) ?? 1
+  const known = new Set<string>()
+  let keepTab = opts.keepTab === true
+  /** The window is on the tab (or was asked to be). */
+  let away = false
+  let self: string | undefined
 
-  try {
-    if (!(await call(tab.open, ui, []))) return { ok: false, error: `${tab.name} tab did not open`, calls }
-    let self: string | undefined
-    for (let t = 0; t < 20 && !self; t++) {
-      await sleep(500)
-      self = await labTabOf(client, tab.klass, ui)
-    }
-    if (!self) return { ok: false, error: `${tab.name} tab did not show`, calls }
+  /** Hand the window back on the paddock it showed, so reads and moves carry on. */
+  const handBack = async () => {
+    if (!away) return
+    self = undefined
+    await call(MATING.openPaddock, ui, [back]).catch(() => false)
+    await until(10_000, () => client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false))
+    away = false
+  }
 
+  /** Show the tab. `slow`: give it the time it always had before anything is put in. */
+  const showTab = async (slow: boolean): Promise<string> => {
+    away = true
+    if (!(await call(tab.open, ui, []))) throw new LabRefusal(`${tab.name} tab did not open`)
+    const begun = Date.now()
+    if (slow) await sleep(500)
+    let shown: string | undefined
+    await until(10_000, async () => {
+      shown = await labTabOf(client, tab.klass, ui)
+      if (!shown) return false
+      if (Date.now() - begun >= 500) return true
+      const slots = addrOf((await read(shown))[MATING.slots])
+      return !!slots && listItems(await client.dump({ addr: slots }, 2)).length >= 2
+    })
+    if (!shown) throw new LabRefusal(`${tab.name} tab did not show`)
     // Start from empty slots: a leftover (a finished result, a ride a player put there) is cleared
     // through the reset the tab's own button calls.
-    let o = await read(self)
-    if (o[MATING.awaiting] === true) return { ok: false, error: `the ${tab.name} window is still waiting for a result`, calls }
-    if (stateOf(o) !== 0) {
-      if (!(await call(tab.reset, self, [null]))) return { ok: false, error: `${tab.name} reset failed`, calls }
-      await sleep(500)
-      o = await read(self)
-      if (stateOf(o) !== 0) return { ok: false, error: `${tab.name} window not empty (state ${stateOf(o)})`, calls }
-    }
+    const o = await read(shown)
+    if (o[MATING.awaiting] === true) throw new LabRefusal(`the ${tab.name} window is still waiting for a result`)
+    if (stateOf(o) !== 0 || (await slotRides(client, o)).length) await empty(shown)
+    return shown
+  }
+  const empty = async (at: string) => {
+    if (!(await call(tab.reset, at, [null]))) throw new LabRefusal(`${tab.name} reset failed`)
+    let state: number | undefined
+    if (!(await until(500, async () => (state = stateOf(await read(at))) === 0)))
+      throw new LabRefusal(`${tab.name} window not empty (state ${state})`)
+  }
 
-    const aAddr = la.ride.addr
-    const bAddr = lb.ride.addr
-    const place = async (at: string): Promise<string | undefined> => {
-      if (!(await call(tab.setRide, at, [{ obj: aAddr }]))) return 'first ride refused'
-      await sleep(400)
-      if (!(await call(tab.setRide, at, [{ obj: bAddr }]))) return 'second ride refused'
-      await sleep(600)
-      o = await read(at)
-      return undefined
+  /** The two rides' objects as the stable lists them now. */
+  const find = async (job: LabJob): Promise<readonly [string, string]> => {
+    let absent: string | undefined
+    const at: string[] = []
+    // Right after the window is handed back the list may still be loading.
+    await until(2000, async () => {
+      const herd = await locate(client, [job.a, job.b])
+      absent = [job.a, job.b].find((u) => herd.at.get(u)?.line !== 'stable')
+      if (!absent) at.splice(0, 2, herd.at.get(job.a)!.addr, herd.at.get(job.b)!.addr)
+      return !absent
+    })
+    if (absent) throw new LabRefusal(`${absent.slice(0, 8)} is not in the stable`)
+    return [at[0]!, at[1]!]
+  }
+
+  /** Exactly these two rides in the slots, in state Preview, nothing awaited. */
+  const previews = async (o: Json, pair: readonly [string, string]) => {
+    const inSlots = await slotRides(client, o)
+    return (
+      stateOf(o) === PREVIEW &&
+      o[MATING.awaiting] !== true &&
+      inSlots.length === 2 &&
+      pair.every((p) => inSlots.includes(p))
+    )
+  }
+
+  /** One pair up to its result. Throws LabRefusal while Validate has not been pressed. */
+  const run = async (job: LabJob, progress: { pressed: boolean; prepared?: unknown }): Promise<Result | undefined> => {
+    if (job.a === job.b) throw new LabRefusal('same ride twice')
+    let pair = await find(job)
+    let at = self ?? (self = await showTab(false))
+    let placedAt = 0
+    /** Put the two rides in. False: the tab took nothing (state 0). */
+    const place = async (): Promise<boolean> => {
+      if (!(await call(tab.setRide, at, [{ obj: pair[0] }]))) throw new LabRefusal('first ride refused')
+      await until(400, async () => (await slotRides(client, await read(at))).includes(pair[0]))
+      if (!(await call(tab.setRide, at, [{ obj: pair[1] }]))) throw new LabRefusal('second ride refused')
+      placedAt = Date.now()
+      let o: Json = {}
+      const ok = await until(1000, async () => previews((o = await read(at)), pair))
+      if (!ok && stateOf(o) !== 0) throw new LabRefusal(`the game refused the pair (state ${stateOf(o)})`)
+      return ok
     }
-    const refused = await place(self)
-    if (refused) return { ok: false, error: refused, calls }
     // The first cross after a wave's moves finds the tab shown but not taking rides: both
     // TrySetRide calls return and the slots stay empty (state 0) — four runs in a row. Placing them
     // again after a pause did not help; what worked every time was the next attempt, which hands the
-    // window back to the paddock tab and opens this tab anew. So do that once, here. Nothing is in
-    // the slots, so it is safe.
-    if (stateOf(o) === 0) {
-      await call(MATING.openPaddock, ui, [back])
-      for (let t = 0; t < 20; t++) {
-        if (await client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false)) break
-        await sleep(500)
-      }
-      if (!(await call(tab.open, ui, []))) return { ok: false, error: `${tab.name} tab did not reopen`, calls }
-      self = undefined
-      for (let t = 0; t < 20 && !self; t++) {
-        await sleep(500)
-        self = await labTabOf(client, tab.klass, ui)
-      }
-      if (!self) return { ok: false, error: `${tab.name} tab did not show again`, calls }
-      o = await read(self)
-      if (stateOf(o) !== 0) return { ok: false, error: `${tab.name} window not empty after reopening (state ${stateOf(o)})`, calls }
-      const again = await place(self)
-      if (again) return { ok: false, error: again, calls }
-    }
-    const inSlots = await slotRides(client, o)
-    if (stateOf(o) !== PREVIEW || !inSlots.includes(la.ride.addr) || !inSlots.includes(lb.ride.addr)) {
-      await call(tab.reset, self, [null])
-      return { ok: false, error: `the game refused the pair (state ${stateOf(o)})`, calls }
+    // window back to the paddock tab and opens this tab anew. So do that once, here, at the pace it
+    // was seen to work. Nothing is in the slots, so it is safe.
+    if (!(await place())) {
+      await handBack()
+      pair = await find(job)
+      at = self = await showTab(true)
+      if (!(await place())) throw new LabRefusal('the game refused the pair (state 0)')
     }
 
-    // Optional steps before Validate (a makina, the child's sex), tried in order until one takes.
-    // A step the game refuses: the slots are reset and the two rides put back, so the next step —
-    // or the cross itself, without a makina — starts from a clean preview.
-    const at = self
-    let replaceError: string | undefined
+    /** Empty the slots and put the two rides back: a fresh preview, no makina. */
     const replace = async (): Promise<boolean> => {
-      if (!(await call(tab.reset, at, [null]))) return (replaceError = `${tab.name} reset failed`), false
-      await sleep(500)
-      if (!(await call(tab.setRide, at, [{ obj: aAddr }]))) return (replaceError = 'first ride refused'), false
-      await sleep(400)
-      if (!(await call(tab.setRide, at, [{ obj: bAddr }]))) return (replaceError = 'second ride refused'), false
-      await sleep(600)
-      o = await read(at)
-      const again = await slotRides(client, o)
-      if (stateOf(o) !== PREVIEW || !again.includes(aAddr) || !again.includes(bAddr)) {
-        await call(tab.reset, at, [null])
-        replaceError = `the game refused the pair (state ${stateOf(o)})`
-        return false
-      }
-      return true
+      await empty(at)
+      return place()
     }
-    const steps = opts.prepare ? (Array.isArray(opts.prepare) ? opts.prepare : [opts.prepare as LabPrepare]) : []
     const notes: unknown[] = []
-    for (const step of steps) {
+    for (const step of job.prepare) {
       const pr = await step({ client, self: at, call, read, replace })
       notes.push(pr.note)
-      if (pr.ok) break
-      if (!(await replace())) return { ok: false, error: replaceError ?? 'replace failed', calls, prepared: notes }
+      progress.prepared = notes.length === 1 ? notes[0] : notes
+      if (pr.kind === 'equipped') break
+      if (pr.slots === 'changed' && !(await replace())) throw new LabRefusal('the game refused the pair (state 0)')
     }
-    const prepared: unknown = steps.length === 0 ? undefined : notes.length === 1 ? notes[0] : notes
 
-    if (!(await call(tab.action, self, []))) return { ok: false, error: 'validate failed', calls }
-    const deadline = Date.now() + (opts.waitMs ?? 30_000)
+    await sleep(Math.max(0, placedAt + PREVIEW_MS - Date.now()))
+    const last = await read(at)
+    if (!(await previews(last, pair)))
+      throw new LabRefusal(`the ${tab.name} window no longer shows the pair (state ${stateOf(last)})`)
+    // From here on it may have taken place, whatever the call answers: a call that timed out still
+    // runs on the game's next frame.
+    progress.pressed = true
+    await call(tab.action, at, [])
     let state: number | undefined
-    do {
-      await sleep(1000)
-      o = await read(self)
-      state = stateOf(o)
-    } while (state !== tab.done && state !== tab.error && Date.now() < deadline)
-    const result = state === tab.done ? await tab.result(client, o).catch(() => undefined) : undefined
-    if (state !== tab.done)
-      return { ok: false, error: state === tab.error ? 'the game answered with an error' : 'no result in time', calls, prepared }
-    await call(tab.action, self, []) // done → the button resets the slots for the next pair
-    return { ok: true, calls, result, prepared }
-  } finally {
-    // Always hand the window back on the paddock it showed, so reads and moves carry on.
-    await call(MATING.openPaddock, ui, [back]).catch(() => false)
-    for (let t = 0; t < 20; t++) {
-      if (await client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false)) break
-      await sleep(500)
+    await until(opts.waitMs ?? 30_000, async () => {
+      state = stateOf(await read(at))
+      return state === tab.done || (tab.error !== undefined && state === tab.error)
+    })
+    if (state !== tab.done) {
+      if (state === tab.error) progress.pressed = false
+      throw new LabRefusal(state === tab.error ? 'the game answered with an error' : 'no result in time')
+    }
+    let result: Result | undefined
+    await until(500, async () => {
+      result = await read(at).then((x) => tab.result(client, x)).catch(() => undefined)
+      return result !== undefined
+    })
+    // Done: the slots are emptied for the next pair, through the reset and never the Validate button.
+    await empty(at).catch(() => {})
+    return result
+  }
+
+  const attempt = async (job: LabJob): Promise<LabEnd<Seen, Result>> => {
+    calls = []
+    const progress: { pressed: boolean; prepared?: unknown } = { pressed: false }
+    const end = () => ({ calls, ...(progress.prepared !== undefined ? { prepared: progress.prepared } : {}) })
+    let result: Result | undefined
+    try {
+      const now = await readStable(client)
+      for (const u of [...now.stable.keys(), ...now.paddock]) known.add(u)
+      result = await run(job, progress)
+      let seen: Seen | undefined
+      const shows = (ms: number) =>
+        until(ms, async () => {
+          const now = await readStable(client).catch(() => undefined)
+          seen = now && outcome(job, now, known, result)
+          return seen !== undefined
+        })
+      const readable = () => client.liveInstance(LAYOUT.paddockUi).then(() => true, () => false)
+      if (keepTab && !((await readable()) && (await shows(TAB_READ_MS)))) {
+        keepTab = false
+        calls.push({ what: `the stable does not show the outcome behind the ${tab.name} tab`, result: 'handing the window back between pairs' })
+      }
+      if (!keepTab) await handBack()
+      if (seen === undefined) await shows(opts.showMs ?? 8000)
+      if (seen !== undefined)
+        return { state: 'landed', seen, ...(result !== undefined ? { result } : {}), ...end() }
+      return { state: 'unsure', error: 'the stable does not show the outcome yet', known, ...(result !== undefined ? { result } : {}), ...end() }
+    } catch (err) {
+      const error = (err as Error).message
+      if (!progress.pressed) {
+        if (self) await call(tab.reset, self, [null]).catch(() => false)
+        return { state: 'failed', error, ...end() }
+      }
+      return { state: 'unsure', error, known, ...(result !== undefined ? { result } : {}), ...end() }
     }
   }
-}
 
-/** Breed two rides through the game's mating tab (see labRun). */
-export async function breedRides(
-  client: BridgeClient,
-  a: string,
-  b: string,
-  opts: { dryRun?: boolean; waitMs?: number; sex?: 'M' | 'F'; optimakina?: boolean | OptimakinaAsk } = {}
-): Promise<BreedOutcome> {
-  // An Optimakina first when allowed (only one makina per cross: +20% on the target generation
-  // beats picking the sex); the Animakina when none is left, none is owed to this cross, or the
-  // game refuses them all. `optimakina: true` tries every stack whatever the cross.
-  const prepare: LabPrepare[] = [
-    ...(opts.optimakina ? [optimakinaStep(opts.optimakina === true ? undefined : opts.optimakina)] : []),
-    ...(opts.sex ? [animakinaStep(opts.sex)] : [])
-  ]
-  const r = await labRun(client, MATING_TAB, a, b, {
-    ...(opts.dryRun ? { dryRun: true } : {}),
-    ...(opts.waitMs ? { waitMs: opts.waitMs } : {}),
-    ...(prepare.length ? { prepare } : {})
-  })
-  return {
-    ok: r.ok,
-    calls: r.calls,
-    ...(r.error ? { error: r.error } : {}),
-    ...(Array.isArray(r.result) ? { result: r.result } : {}),
-    ...(r.prepared !== undefined ? { makina: r.prepared } : {})
+  let going = true
+  try {
+    for (const [i, job] of jobs.entries()) {
+      going &&= !opts.stopped?.()
+      if (!going) {
+        await onEnd(i, { state: 'unsent', calls: [] })
+        continue
+      }
+      const end = await attempt(job)
+      // Handed back before anyone hears of a pair that did not go through.
+      if (end.state !== 'landed') await handBack()
+      going = (await onEnd(i, end)) && end.state === 'landed'
+    }
+  } finally {
+    await handBack()
   }
 }
 
-/**
- * Clone two stérile rides through the game's cloning tab (see labRun). The game keeps one ride —
- * under the same name, as a fertile one — and the other is gone; `result` is the ride it kept, as
- * the cloning window shows it.
- */
-export async function cloneRides(
-  client: BridgeClient,
-  a: string,
-  b: string,
-  opts: { dryRun?: boolean; waitMs?: number } = {}
-): Promise<CloneOutcome> {
-  const r = await labRun(client, CLONING_TAB, a, b, opts)
-  return { ok: r.ok, calls: r.calls, ...(r.error ? { error: r.error } : {}), ...(r.result ? { result: r.result as CloneResult } : {}) }
-}
+/** Why a pair did not go through. */
+class LabRefusal extends Error {}
+
+const uuidsIn = (result: ReadonlyArray<unknown> | undefined) =>
+  (result ?? []).filter((r): r is string => typeof r === 'string' && UUID.test(r))
 
 /**
- * Rides the stable lists that were not in `before`: the children of a breeding. Stable only: a
- * survey also lists the closed paddocks' rides, which a stable-and-open-paddock read never had.
+ * The children of one cross: the rides the stable lists that it did not list before. When the mating
+ * window named them, all of those must be there, and only those count. Undefined: not shown yet.
  */
-export const newRides = (state: BridgeState, before: ReadonlySet<string>) =>
-  state.rides.filter((r) => r.location.kind === 'stable' && !before.has(r.uuid)).map((r) => r.uuid)
+export const childrenOf = (
+  stable: ReadonlyArray<string>,
+  known: ReadonlySet<string>,
+  result?: ReadonlyArray<unknown>
+): string[] | undefined => {
+  const fresh = stable.filter((u) => !known.has(u))
+  const named = uuidsIn(result)
+  if (named.length && named.every((u) => fresh.includes(u))) return named
+  return fresh.length > 0 && fresh.length >= named.length ? fresh : undefined
+}
+
+export interface CrossAsk {
+  readonly a: string
+  readonly b: string
+  /** The child's sex to choose with an Animakina. */
+  readonly sex?: 'M' | 'F'
+  /** The backend's ranking of this cross for the Optimakina stock; true tries every stack. */
+  readonly optimakina?: boolean | OptimakinaAsk
+}
+export interface Child {
+  readonly uuid: string
+  readonly sex: 'M' | 'F'
+}
+export type CrossEnd = LabEnd<ReadonlyArray<Child>, ReadonlyArray<unknown>>
+
+/** Breed pairs of rides through the game's mating tab (see labSession). */
+export const breedPairs = (
+  client: BridgeClient,
+  asks: ReadonlyArray<CrossAsk>,
+  onEnd: (index: number, end: CrossEnd) => Promise<boolean>,
+  opts: LabOptions = {}
+): Promise<void> =>
+  labSession(
+    client,
+    MATING_TAB,
+    asks.map((x) => ({
+      a: x.a,
+      b: x.b,
+      // An Optimakina first when allowed (only one makina per cross: +20% on the target generation
+      // beats picking the sex); the Animakina when none is left, none is owed to this cross, or the
+      // game refuses them all.
+      prepare: [
+        ...(x.optimakina ? [optimakinaStep(x.optimakina === true ? undefined : x.optimakina)] : []),
+        ...(x.sex ? [animakinaStep(x.sex)] : [])
+      ]
+    })),
+    (_job, now, known, result) =>
+      childrenOf([...now.stable.keys()], known, result)?.map((uuid) => ({
+        uuid,
+        sex: enumV(now.stable.get(uuid)?.[LAYOUT.ride.sex]) === 1 ? ('F' as const) : ('M' as const)
+      })),
+    onEnd,
+    opts
+  )
+
+export type CloneEnd = LabEnd<{ readonly listed: ReadonlyArray<string> }, CloneResult>
+
+/**
+ * Clone pairs of stérile rides through the game's cloning tab (see labSession). The game keeps one
+ * ride — under the same name, as a fertile one — and the other is gone. Seen once the stable no
+ * longer lists both and lists the one kept (named by the window, else the input still there): a list
+ * still loading shows neither, which says nothing.
+ */
+export const clonePairs = (
+  client: BridgeClient,
+  asks: ReadonlyArray<{ readonly a: string; readonly b: string }>,
+  onEnd: (index: number, end: CloneEnd) => Promise<boolean>,
+  opts: LabOptions = {}
+): Promise<void> =>
+  labSession(
+    client,
+    CLONING_TAB,
+    asks.map(({ a, b }) => ({ a, b, prepare: [] })),
+    (job, now, _known, result) => {
+      const listed = [job.a, job.b].filter((u) => now.stable.has(u))
+      return listed.length < 2 && (result ? now.stable.has(result.uuid) : listed.length === 1) ? { listed } : undefined
+    },
+    onEnd,
+    opts
+  )
 
 // ── survey ───────────────────────────────────────────────────────────────────
 

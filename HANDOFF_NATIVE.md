@@ -573,8 +573,8 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   imm32 constants); unique or refuse.
 - **Never call the detector's other methods**: `Reset()` unsubscribes it (game restart needed);
   another enters the inactive state (popup to click away).
-- Companion: reset in a random 0.2–1 s pause before every game action (moves, bars, renames,
-  breeding, surveys, refuel) and every 5 min while idle; each call checks that both timers were
+- Companion: reset before a game action when the last one is a minute old (the timers run 20 and
+  30 min), and every 5 min while idle; each call checks that both timers were
   recreated. Any failure → no game action until restart (fail closed), reads go on.
 
 ### 4k. Purging rows that left the game (2026-12-15)
@@ -656,6 +656,26 @@ level 39; one wave ≈ 5 h. With the old planner, 143 of 200 runs froze for good
 - Web: the `📡 Live` tab (`web/src/components/LiveTab.tsx`, hash route `#/live`) polls it every
   2 s. Bars come from the game read (open + surveyed enclos) when present, else the DB.
   Breeding and cloning runs are in memory, so they show nothing after a backend restart.
+
+### 4p. Actions in groups (2026-12-22)
+
+Tested against a small fake game only (`test/fake-game.ts`), not yet live.
+
+- **Jobs**: a lease gives commands that go together (`jobOf`, `src/repo/queue.ts`): moves out of one
+  paddock, moves into one, crosses, clonings. The wave queues its moves paddock by paddock.
+- **Moves** (`moveRides`): open the paddock once, click 2 rides, then 4, 8, 10 while all land. A miss
+  goes back to 1 and the group grows again slower (`rampAfter`). `OnDoubleClick` is a toggle: a ride
+  is clicked a second time only after 8 s, with the lists loaded again and still showing it where it
+  was. In the log: `⇄ … clicks 2+4+4`.
+- **Crosses and clonings** (`labSession`, `breedPairs`, `clonePairs`; they replace `labRun`,
+  `breedRides`, `cloneRides`): up to 4 pairs that share no mount (`LAB_GROUP`). The next pair waits
+  until the stable shows what came of this one, so a child belongs to one cross only. Anything else
+  ends the session, and the later pairs come back as `expired`.
+- **`DD_KEEP_LAB_TAB=1`** keeps the tab open between pairs. Off by default: whether the client keeps
+  its stable list up to date behind the tab is not known. If it does not, the session goes back to
+  handing the window over by itself.
+- **No signal found**: the server's preview (600 ms kept between the last ride placed and Validate),
+  and a paddock whose list looks the same after a switch (800 ms kept).
 
 ## 4e. Engine changes, 2026-12-17
 

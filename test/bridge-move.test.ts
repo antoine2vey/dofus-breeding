@@ -1,6 +1,5 @@
 // The companion's move: pure planning + read-back, and the backend turning app moves of linked
 // mounts into queued game moves.
-import type { BridgeState } from '@dd/core'
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer, Option } from 'effect'
@@ -11,8 +10,7 @@ import {
   locate,
   planFocus,
   planMove,
-  readBridgeState,
-  rideIsAt
+  readBridgeState
 } from '../packages/live/src/bridge.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
@@ -50,37 +48,6 @@ describe('planMove', () => {
     expect(planMove({ ...stable, openIndex: 3 }, 2, 3)).toEqual({ kind: 'select', paddock: 2 })
     expect(planMove({ ...stable, openIndex: 2 }, 2, 3)).toEqual({ kind: 'click', from: 'stable' })
     expect(planMove(inPaddock(2), 2, 3)).toEqual({ kind: 'done' })
-  })
-})
-
-describe('rideIsAt', () => {
-  const state = (location: BridgeState['rides'][number]['location']): BridgeState => ({
-    rides: [
-      {
-        uuid: 'u',
-        name: 'x',
-        family: 'Dragodinde',
-        sex: 'F',
-        level: 1,
-        xp: 0,
-        serenity: 0,
-        colourId: 20,
-        parentColourIds: [],
-        gauges: [],
-        fertile: true,
-        location
-      }
-    ],
-    openPaddock: null,
-    paddocks: [],
-    readAt: 0
-  })
-  it('confirms, denies, or cannot tell', () => {
-    expect(rideIsAt(state({ kind: 'paddock', index: 1 }), 'u', 1)).toBe(true)
-    expect(rideIsAt(state({ kind: 'stable' }), 'u', 1)).toBe(false)
-    expect(rideIsAt(state({ kind: 'stable' }), 'u', 0)).toBe(true)
-    expect(rideIsAt(state({ kind: 'paddock' }), 'u', 1)).toBeUndefined()
-    expect(rideIsAt(state({ kind: 'stable' }), 'nope', 0)).toBeUndefined()
   })
 })
 
@@ -211,11 +178,10 @@ describe('locate', () => {
       '0xa': ride('old-ride')
     }
     const client = fake(objects)
-    expect((await locate(client, 'old-ride')).where.inOpenPaddock).toBe(true) // caches 0xa → old-ride
+    expect((await locate(client, ['old-ride'])).at.get('old-ride')?.line).toBe('paddock') // caches 0xa → old-ride
     objects['0xa'] = ride('new-ride') // the old ride left; the client reused its address
-    const found = await locate(client, 'new-ride')
-    expect(found.where.inOpenPaddock).toBe(true)
-    expect(found.ride?.addr).toBe('0xa')
+    const found = await locate(client, ['new-ride'])
+    expect(found.at.get('new-ride')).toEqual({ line: 'paddock', addr: '0xa' })
   })
 })
 
