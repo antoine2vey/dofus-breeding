@@ -152,6 +152,39 @@ it.effect('commands: enqueue dedupes, lease marks sent, ack closes', () =>
   )
 )
 
+it.effect('commands: one lease is one job, in the order queued', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const move = (uuid: string, destination: number, from: number) => ({
+        kind: 'move',
+        payload: { uuid, destination, from }
+      })
+      yield* repo.enqueueCommands('dragodinde', [
+        move('a', 0, 1),
+        move('b', 0, 1),
+        move('c', 0, 2),
+        { kind: 'focus', payload: { paddock: 1, bars: [] } },
+        move('d', 1, 0),
+        move('e', 1, 0),
+        move('f', 2, 0),
+        move('g', 3, 2),
+        move('h', 3, 2),
+        { kind: 'breed', payload: { a: 'm', b: 'n' } },
+        { kind: 'breed', payload: { a: 'o', b: 'p' } },
+        { kind: 'clone', payload: { a: 'q', b: 'r' } }
+      ])
+      const jobs: string[] = []
+      for (;;) {
+        const job = yield* repo.leaseCommands(10)
+        if (!job.length) break
+        jobs.push(job.map((c) => c.payload.uuid ?? c.payload.a ?? c.kind).join(' '))
+      }
+      expect(jobs).toEqual(['m o', 'q', 'a b', 'c', 'focus', 'd e', 'f', 'g', 'h'])
+    })
+  )
+)
+
 it.effect('tokens: create, resolve, revoke', () =>
   provide(
     Effect.gen(function* () {
