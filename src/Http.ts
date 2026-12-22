@@ -477,8 +477,8 @@ const router3 = router2.pipe(
       // Moves and bar changes the game has not confirmed yet (any age: a command stuck in the
       // queue must hold the wave rather than let it decide on what the DB only intends).
       const inFlight = open.filter((c) => c.kind === 'move' || c.kind === 'focus').length
-      // The same move or bar change failing again and again (3 times in 15 min) holds the wave
-      // instead of re-queueing it forever; it resumes once those failures age out.
+      // The same move or bar change failing again and again (3 times in 15 min) is not re-queued
+      // until those failures age out: its mount or enclos is skipped, the rest of the wave goes on.
       const recent = Date.now() - 15 * 60_000
       const failures = new Map<string, number>()
       for (const c of yield* repo.listCommands('failed'))

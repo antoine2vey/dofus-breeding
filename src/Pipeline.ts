@@ -11,7 +11,9 @@ import {
   assistantPlan,
   BRIDGE_CALIBRATION,
   type BridgeRide,
+  cheptelAccounting,
   type FuelKey,
+  genOf,
   type Species,
   type Wave,
   type WaveEnclos,
@@ -85,6 +87,59 @@ const context = (species: Species) =>
     return { repo, uid, enclos, herd, waveEnclos, mounts: toWaveMounts(uid, herd) }
   })
 
+/**
+ * Riders for a running wave, best first: féconde mounts in the étable that are not in the wave,
+ * then fertile ones (the parents of later waves, still at level 1 when they hatch), and the riders
+ * already in place. Only colours the plan still breeds from: first as many copies as it uses, then
+ * the spares (a lost cross needs one), highest generation first. A colour the plan never crosses
+ * again gains nothing from levels: every gen 10 (the Succès counts at birth), and the gen 4–8
+ * colours whose children are all made (2026-12-20: two gen 10s took XP slots in Enclos 5).
+ * They take the free slots (before love only an enclos no member uses) for the XP bar, so the
+ * crosses get higher-level parents (+0.15% target-generation odds per parent level). 2026-12-20:
+ * a 32-mount wave left Enclos 5 empty for its 3 h before love, with 62 level-1 fertiles waiting.
+ */
+export const riderCandidates = (
+  species: Species,
+  herd: ReadonlyArray<Mount>,
+  wave: Wave,
+  achievements: ReadonlyArray<string>
+): number[] => {
+  const members = new Set(wave.mountIds)
+  const acc = cheptelAccounting(species, {
+    mounts: herd.map((m) => ({ color: m.color, status: m.status, keeper: m.keeper, sex: m.sex })),
+    achievements,
+    targetGen: 10,
+    level: PARENT_LEVEL,
+    optima: false
+  })
+  const uses = (c: string) => Math.ceil(acc.plan.consumed[c] ?? 0)
+  const taken: Record<string, number> = {}
+  const riding = new Set(wave.riders ?? [])
+  const ranked = (status: Mount['status']) => {
+    const free = herd
+      .filter(
+        (m) =>
+          m.status === status &&
+          !m.keeper &&
+          !m.gone &&
+          !!m.gameUuid &&
+          !members.has(m.id) &&
+          (m.enclosId === null || riding.has(m.id)) &&
+          !!m.color &&
+          uses(m.color) > 0
+      )
+      .sort((a, b) => genOf(species, b.color) - genOf(species, a.color) || a.id - b.id)
+    const planned = free.filter((m) => {
+      if (uses(m.color) <= 0) return false
+      taken[m.color] = (taken[m.color] ?? 0) + 1
+      return taken[m.color]! <= uses(m.color)
+    })
+    const first = new Set(planned.map((m) => m.id))
+    return [...planned, ...free.filter((m) => !first.has(m.id))]
+  }
+  return [...ranked('feconde'), ...ranked('fertile')].map((m) => m.id)
+}
+
 /** The planner as the next wave sees it: the bound enclos empty, everything in them back in the
  *  étable, so its raise list (and the captures that fill what that list leaves) cover every slot. */
 export const wavePlan = (species: Species, opts: { targetGen?: number; level?: number } = {}) =>
@@ -143,14 +198,15 @@ export const stopWave = (species: Species) =>
  * One step of the running wave, applied: withdrawals first (they free the slots placements use),
  * then placements, then bars. Nothing runs without a wave, once a done wave has let go of its
  * enclos, while the last read left a mount unidentified (`unsure`), or while the game still has
- * wave commands to run (`inFlight`).
+ * wave commands to run (`inFlight`). A mount or enclos whose command keeps failing (`stuck`) is
+ * skipped, not the whole wave.
  */
 export const runWave = (
   species: Species,
   opts: { unsure?: boolean; now?: number; inFlight?: number; stuck?: ReadonlyArray<string> } = {}
 ) =>
   Effect.gen(function* () {
-    const { repo, uid, waveEnclos, mounts } = yield* context(species)
+    const { repo, uid, enclos, waveEnclos, mounts, herd } = yield* context(species)
     const wave: Wave | null = yield* repo.getWave(species)
     if (!wave) return null
     const key = `${uid}:${species}`
@@ -165,21 +221,54 @@ export const runWave = (
     // them). So nothing new is decided while the game still has wave commands to run.
     const hold = opts.inFlight
       ? `${opts.inFlight} game command(s) still running: holding`
-      : opts.stuck?.length
-        ? `failed 3 times in 15 min, holding: ${opts.stuck.join(' · ').slice(0, 300)}`
-        : undefined
+      : undefined
     if (hold) {
       const prev = lastStep.get(key)
       const waiting = hold
-      lastStep.set(key, prev ? { ...prev, moves: [], focus: [], waiting } : { wave, moves: [], focus: [], progress: [], waiting, log: [] })
+      lastStep.set(
+        key,
+        prev
+          ? { ...prev, moves: [], focus: [], waiting }
+          : { wave, moves: [], focus: [], progress: [], waiting, log: [] }
+      )
       return null
     }
-    const step = waveStep(wave, mounts, waveEnclos, opts.now ?? Date.now())
+    // Riders ride until the wave is done (waveStep decides where).
+    const riders =
+      wave.phase === 'love'
+        ? riderCandidates(species, herd, wave, yield* repo.getAchievements(species))
+        : undefined
+    // A move or bar change that failed 3 times in 15 min is not asked again until those failures
+    // age out, but only its mount or enclos waits: the rest of the wave goes on. (2026-12-20 the
+    // whole wave held 15 min on one mount removed by hand, and calm mounts kept their serenity−
+    // bar down to −3000 with nobody withdrawn.)
+    const { frozen, frozenPaddocks } = stuckTargets(opts.stuck ?? [], herd)
+    const step0 = waveStep(wave, mounts, waveEnclos, opts.now ?? Date.now(), {
+      ...(riders ? { riders } : {}),
+      frozen: [...frozen]
+    })
+    const paddockOf = new Map(enclos.map((e) => [e.id, Number(e.gameId)]))
+    const step: WaveStepResult = opts.stuck?.length
+      ? {
+          ...step0,
+          focus: step0.focus.filter((f) => !frozenPaddocks.has(paddockOf.get(f.enclosId) ?? -1)),
+          waiting: [
+            step0.waiting,
+            `failed 3 times in 15 min, skipped: ${opts.stuck.join(' · ').slice(0, 300)}`
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        }
+      : step0
     // A finished wave keeps stepping only to take its members out (one withdrawal may fail).
     if (wave.phase === 'done' && !step.moves.length && !step.focus.length) return null
-    const out = [...step.moves].sort((a, b) => (a.to === null ? 0 : 1) - (b.to === null ? 0 : 1))
-    for (const m of out) yield* repo.moveDrago(m.id, m.to)
+    // Withdrawals, then bar changes, then placements: a mount must never land in an enclos still
+    // running the bars of the mounts before it. 2026-12-21: at calm → build, 50 members went in
+    // under the riders' serenity bars for 6 min before endurance + maturité came on, and 12 were
+    // pushed out of the calm band.
+    for (const m of step.moves) if (m.to === null) yield* repo.moveDrago(m.id, null)
     for (const f of step.focus) yield* repo.patchEnclos(f.enclosId, { focus: [...f.bars] })
+    for (const m of step.moves) if (m.to !== null) yield* repo.moveDrago(m.id, m.to)
     if (JSON.stringify(step.wave) !== JSON.stringify(wave)) yield* repo.setWave(species, step.wave)
     lastStep.set(key, step)
     for (const l of step.log) yield* Effect.logInfo(`pipeline ${species}: ${l}`)
@@ -189,6 +278,35 @@ export const runWave = (
       )
     return step
   })
+
+/**
+ * What the repeated failures (`kind payload` keys, Http.ts) point at: the mounts whose moves fail
+ * (by game uuid) and the game paddocks whose bar changes fail.
+ */
+export const stuckTargets = (
+  stuck: ReadonlyArray<string>,
+  herd: ReadonlyArray<Pick<Mount, 'id' | 'gameUuid'>>
+): { frozen: Set<number>; frozenPaddocks: Set<number> } => {
+  const byUuid = new Map(herd.filter((m) => m.gameUuid).map((m) => [m.gameUuid, m.id]))
+  const frozen = new Set<number>()
+  const frozenPaddocks = new Set<number>()
+  for (const key of stuck) {
+    const at = key.indexOf(' ')
+    const kind = key.slice(0, at)
+    let payload: { uuid?: unknown; paddock?: unknown }
+    try {
+      payload = JSON.parse(key.slice(at + 1)) as typeof payload
+    } catch {
+      continue
+    }
+    if (kind === 'move' && typeof payload.uuid === 'string') {
+      const id = byUuid.get(payload.uuid)
+      if (id !== undefined) frozen.add(id)
+    } else if (kind === 'focus' && typeof payload.paddock === 'number')
+      frozenPaddocks.add(payload.paddock)
+  }
+  return { frozen, frozenPaddocks }
+}
 
 /** The wave and its last step, for the app. */
 export const waveStatus = (species: Species) =>

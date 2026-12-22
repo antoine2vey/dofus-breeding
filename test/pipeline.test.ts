@@ -11,7 +11,12 @@ import {
 
 const NOW = 1_000_000_000
 const M = 20000
-const mount = (id: number, stats: Partial<WaveMount['stats']>, enclosId: number | null = null, over: Partial<WaveMount> = {}): WaveMount => ({
+const mount = (
+  id: number,
+  stats: Partial<WaveMount['stats']>,
+  enclosId: number | null = null,
+  over: Partial<WaveMount> = {}
+): WaveMount => ({
   id,
   name: `m${id}`,
   linked: true,
@@ -22,19 +27,27 @@ const mount = (id: number, stats: Partial<WaveMount['stats']>, enclosId: number 
 })
 const pens = (n = 4, focus: WaveEnclos['focus'] = []): WaveEnclos[] =>
   Array.from({ length: n }, (_, i) => ({ id: i + 1, bound: true, focus }))
-const wave = (phase: Wave['phase'], ids: number[]): Wave => ({ phase, mountIds: ids, startedAt: 0, phaseAt: 0 })
+const wave = (phase: Wave['phase'], ids: number[]): Wave => ({
+  phase,
+  mountIds: ids,
+  startedAt: 0,
+  phaseAt: 0
+})
 
 describe('pipeline — what each phase needs', () => {
-  it('calm brings serenity into [−1500, −100] only for mounts still needing endurance or maturité', () => {
+  it('calm brings serenity into [−1500, −1] only for mounts still needing endurance or maturité', () => {
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: 0 })).toBe(true)
+    expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -1 })).toBe(false)
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -100 })).toBe(false)
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -1400 })).toBe(false)
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -2000 })).toBe(true) // maturité's edge
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -4277 })).toBe(true)
     expect(needsPhase('calm', { endurance: M, maturite: M, amour: 0, serenity: 500 })).toBe(false)
   })
-  it('warm wants serenity at +100 or more, and only while amour is short', () => {
+  it('warm wants serenity at +1 or more, and only while amour is short', () => {
     expect(needsPhase('warm', { endurance: M, maturite: M, amour: 0, serenity: -300 })).toBe(true)
+    expect(needsPhase('warm', { endurance: M, maturite: M, amour: 0, serenity: 0 })).toBe(true)
+    expect(needsPhase('warm', { endurance: M, maturite: M, amour: 0, serenity: 1 })).toBe(false)
     expect(needsPhase('warm', { endurance: M, maturite: M, amour: 0, serenity: 100 })).toBe(false)
     expect(needsPhase('warm', { endurance: M, maturite: M, amour: M, serenity: -300 })).toBe(false)
   })
@@ -42,18 +55,27 @@ describe('pipeline — what each phase needs', () => {
 
 describe('pipeline — a wave', () => {
   it('takes linked picks that still need something, one per slot', () => {
-    const picks = [mount(1, {}), mount(2, { endurance: M, maturite: M, amour: M }), mount(3, {}, null, { linked: false }), mount(4, {})]
+    const picks = [
+      mount(1, {}),
+      mount(2, { endurance: M, maturite: M, amour: M }),
+      mount(3, {}, null, { linked: false }),
+      mount(4, {})
+    ]
     expect(waveFrom(picks, pens(1), NOW).mountIds).toEqual([1, 4])
   })
 
   it('calm: down-movers go to a Slapper enclos, too-low ones to a Patter enclos', () => {
-    const ms = [mount(1, { serenity: 300 }), mount(2, { serenity: -4277 }), mount(3, { serenity: 50 })]
+    const ms = [
+      mount(1, { serenity: 300 }),
+      mount(2, { serenity: -4277 }),
+      mount(3, { serenity: 50 })
+    ]
     const r = waveStep(wave('calm', [1, 2, 3]), ms, pens(), NOW)
     const to = Object.fromEntries(r.moves.map((m) => [m.id, m.to]))
-    expect(to[1]).toBe(to[3])
-    expect(to[2]).not.toBe(to[1])
+    expect(new Set([to[1], to[2], to[3]]).size).toBe(3) // spread over the enclos
     const barsOf = Object.fromEntries(r.focus.map((f) => [f.enclosId, f.bars]))
     expect(barsOf[to[1] as number]).toEqual(['serenityMinus', 'xp'])
+    expect(barsOf[to[3] as number]).toEqual(['serenityMinus', 'xp'])
     expect(barsOf[to[2] as number]).toEqual(['serenityPlus', 'xp'])
   })
 
@@ -76,8 +98,9 @@ describe('pipeline — a wave', () => {
     const ms = [mount(1, { serenity: -150 }), mount(2, { serenity: -400 })]
     const r = waveStep(wave('calm', [1, 2]), ms, pens(), NOW)
     expect(r.wave.phase).toBe('build')
-    expect(r.moves.map((m) => m.to)).toEqual([1, 1])
+    expect(r.moves.map((m) => m.to)).toEqual([1, 2])
     expect(r.focus.find((f) => f.enclosId === 1)?.bars).toEqual(['endurance', 'maturite'])
+    expect(r.focus.find((f) => f.enclosId === 2)?.bars).toEqual(['endurance', 'maturite'])
   })
 
   it('skips phases nobody needs: maxed endurance and maturité go straight to warm', () => {
@@ -88,7 +111,12 @@ describe('pipeline — a wave', () => {
   })
 
   it('love: amour + XP; a full mount waits in place, and everyone comes out when the wave is done', () => {
-    const inLove = waveStep(wave('love', [1]), [mount(1, { endurance: M, maturite: M, serenity: 300 })], pens(), NOW)
+    const inLove = waveStep(
+      wave('love', [1]),
+      [mount(1, { endurance: M, maturite: M, serenity: 300 })],
+      pens(),
+      NOW
+    )
     expect(inLove.moves).toEqual([{ id: 1, to: 1, why: 'love' }])
     expect(inLove.focus.find((f) => f.enclosId === 1)?.bars).toEqual(['amour', 'xp'])
 
@@ -98,7 +126,12 @@ describe('pipeline — a wave', () => {
     expect(waiting.moves).toEqual([])
     expect(waiting.wave.phase).toBe('love')
 
-    const done = waveStep(wave('love', [1, 2]), [full, { ...half, stats: full.stats }], pens(4, ['amour', 'xp']), NOW)
+    const done = waveStep(
+      wave('love', [1, 2]),
+      [full, { ...half, stats: full.stats }],
+      pens(4, ['amour', 'xp']),
+      NOW
+    )
     expect(done.wave.phase).toBe('done')
     expect(done.moves).toEqual([
       { id: 1, to: null, why: 'wave done' },
@@ -108,14 +141,25 @@ describe('pipeline — a wave', () => {
   })
 
   it('build → warm → love in place: no withdrawal, only the bars change', () => {
-    const maxed = (id: number, serenity: number, amour = 0) => mount(id, { endurance: M, maturite: M, amour, serenity }, 1)
+    const maxed = (id: number, serenity: number, amour = 0) =>
+      mount(id, { endurance: M, maturite: M, amour, serenity }, 1)
     const half = mount(2, { endurance: 9000, maturite: M, serenity: -400 }, 1)
     // One maxed, one not: both stay, the enclos keeps endurance + maturité.
-    const b = waveStep(wave('build', [1, 2]), [maxed(1, -400), half], pens(1, ['endurance', 'maturite']), NOW)
+    const b = waveStep(
+      wave('build', [1, 2]),
+      [maxed(1, -400), half],
+      pens(1, ['endurance', 'maturite']),
+      NOW
+    )
     expect(b.moves).toEqual([])
     expect(b.focus).toEqual([])
     // Both maxed: warm starts where they stand, with serenity+.
-    const w = waveStep(wave('build', [1, 2]), [maxed(1, -400), maxed(2, -400)], pens(1, ['endurance', 'maturite']), NOW)
+    const w = waveStep(
+      wave('build', [1, 2]),
+      [maxed(1, -400), maxed(2, -400)],
+      pens(1, ['endurance', 'maturite']),
+      NOW
+    )
     expect(w.wave.phase).toBe('warm')
     expect(w.moves).toEqual([])
     expect(w.focus).toEqual([{ enclosId: 1, bars: ['serenityPlus', 'xp'] }])
@@ -134,24 +178,294 @@ describe('pipeline — a wave', () => {
 
   it('fills at most 10 per enclos and keeps the rest waiting in the étable', () => {
     const ms = Array.from({ length: 45 }, (_, i) => mount(i + 1, { serenity: 300 }))
-    const r = waveStep(wave('calm', ms.map((m) => m.id)), ms, pens(), NOW)
+    const r = waveStep(
+      wave(
+        'calm',
+        ms.map((m) => m.id)
+      ),
+      ms,
+      pens(),
+      NOW
+    )
     expect(r.moves).toHaveLength(40)
     for (const id of [1, 2, 3, 4]) expect(r.moves.filter((m) => m.to === id)).toHaveLength(10)
   })
 
   it('build: a mount whose serenity sits outside its window gets the bar that brings it back', () => {
-    expect(barsFor('build', { endurance: 140, maturite: 60, amour: 0, serenity: -2000 })).toEqual(['serenityPlus', 'xp'])
-    expect(barsFor('build', { endurance: 500, maturite: 500, amour: 0, serenity: 40 })).toEqual(['serenityMinus', 'xp'])
-    expect(barsFor('build', { endurance: 20000, maturite: 500, amour: 0, serenity: 40 })).toEqual(['endurance', 'maturite'])
-    expect(barsFor('love', { endurance: 20000, maturite: 20000, amour: 0, serenity: -5 })).toEqual(['serenityPlus', 'xp'])
+    expect(barsFor('build', { endurance: 140, maturite: 60, amour: 0, serenity: -2000 })).toEqual([
+      'serenityPlus',
+      'xp'
+    ])
+    expect(barsFor('build', { endurance: 500, maturite: 500, amour: 0, serenity: 40 })).toEqual([
+      'serenityMinus',
+      'xp'
+    ])
+    expect(barsFor('build', { endurance: 20000, maturite: 500, amour: 0, serenity: 40 })).toEqual([
+      'endurance',
+      'maturite'
+    ])
+    expect(barsFor('love', { endurance: 20000, maturite: 20000, amour: 0, serenity: -5 })).toEqual([
+      'serenityPlus',
+      'xp'
+    ])
 
     // In an enclos of build mounts it comes out, then takes a free enclos with the Patter.
     const stuck = mount(1, { endurance: 140, maturite: 60, serenity: -2000 }, 1)
     const others = [2, 3].map((id) => mount(id, { serenity: -500 }, 1))
-    const r = waveStep(wave('build', [1, 2, 3]), [stuck, ...others], pens(2, ['endurance', 'maturite']), NOW)
+    const r = waveStep(
+      wave('build', [1, 2, 3]),
+      [stuck, ...others],
+      pens(2, ['endurance', 'maturite']),
+      NOW
+    )
     expect(r.moves).toEqual([{ id: 1, to: null, why: 'wrong bars for it' }])
-    const next = waveStep(wave('build', [1, 2, 3]), [{ ...stuck, enclosId: null }, ...others], pens(2, ['endurance', 'maturite']), NOW)
+    const next = waveStep(
+      wave('build', [1, 2, 3]),
+      [{ ...stuck, enclosId: null }, ...others],
+      pens(2, ['endurance', 'maturite']),
+      NOW
+    )
     expect(next.moves).toEqual([{ id: 1, to: 2, why: 'build' }])
     expect(next.focus).toContainEqual({ enclosId: 2, bars: ['serenityPlus', 'xp'] })
+  })
+})
+
+describe('pipeline — riders in love', () => {
+  const lover = (id: number, enclosId: number | null, amour = 15000) =>
+    mount(id, { endurance: M, maturite: M, amour, serenity: 500 }, enclosId)
+  const feconde = (id: number) => mount(id, { endurance: M, maturite: M, amour: M, serenity: 500 })
+  const LOVE = ['amour', 'xp'] as const
+
+  it('free slots in love take riders, best first, without changing the bars', () => {
+    const ms = [lover(1, 1), lover(2, 1), feconde(10), feconde(11)]
+    const r = waveStep(wave('love', [1, 2]), ms, pens(1, [...LOVE]), NOW, { riders: [11, 10] })
+    expect(r.moves).toEqual([
+      { id: 11, to: 1, why: 'rider: XP during love' },
+      { id: 10, to: 1, why: 'rider: XP during love' }
+    ])
+    expect(r.wave.riders).toEqual([11, 10])
+    expect(r.focus).toEqual([])
+  })
+
+  it('only as many riders as there are free slots', () => {
+    const members = Array.from({ length: 9 }, (_, i) => lover(i + 1, 1))
+    const r = waveStep(
+      wave(
+        'love',
+        members.map((m) => m.id)
+      ),
+      [...members, feconde(10), feconde(11)],
+      pens(1, [...LOVE]),
+      NOW,
+      { riders: [10, 11] }
+    )
+    expect(r.moves.map((m) => m.id)).toEqual([10])
+  })
+
+  it("before love, no rider beside the members (their bars aren't for it), nor while a member waits", () => {
+    const warm = waveStep(
+      wave('warm', [1]),
+      [mount(1, { endurance: M, maturite: M, serenity: -50 }, 1), feconde(10)],
+      pens(1),
+      NOW,
+      { riders: [10] }
+    )
+    expect(warm.moves.some((m) => m.id === 10)).toBe(false)
+    const members = Array.from({ length: 10 }, (_, i) => lover(i + 1, i < 9 ? 1 : null))
+    const full = waveStep(
+      wave(
+        'love',
+        members.map((m) => m.id)
+      ),
+      [...members, feconde(10 + 1)],
+      pens(1, [...LOVE]),
+      NOW,
+      { riders: [11] }
+    )
+    expect(full.moves.some((m) => m.id === 11)).toBe(false)
+  })
+
+  it("riders go on into an empty enclos once the members' enclos are full, with XP alone", () => {
+    const members = Array.from({ length: 10 }, (_, i) => lover(i + 1, 1))
+    const r = waveStep(
+      wave(
+        'love',
+        members.map((m) => m.id)
+      ),
+      [...members, feconde(11), feconde(12)],
+      [...pens(1, [...LOVE]), { id: 2, bound: true, focus: [] }],
+      NOW,
+      { riders: [11, 12] }
+    )
+    expect(r.moves).toEqual([
+      { id: 11, to: 2, why: 'rider: XP during love' },
+      { id: 12, to: 2, why: 'rider: XP during love' }
+    ])
+    expect(r.focus).toEqual([{ enclosId: 2, bars: ['xp'] }])
+  })
+
+  it('before love there are no riders: one in an enclos comes out, none goes in', () => {
+    // 2026-12-21: every enclos is the wave's and runs in step with the others (Enclos 5 too).
+    const w: Wave = { ...wave('build', [1]), riders: [10] }
+    const r = waveStep(
+      w,
+      [mount(1, { serenity: -500 }, 1), mount(10, { serenity: 0 }, 2), mount(11, { serenity: 0 })],
+      [
+        { id: 1, bound: true, focus: ['endurance', 'maturite'] },
+        { id: 2, bound: true, focus: ['xp'] }
+      ],
+      NOW,
+      { riders: [10, 11] }
+    )
+    expect(r.moves).toEqual([{ id: 10, to: null, why: 'rider: only during love' }])
+    expect(r.focus).toEqual([{ enclosId: 2, bars: [] }])
+  })
+
+  it('members spread over every enclos running their bars, least filled first', () => {
+    const ms = [
+      ...Array.from({ length: 3 }, (_, i) => mount(i + 1, { serenity: -500 }, 1)),
+      ...Array.from({ length: 4 }, (_, i) => mount(i + 4, { serenity: -500 }))
+    ]
+    const r = waveStep(
+      wave(
+        'build',
+        ms.map((m) => m.id)
+      ),
+      ms,
+      pens(3, ['endurance', 'maturite']),
+      NOW
+    )
+    expect(r.moves.map((m) => m.to)).toEqual([2, 3, 2, 3])
+  })
+
+  it('a rider gives its slot back as soon as a member needs the room', () => {
+    const members = Array.from({ length: 11 }, (_, i) =>
+      mount(i + 1, { serenity: -500 }, i < 10 ? 1 : null)
+    )
+    const w: Wave = {
+      ...wave(
+        'build',
+        members.map((m) => m.id)
+      ),
+      riders: [20]
+    }
+    const r = waveStep(
+      w,
+      [...members, mount(20, { serenity: 0 }, 2)],
+      [
+        { id: 1, bound: true, focus: ['endurance', 'maturite'] },
+        { id: 2, bound: true, focus: ['xp'] }
+      ],
+      NOW
+    )
+    expect(r.moves).toContainEqual({ id: 11, to: 2, why: 'build' })
+    expect(r.moves).toContainEqual({ id: 20, to: null, why: 'rider: only during love' })
+    expect(r.focus).toEqual([{ enclosId: 2, bars: ['endurance', 'maturite'] }])
+  })
+
+  it('a rider stays during love, keeps the XP bar once its enclos is done, and leaves with the wave', () => {
+    const rider = { ...feconde(10), enclosId: 2 }
+    const w: Wave = { ...wave('love', [1, 2]), riders: [10] }
+    // Enclos 2 holds a member done with love and the rider: the XP bar stays on there.
+    const r = waveStep(w, [lover(1, 1), lover(2, 2, M), rider], pens(2, [...LOVE]), NOW)
+    expect(r.moves).toEqual([])
+    expect(r.focus).toEqual([{ enclosId: 2, bars: ['xp'] }])
+    // Love done: members and rider all come out.
+    const done = waveStep(w, [lover(1, 1, M), lover(2, 2, M), rider], pens(2, [...LOVE]), NOW)
+    expect(done.wave.phase).toBe('done')
+    expect(done.moves.map((m) => m.id).sort()).toEqual([1, 10, 2].sort())
+    expect(done.wave.riders).toEqual([10])
+    const after = waveStep(
+      done.wave,
+      [lover(1, null, M), lover(2, null, M), { ...rider, enclosId: null }],
+      pens(2),
+      NOW
+    )
+    expect(after.wave.riders).toBeUndefined()
+  })
+})
+
+describe('pipeline — a serenity fix with every enclos on the phase bars', () => {
+  // 2026-12-21: 12 build members pushed out of the band waited in the étable for good.
+  const BUILD = ['endurance', 'maturite'] as const
+  const builder = (id: number, enclosId: number | null, serenity = -800) =>
+    mount(id, { serenity }, enclosId)
+
+  it('clears the enclos with the fewest members needing the phase, for the fix', () => {
+    const ms = [
+      ...Array.from({ length: 10 }, (_, i) => builder(i + 1, 1)),
+      ...Array.from({ length: 4 }, (_, i) => builder(i + 11, 2)),
+      builder(20, null, -2200),
+      builder(21, null, -2100)
+    ]
+    const r = waveStep(
+      wave(
+        'build',
+        ms.map((m) => m.id)
+      ),
+      ms,
+      pens(2, [...BUILD]),
+      NOW
+    )
+    expect(r.moves).toEqual([
+      ...[11, 12, 13, 14].map((id) => ({ id, to: null, why: 'room for serenityPlus+xp' })),
+      { id: 20, to: 2, why: 'build' },
+      { id: 21, to: 2, why: 'build' }
+    ])
+    expect(r.focus).toEqual([{ enclosId: 2, bars: ['serenityPlus', 'xp'] }])
+  })
+
+  it("never clears an enclos for members waiting on the phase's own bars", () => {
+    const ms = [
+      ...Array.from({ length: 10 }, (_, i) => builder(i + 1, 1)),
+      mount(11, { serenity: -2200 }, 2),
+      builder(12, null)
+    ]
+    const r = waveStep(
+      wave(
+        'build',
+        ms.map((m) => m.id)
+      ),
+      ms,
+      [
+        { id: 1, bound: true, focus: [...BUILD] },
+        { id: 2, bound: true, focus: ['serenityPlus', 'xp'] }
+      ],
+      NOW
+    )
+    expect(r.moves).toEqual([])
+    expect(r.focus).toEqual([])
+  })
+})
+
+describe('pipeline — a mount the game keeps failing to move', () => {
+  it('is skipped while the rest of the wave goes on: others withdrawn, bars switched', () => {
+    // 2026-12-20: one calm member (5) could not be moved; the others had overshot below −1500.
+    const ms = [
+      mount(1, { serenity: -3000 }, 1),
+      mount(2, { serenity: -2900 }, 1),
+      mount(3, { serenity: -400 }, 1),
+      mount(5, { serenity: 1000 }, 2)
+    ]
+    const w = wave('calm', [1, 2, 3, 5])
+    const r = waveStep(w, ms, pens(2, ['serenityMinus', 'xp']), NOW, { frozen: [5] })
+    expect(r.moves).toEqual([{ id: 3, to: null, why: 'calm reached' }])
+    const barsOf = Object.fromEntries(r.focus.map((f) => [f.enclosId, f.bars]))
+    expect(barsOf[1]).toEqual(['serenityPlus', 'xp'])
+    expect(r.wave.phase).toBe('calm')
+  })
+
+  it('is never placed, nor withdrawn, nor taken as a rider, and still fills its slot', () => {
+    const ms = [mount(1, { serenity: 300 }), mount(2, { serenity: 300 }, 3)]
+    const r = waveStep(wave('calm', [1]), ms, pens(3), NOW, { frozen: [1, 2] })
+    expect(r.moves).toEqual([])
+    const love = waveStep(
+      wave('love', [1]),
+      [mount(1, { endurance: M, maturite: M, serenity: 500 }, 1), mount(9, {})],
+      pens(1, ['amour', 'xp']),
+      NOW,
+      { riders: [9], frozen: [9] }
+    )
+    expect(love.moves).toEqual([])
   })
 })
