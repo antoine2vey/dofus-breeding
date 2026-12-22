@@ -156,6 +156,8 @@ export interface LiveState {
   /** Engine-side expected name per UUID (naming convention), for the rename deviation check. */
   readonly expectedNames: Readonly<Record<string, string>>
   readonly calibration?: LiveCalibration
+  /** Uuids the game gave to the children of our own crosses: always new mounts, never a re-issue. */
+  readonly born?: ReadonlySet<string>
 }
 
 export type Patch =
@@ -359,6 +361,10 @@ export function reconcile(
    *   endurance, maturité and amour do not move while the game is closed, so a raised mount is
    *   never swapped with an unraised twin (2026-12-17: five built captures were swapped with five
    *   from the étable after a restart, and the wave pulled them out of their enclos).
+   * - a child of our own cross (state.born) is new whatever it looks like, and a partial read never
+   *   gives away the row of a mount in an enclos it does not show (2026-12-22: crosses now go on
+   *   while the enclos are full; 3 newborns of 22 took the row of a level 1 twin being raised, which
+   *   sent the groups of two enclos back to calm).
    * Only an unknown uuid with no candidate left is inserted.
    */
   const relinkPlan = new Map<string, LiveMount>()
@@ -371,7 +377,7 @@ export function reconcile(
       `${name}\u0000${colour}\u0000${sex}`
     const fresh = new Map<string, Array<{ m: ObservedMount }>>()
     for (const m of observed) {
-      if (byUuid.has(m.uuid)) continue
+      if (byUuid.has(m.uuid) || state.born?.has(m.uuid)) continue
       const { colour } = resolveColor(species, m.colourId, m.parentColourIds, m.name, idToName)
       if (!colour) continue
       const k = twinKey(m.name, colour, m.sex)
@@ -383,6 +389,11 @@ export function reconcile(
       const key = twinKey(k.name, k.colour, k.sex)
       if (fresh.has(key)) olds.set(key, [...(olds.get(key) ?? []), k])
     }
+    const shown = new Set(observed.map((m) => String(m.enclosIndex ?? '')))
+    const outOfSight = (o: LiveMount) =>
+      !complete &&
+      o.enclosId !== null &&
+      !shown.has(state.enclos.find((e) => e.id === o.enclosId)?.gameId ?? '?')
     const known = (n: number | null | undefined): n is number => typeof n === 'number'
     const rank = (a: { level?: number | null | undefined; xp?: number | null | undefined }) =>
       (known(a.level) ? a.level : -1) * 1e12 + (known(a.xp) ? a.xp : -1)
@@ -405,7 +416,7 @@ export function reconcile(
         )
         // Twins: the one whose gauges match, when exactly one does.
         const twin = same.length > 1 ? same.filter((o) => gaugeGap(m, o) === 0) : same
-        if (twin.length === 1) {
+        if (twin.length === 1 && !outOfSight(twin[0]!)) {
           relinkPlan.set(m.uuid, twin[0])
           left = left.filter((o) => o !== twin[0])
         } else rest.push(m)

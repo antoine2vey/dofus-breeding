@@ -194,6 +194,29 @@ it.effect('commands: one lease is one job, in the order queued', () =>
   )
 )
 
+it.effect('commands: a move that is done puts its mount there, with no read showing it', () =>
+  provide(
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const pen = Option.getOrThrow(yield* repo.createEnclosForGameId('2'))
+      const { id } = Option.getOrThrow(yield* repo.addDrago({ color: 'Amande', sex: 'F' }))
+      yield* repo.linkMountUuid(id, 'u-1')
+      const where = Effect.map(repo.herd, (h) => h.find((m) => m.id === id)?.enclosId)
+      const moved = (destination: number, state: 'done' | 'failed') =>
+        Effect.gen(function* () {
+          const [cmd] = yield* repo.enqueueCommands('dragodinde', [
+            { kind: 'move', payload: { uuid: 'u-1', destination } }
+          ])
+          yield* repo.ackCommand(cmd!, state)
+          return yield* where
+        })
+      expect(yield* moved(2, 'failed')).toBeNull()
+      expect(yield* moved(2, 'done')).toBe(pen)
+      expect(yield* moved(0, 'done')).toBeNull()
+    })
+  )
+)
+
 it.effect('tokens: create, resolve, revoke', () =>
   provide(
     Effect.gen(function* () {

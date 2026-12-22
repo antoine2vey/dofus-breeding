@@ -80,11 +80,24 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
       return leased
     })
 
+  /** Settle a command. A move that is done puts its mount where it went: the companion saw it there,
+   *  and the next reads may not show that enclos. */
   const ackCommand = (id: number, state: 'done' | 'failed', error?: string, result?: unknown) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
       const res = result === undefined ? null : JSON.stringify(result)
       yield* sql`UPDATE live_command SET state = ${state}, acked_at = ${Date.now()}, last_error = ${error ?? null}, result = ${res} WHERE id = ${id} AND user_id = ${uid}`
+      if (state !== 'done') return
+      const [c] = yield* sql<{ payload: string }>`
+        SELECT payload FROM live_command WHERE id = ${id} AND user_id = ${uid} AND kind = 'move'
+      `
+      if (!c) return
+      const { uuid, destination } = JSON.parse(c.payload) as { uuid: string; destination: number }
+      const [to] = yield* sql<{ id: number }>`
+        SELECT id FROM enclos WHERE user_id = ${uid} AND game_id = ${String(destination)}
+      `
+      if (destination === 0 || to)
+        yield* sql`UPDATE mount SET enclos_id = ${to?.id ?? null} WHERE user_id = ${uid} AND game_uuid = ${uuid}`
     })
 
   /**

@@ -364,3 +364,40 @@ describe('reconcile — moves, fuel, focus', () => {
     ])
   })
 })
+
+describe('reconcile — newborns while enclos are full', () => {
+  // 2026-12-22: a read without the closed enclos, and a newborn like a level 1 mount in one of them.
+  const raised = mount({ enclosId: 7, name: '', level: 1, xp: 0 })
+  const twin = (over: Record<string, unknown> = {}) =>
+    observed({ uuid: 'newborn', name: '', level: 1, xp: 0, enclosIndex: null, ...over })
+  const partial = (mounts: ReturnType<typeof observed>[]): LiveEvent => ({
+    ...(snap(mounts) as Extract<LiveEvent, { kind: 'snapshot' }>),
+    partial: true
+  })
+  const run = (s: LiveState, e: LiveEvent) => {
+    const r = reconcile(s, 'dragodinde', e, 1, idToName)
+    return { kinds: r.patches.map((p) => p.kind), unmatched: r.unmatched.map((u) => u.uuid) }
+  }
+
+  it('a child of our own cross is a new row at once', () => {
+    const s = state({ mounts: [raised], born: new Set(['newborn']) })
+    const { kinds, unmatched } = run(s, partial([twin()]))
+    expect(kinds).toContain('insert')
+    expect(kinds).not.toContain('relink')
+    expect(unmatched).toEqual([])
+  })
+
+  it('an unknown ride waits while its only match may sit in an enclos not shown', () => {
+    const { kinds, unmatched } = run(state({ mounts: [raised] }), partial([twin()]))
+    expect(kinds).not.toContain('relink')
+    expect(unmatched).toEqual(['newborn'])
+  })
+
+  it('a re-issued uuid still pairs in the étable, in the enclos shown and in a whole read', () => {
+    const inStable = state({ mounts: [{ ...raised, enclosId: null }] })
+    expect(run(inStable, partial([twin()])).kinds).toContain('relink')
+    const s = state({ mounts: [raised] })
+    expect(run(s, partial([twin({ enclosIndex: 2 })])).kinds).toContain('relink')
+    expect(run(s, snap([twin()])).kinds).toContain('relink')
+  })
+})

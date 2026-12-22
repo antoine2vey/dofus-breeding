@@ -100,9 +100,23 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
           grandparents: m.grandparents
         })
       }
+      const crosses = yield* sql<{ result: string }>`
+        SELECT result FROM live_command
+        WHERE user_id = ${uid} AND kind = 'breed' AND state = 'done' AND result IS NOT NULL
+          AND acked_at >= ${Date.now() - 86_400_000}
+      `
+      const born = new Set(
+        crosses.flatMap((r) => {
+          const children = (JSON.parse(r.result) as { children?: unknown }).children
+          return Array.isArray(children)
+            ? children.filter((c): c is string => typeof c === 'string')
+            : []
+        })
+      )
       const state: LiveState = {
         mounts,
         enclos,
+        born,
         achievements: ach.map((a) => ({ species: normalizeSpecies(a.species), colour: a.color })),
         expectedNames
       }

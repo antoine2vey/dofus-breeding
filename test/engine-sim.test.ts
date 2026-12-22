@@ -37,6 +37,9 @@ class Game {
   log: string[] = []
   /** The crosses and clonings leased together, as their mounts' uuids. */
   sessions: string[][] = []
+  /** Which row each mount had first, and the other way round. */
+  rows = new Map<string, number>()
+  owners = new Map<number, string>()
   n = 0
   constructor(readonly pens: number) {
     for (let i = 1; i <= pens; i++) this.bars.set(i, [])
@@ -45,7 +48,7 @@ class Game {
     const n = ++this.n
     const r: Ride = {
       uuid: `ride-${n}`,
-      name: `m${n}`,
+      name: '', // as the game names a newborn: only colour, sex and gauges tell them apart
       sex: 'F',
       colourId: 0,
       parents: [],
@@ -70,7 +73,8 @@ class Game {
       }
     }
   }
-  read(): BridgeState {
+  /** `whole` false: the quick read, which shows the étable and the open paddock only. */
+  read(whole = true): BridgeState {
     const pens = [...this.bars.keys()]
     const pen = (index: number) => ({
       index,
@@ -78,28 +82,30 @@ class Game {
       checked: (this.bars.get(index) ?? []).map((b) => KEYS.indexOf(b))
     })
     return {
-      rides: this.rides.map(
-        (r): BridgeRide => ({
-          uuid: r.uuid,
-          name: r.name,
-          family: `Muldo ${MULDO_COLOUR_IDS[r.colourId]}`,
-          sex: r.sex,
-          level: 100,
-          xp: 0,
-          serenity: r.s.serenity,
-          colourId: r.colourId,
-          parentColourIds: r.parents,
-          gauges: [
-            { kind: 0, value: r.s.amour },
-            { kind: 1, value: r.s.maturite },
-            { kind: 2, value: r.s.endurance }
-          ],
-          fertile: r.fertile,
-          location: r.at ? { kind: 'paddock', index: r.at } : { kind: 'stable' }
-        })
-      ),
+      rides: this.rides
+        .filter((r) => whole || r.at <= 1)
+        .map(
+          (r): BridgeRide => ({
+            uuid: r.uuid,
+            name: r.name,
+            family: `Muldo ${MULDO_COLOUR_IDS[r.colourId]}`,
+            sex: r.sex,
+            level: 100,
+            xp: 0,
+            serenity: r.s.serenity,
+            colourId: r.colourId,
+            parentColourIds: r.parents,
+            gauges: [
+              { kind: 0, value: r.s.amour },
+              { kind: 1, value: r.s.maturite },
+              { kind: 2, value: r.s.endurance }
+            ],
+            fertile: r.fertile,
+            location: r.at ? { kind: 'paddock', index: r.at } : { kind: 'stable' }
+          })
+        ),
       openPaddock: pen(1),
-      surveyed: pens.slice(1).map(pen),
+      surveyed: whole ? pens.slice(1).map(pen) : [],
       paddocks: pens.map((index) => ({ index, enabled: true })),
       paddockCounts: pens.map((index) => ({
         index,
@@ -201,6 +207,16 @@ const play = (game: Game) =>
         game.sessions.push(pairs)
         break
       }
+    }
+    // The companion then posts a quick read. No mount ever loses its row to another one.
+    yield* ingest('muldo', game.read(false), null)
+    for (const m of (yield* repo.herd).filter((x) => x.gameUuid)) {
+      const row = game.rows.get(m.gameUuid!) ?? m.id
+      expect(`${m.gameUuid} on row ${m.id}`).toBe(`${m.gameUuid} on row ${row}`)
+      game.rows.set(m.gameUuid!, row)
+      const owner = game.owners.get(m.id) ?? m.gameUuid!
+      expect(`row ${m.id} is ${m.gameUuid}`).toBe(`row ${m.id} is ${owner}`)
+      game.owners.set(m.id, owner)
     }
     for (const pen of game.bars.keys())
       expect(game.rides.filter((r) => r.at === pen).length).toBeLessThanOrEqual(10)
