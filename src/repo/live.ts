@@ -17,7 +17,7 @@ import {
 import { colourIdToName } from '@dd/protocol'
 import type { SqlClient } from '@effect/sql'
 import { Effect, Option } from 'effect'
-import { type Enclos, MAX_ENCLOS, type Mount } from '../domain.js'
+import { MAX_ENCLOS, type Mount } from '../domain.js'
 import { requireUserId } from '../tenant.js'
 import type { Herd } from './herd.js'
 import {
@@ -147,7 +147,7 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
    * A newborn (`insert` carrying grandparent colours) gets its parents inferred when exactly one
    * féconde pair in the same enclos matches, and both are sterilised — same as /api/breed.
    */
-  const applyLivePatches = (species: Species, patches: ReadonlyArray<Patch>) =>
+  const applyLivePatches = (_species: Species, patches: ReadonlyArray<Patch>) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const uid = yield* requireUserId

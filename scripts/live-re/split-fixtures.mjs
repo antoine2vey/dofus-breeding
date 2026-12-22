@@ -6,9 +6,9 @@
 // for the framing test. Bodies only, so the fixtures stay small and diffable; nothing but mount data
 // leaves the capture (no chat).
 
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { frames, unwrap } from './frames.mjs'
 
@@ -68,17 +68,22 @@ for (const [kind, name] of Object.entries(WANTED)) {
 }
 
 // Raw frames, length prefixes included — exercises framing + envelope, not just decoding.
-fs.writeFileSync(path.join(outDir, 's2c-stream.frame'), Buffer.concat(stream.map((f) => {
-  const len = Buffer.alloc(4)
-  len.writeUInt32LE(0)
-  const bytes = []
-  let n = f.length
-  do {
-    const b = n & 0x7f
-    n >>>= 7
-    bytes.push(n ? b | 0x80 : b)
-  } while (n)
-  return Buffer.concat([Buffer.from(bytes), f])
-})))
+fs.writeFileSync(
+  path.join(outDir, 's2c-stream.frame'),
+  Buffer.concat(
+    stream.map((f) => {
+      const len = Buffer.alloc(4)
+      len.writeUInt32LE(0)
+      const bytes = []
+      let n = f.length
+      do {
+        const b = n & 0x7f
+        n >>>= 7
+        bytes.push(n ? b | 0x80 : b)
+      } while (n)
+      return Buffer.concat([Buffer.from(bytes), f])
+    })
+  )
+)
 
 console.log(`wrote ${found.size} bodies + ${stream.length} frames to ${outDir}`)

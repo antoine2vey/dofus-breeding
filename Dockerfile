@@ -31,7 +31,7 @@ COPY packages/live/package.json ./packages/live/
 COPY packages/desktop/package.json ./packages/desktop/
 COPY web/package.json ./web/
 RUN --mount=type=cache,target=/root/.npm npm ci
-COPY tsconfig.json tsconfig.build.json ./
+COPY tsconfig.base.json tsconfig.json tsconfig.build.json ./
 COPY packages ./packages
 COPY src ./src
 COPY web ./web

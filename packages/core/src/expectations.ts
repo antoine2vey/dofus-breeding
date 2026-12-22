@@ -100,17 +100,8 @@ export interface ChecklistGroup {
 }
 
 const RAISE_STATS = ['endurance', 'maturite', 'amour'] as const
-const STAT_LABEL: Readonly<Record<(typeof RAISE_STATS)[number], string>> = {
-  endurance: 'Endurance',
-  maturite: 'Maturité',
-  amour: 'Amour'
-}
 const STAT_TARGET = 20000
 const MAX_CHECKED = 2
-const fmt = (n: number) => n.toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ')
-const quote = (name: string) => `« ${name} »`
-const list = (xs: ReadonlyArray<string>) =>
-  xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} et ${xs[xs.length - 1]}`
 
 /**
  * What to feed in one raising enclosure: the stats still short of 20 000, neediest first, at most

@@ -227,7 +227,7 @@ export function computePlan(species: Species, opts: PlanOptions): Plan {
   const byName = byNameOf(species)
   const targets = colorsOf(species).filter((c) => c.gen <= opts.maxGen)
   const used = new Set<string>()
-  for (const c of targets) if (c.parents) used.add(c.parents[0]), used.add(c.parents[1])
+  for (const p of targets.flatMap((c) => c.parents ?? [])) used.add(p)
   const babies = babiesPerCross(opts.reproducteur)
 
   const genSuccess: Record<number, number> = {}

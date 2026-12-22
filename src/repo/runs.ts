@@ -1,11 +1,10 @@
 // Where the engine stands, one row per user and species: the raising wave, the autopilot, and the
 // breeding and cloning runs. A restart goes on from here.
 
-import { type Species, type Wave } from '@dd/core'
+import type { Species, Wave } from '@dd/core'
 import type { SqlClient } from '@effect/sql'
 import { Effect } from 'effect'
 import { requireUserId } from '../tenant.js'
-import { changed } from './rows.js'
 
 export const makeRuns = (sql: SqlClient.SqlClient) => {
   /** The raising pipeline's wave for a species, or null when none was started. */

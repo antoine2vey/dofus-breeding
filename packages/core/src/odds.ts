@@ -92,7 +92,10 @@ export function crossOdds(
 
   let targetW = 0
   let otherW = 0
-  for (const [r, w] of weight) gen(r) === targetGen ? (targetW += w) : (otherW += w)
+  for (const [r, w] of weight) {
+    if (gen(r) === targetGen) targetW += w
+    else otherW += w
+  }
 
   const p = pTargetFor(sumParentLevels, optimakina)
   const outcomes: OutcomeOdds[] = []

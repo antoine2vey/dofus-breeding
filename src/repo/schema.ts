@@ -1,6 +1,5 @@
 // The tables, and every step from any older version of them. Runs at each start; safe to run again.
 
-import { type Species } from '@dd/core'
 import type { SqlClient } from '@effect/sql'
 import { Effect } from 'effect'
 import { STAT_MAX } from '../domain.js'
@@ -31,7 +30,7 @@ export const migrate = (sql: SqlClient.SqlClient) =>
     const haveTbl = new Set(tbls.map((t) => t.name))
     if (haveTbl.has('dragodinde') && haveTbl.has('mount')) {
       // Half-migrated: refuse to guess which is canonical.
-      yield* Effect.die(
+      return yield* Effect.die(
         new Error(
           'Repo migration: both `dragodinde` and `mount` tables exist — manual intervention needed'
         )

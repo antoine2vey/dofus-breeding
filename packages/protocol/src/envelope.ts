@@ -6,8 +6,8 @@
 // `seq` is -1 on most messages and a small incrementing counter on a few. Type names are obfuscated
 // and reshuffle per patch, so they are only ever opaque labels — never the classifier.
 
+import { signedBig, writeVarint } from './varint.js'
 import { type Field, readFields } from './wire.js'
-import { writeVarint, signedBig } from './varint.js'
 
 export const TYPE_PREFIX = 'type.ankama.com/'
 export const ENV_CLIENT_TO_SERVER = 2
@@ -35,7 +35,10 @@ const asAny = (fields: Field[] | null): { type: string; body: Buffer } | null =>
   const url = fields.find((f) => f.no === 1 && f.kind === 2 && f.bytes && startsWithPrefix(f.bytes))
   if (!url?.bytes) return null
   const body = fields.find((f) => f.no === 2 && f.kind === 2)
-  return { type: url.bytes.toString('utf8').slice(TYPE_PREFIX.length), body: body?.bytes ?? Buffer.alloc(0) }
+  return {
+    type: url.bytes.toString('utf8').slice(TYPE_PREFIX.length),
+    body: body?.bytes ?? Buffer.alloc(0)
+  }
 }
 
 /** Unwrap the envelope. Null when the frame is not a framed protocol message. */
@@ -91,5 +94,9 @@ export function wrapAny(
     Buffer.from(writeVarint(any.length)),
     any
   ])
-  return Buffer.concat([Buffer.from([(channel << 3) | 2]), Buffer.from(writeVarint(env.length)), env])
+  return Buffer.concat([
+    Buffer.from([(channel << 3) | 2]),
+    Buffer.from(writeVarint(env.length)),
+    env
+  ])
 }

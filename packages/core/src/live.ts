@@ -74,11 +74,11 @@ export interface ObservedMount {
   readonly uuid: string
   readonly name: string
   readonly sex: LiveSex
-  readonly colourId?: number
-  readonly parentColourIds?: ReadonlyArray<number>
-  readonly level?: number
-  readonly xp?: number
-  readonly serenity?: number
+  readonly colourId?: number | undefined
+  readonly parentColourIds?: ReadonlyArray<number> | undefined
+  readonly level?: number | undefined
+  readonly xp?: number | undefined
+  readonly serenity?: number | undefined
   readonly gauges: ReadonlyArray<{ kind: number; value: number }>
   readonly statusFlag: boolean
   /** Where the game lists it, when the source knows: null = étable, a number = game paddock
@@ -384,7 +384,7 @@ export function reconcile(
       if (fresh.has(key)) olds.set(key, [...(olds.get(key) ?? []), k])
     }
     const known = (n: number | null | undefined): n is number => typeof n === 'number'
-    const rank = (a: { level?: number | null; xp?: number | null }) =>
+    const rank = (a: { level?: number | null | undefined; xp?: number | null | undefined }) =>
       (known(a.level) ? a.level : -1) * 1e12 + (known(a.xp) ? a.xp : -1)
     // How far a row's last gauges are from what the game shows now (lower = likelier the same).
     const gaugeGap = (m: ObservedMount, o: LiveMount) => {

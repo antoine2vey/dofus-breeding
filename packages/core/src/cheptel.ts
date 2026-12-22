@@ -18,7 +18,7 @@ export interface StockMount {
 export interface CheptelInput {
   readonly mounts: ReadonlyArray<StockMount>
   /** Colours whose succès is unlocked — satisfy the "own ≥1" sink, never breeding supply. */
-  readonly achievements?: ReadonlyArray<string>
+  readonly achievements?: ReadonlyArray<string> | undefined
   readonly targetGen: number
   readonly level: number
   readonly optima: boolean
@@ -84,9 +84,11 @@ export function cheptelAccounting(species: Species, input: CheptelInput): Chepte
   // blocked the same way).
   const sexNeed: Record<string, 'M' | 'F'> = {}
   const bySex: Record<string, { M: number; F: number }> = {}
-  for (const m of input.mounts)
-    if (m.color && m.sex && m.status !== 'sterile' && !m.keeper)
-      (bySex[m.color] ??= { M: 0, F: 0 })[m.sex]++
+  for (const m of input.mounts) {
+    if (!m.color || !m.sex || m.status === 'sterile' || m.keeper) continue
+    bySex[m.color] ??= { M: 0, F: 0 }
+    bySex[m.color][m.sex]++
+  }
   const supply = { ...usableStock }
   const held = new Set<string>()
   for (let round = 0; round < 12; round++) {

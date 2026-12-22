@@ -8,15 +8,7 @@ import { maxWeightMatching } from './matching.js'
 import type { Sex } from './naming.js'
 import { crossOdds } from './odds.js'
 import { childSexFor } from './sex.js'
-import {
-  baseColorsOf,
-  byNameOf,
-  colorsOf,
-  genOf,
-  potentialOf,
-  type Species,
-  speciesDef
-} from './species.js'
+import { baseColorsOf, colorsOf, genOf, potentialOf, type Species, speciesDef } from './species.js'
 
 /** In-game reproduction state: sterile (used up) → fertile (not yet ready) → feconde (ready now). */
 export type ReproStatus = 'sterile' | 'fertile' | 'feconde'
@@ -47,7 +39,7 @@ export interface RecommendInput {
   /** Colours whose achievement is already unlocked (succès). They satisfy the GOAL (sink/
    *  coverage) even if no mount is owned — but NOT breeding supply, so a done colour that's a
    *  parent of the target is still produced. */
-  readonly achievements?: ReadonlyArray<string>
+  readonly achievements?: ReadonlyArray<string> | undefined
   /** Pre-built cheptel accounting (stock sets + plan). When omitted, recommend builds its own from
    *  mounts + achievements; assistantPlan passes the one it already computed so the plan isn't
    *  derived twice. */
@@ -106,7 +98,6 @@ const label = (m: InvMount) => m.name || `${m.color || '?'} ${m.sex === 'F' ? '�
 export function recommend(species: Species, input: RecommendInput): Recommendation {
   const { mounts, targetGen, freeSlots, level, optimakina } = input
   const POTENTIAL = potentialOf(species)
-  const byName = byNameOf(species)
   const gen = (color: string) => genOf(species, color)
 
   // The stock sets + plan come from one cheptel accounting (built here when called standalone, or
@@ -136,7 +127,7 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
   const value = (race: string) => {
     const pot = POTENTIAL[race] ?? gen(race)
     const short = (plan.consumed[race] ?? 0) > (usableStock[race] ?? 0)
-    let v = pot >= targetGen && short ? Math.pow(3, gen(race)) : 0.001
+    let v = pot >= targetGen && short ? 3 ** gen(race) : 0.001
     if (!obtained.has(race)) v += 1e6
     return v
   }

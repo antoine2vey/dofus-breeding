@@ -14,7 +14,8 @@ const str = (no: number, s: string): Buffer => {
   return Buffer.concat([key(no, 2), Buffer.from(writeVarint(b.length)), b])
 }
 
-const uint = (no: number, v: number): Buffer => Buffer.concat([key(no, 0), Buffer.from(writeVarint(v))])
+const uint = (no: number, v: number): Buffer =>
+  Buffer.concat([key(no, 0), Buffer.from(writeVarint(v))])
 
 // ── Mount rename ────────────────────────────────────────────────────────
 // Captured: `{1: uuid, 2: name, 4: 1}` (field 4 constant `1` on the observed rename).

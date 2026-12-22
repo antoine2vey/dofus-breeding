@@ -3,10 +3,10 @@
 //
 //   node scripts/live-smoke.mjs [baseUrl]
 
-import fs from 'node:fs'
-import path from 'node:path'
 import crypto from 'node:crypto'
+import fs from 'node:fs'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import { createFrameReader } from '../packages/protocol/dist/index.js'
 
 const require = createRequire(import.meta.url)
@@ -22,12 +22,12 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS user (id TEXT PRIMARY KEY, name TEXT, email TEXT UNIQUE, emailVerified INTEGER DEFAULT 0, createdAt INTEGER, updatedAt INTEGER);
   CREATE TABLE IF NOT EXISTS account (id TEXT PRIMARY KEY, userId TEXT, providerId TEXT, accountId TEXT);
 `)
-db.prepare('INSERT OR IGNORE INTO user (id, name, email, createdAt, updatedAt) VALUES (?,?,?,?,?)').run(
-  'u-smoke', 'smoke', 'smoke@test.local', Date.now(), Date.now()
-)
-db.prepare('INSERT OR IGNORE INTO account (id, userId, providerId, accountId) VALUES (?,?,?,?)').run(
-  'acc-1', 'u-smoke', 'discord', '0000'
-)
+db.prepare(
+  'INSERT OR IGNORE INTO user (id, name, email, createdAt, updatedAt) VALUES (?,?,?,?,?)'
+).run('u-smoke', 'smoke', 'smoke@test.local', Date.now(), Date.now())
+db.prepare(
+  'INSERT OR IGNORE INTO account (id, userId, providerId, accountId) VALUES (?,?,?,?)'
+).run('acc-1', 'u-smoke', 'discord', '0000')
 db.prepare('INSERT OR IGNORE INTO live_token (token_hash, user_id, created_at) VALUES (?,?,?)').run(
   crypto.createHash('sha256').update(token).digest('hex'),
   'u-smoke',
@@ -44,13 +44,19 @@ const api = async (p, init = {}) => {
 // Frames from the capture, as raw base64 (envelope included).
 const frames = []
 createFrameReader((f) => frames.push(f.toString('base64'))).push(
-  fs.readFileSync(path.join(import.meta.dirname, '..', 'test', 'fixtures', 'live', 's2c-stream.frame'))
+  fs.readFileSync(
+    path.join(import.meta.dirname, '..', 'test', 'fixtures', 'live', 's2c-stream.frame')
+  )
 )
 console.log(`frames: ${frames.length}`)
 
 const ingest = await api('/api/live/events', {
   method: 'POST',
-  body: JSON.stringify({ build: 'smoke-build', species: 'dragodinde', frames: frames.map((f) => ({ frame: f })) })
+  body: JSON.stringify({
+    build: 'smoke-build',
+    species: 'dragodinde',
+    frames: frames.map((f) => ({ frame: f }))
+  })
 })
 console.log('ingest', ingest.status, ingest.body.slice(0, 400))
 
@@ -58,7 +64,10 @@ const state = await api('/api/state')
 const parsed = JSON.parse(state.body)
 const mounts = [...(parsed.stable ?? []), ...parsed.enclos.flatMap((e) => e.mounts)]
 console.log('mounts imported:', mounts.length, 'enclos:', parsed.enclos.length)
-console.log('sample:', mounts.slice(0, 3).map((m) => `${m.name}|${m.color}|${m.sex}|${m.status}`))
+console.log(
+  'sample:',
+  mounts.slice(0, 3).map((m) => `${m.name}|${m.color}|${m.sex}|${m.status}`)
+)
 
 const sync = await api('/api/live/commands/sync', {
   method: 'POST',
@@ -70,8 +79,14 @@ const queue = await api('/api/live/commands?state=pending')
 console.log('queued:', JSON.parse(queue.body).commands.length)
 const lease = await api('/api/live/commands/lease', { method: 'POST', body: '{"limit":2}' })
 const leased = JSON.parse(lease.body).commands
-console.log('leased:', leased.map((c) => `${c.kind} ${JSON.stringify(c.payload)}`))
-const ack = await api(`/api/live/commands/${leased[0]?.id}/ack`, { method: 'POST', body: '{"ok":true}' })
+console.log(
+  'leased:',
+  leased.map((c) => `${c.kind} ${JSON.stringify(c.payload)}`)
+)
+const ack = await api(`/api/live/commands/${leased[0]?.id}/ack`, {
+  method: 'POST',
+  body: '{"ok":true}'
+})
 console.log('ack', ack.status)
 
 const status = await api('/api/live/status')

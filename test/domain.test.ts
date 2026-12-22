@@ -42,7 +42,7 @@ const enclos = (
 describe('tickEnclos', () => {
   it('matches the amour example: 160k band gives +30/tick to every dragodinde', () => {
     // Amour only grows while serenity is above 0 (growsAt).
-    let e = enclos({ amour: 160000 }, [
+    const e = enclos({ amour: 160000 }, [
       { ...makeDragodinde(1), stats: { endurance: 0, maturite: 0, amour: 0, serenity: 100 } }
     ])
     let r = tickEnclos(e)

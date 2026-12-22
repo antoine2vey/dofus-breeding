@@ -66,7 +66,7 @@ export function arbitrate(input: ArbiterInput): ArbiterResult {
 
   for (const species of SPECIES_LIST) {
     const cfg = input.config[species]
-    if (!cfg || !cfg.enabled) continue
+    if (!cfg?.enabled) continue
     const mounts = input.mountsBySpecies[species] ?? []
     const achievements = input.achievementsBySpecies?.[species]
     const rec = recommend(species, {

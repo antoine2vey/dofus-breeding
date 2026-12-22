@@ -1,10 +1,4 @@
-import {
-  DEFAULT_CALIBRATION,
-  type LiveEvent,
-  type LiveMount,
-  type LiveState,
-  reconcile
-} from '@dd/core'
+import { type LiveEvent, type LiveMount, type LiveState, reconcile } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
 const COLOURS: Record<number, string> = {

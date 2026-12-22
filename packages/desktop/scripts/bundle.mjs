@@ -11,7 +11,8 @@ import { build } from 'esbuild'
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const server = join(root, 'packages/desktop/src-tauri/server')
 const dll = join(root, 'packages/bridge/target/release/dofus_plugin.dll')
-if (!existsSync(dll)) throw new Error(`${dll} is missing: run "cargo build --release" in packages/bridge`)
+if (!existsSync(dll))
+  throw new Error(`${dll} is missing: run "cargo build --release" in packages/bridge`)
 
 const node = (script, args, cwd = root) =>
   execFileSync(process.execPath, [script, ...args], { cwd, stdio: 'inherit' })
@@ -68,4 +69,6 @@ execFileSync(
   { cwd: server, stdio: 'inherit' }
 )
 const mb = (f) => `${(statSync(join(server, f)).size / 1e6).toFixed(1)} MB`
-console.log(`server: engine ${mb('engine.mjs')}, companion ${mb('companion.mjs')}, node ${mb('node.exe')}`)
+console.log(
+  `server: engine ${mb('engine.mjs')}, companion ${mb('companion.mjs')}, node ${mb('node.exe')}`
+)

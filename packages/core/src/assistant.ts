@@ -11,7 +11,7 @@
 import { cheptelAccounting } from './cheptel.js'
 import type { Expectation } from './expectations.js'
 import { type ExtractionCandidate, extractionCandidates } from './extraction.js'
-import { type BreedAction, type InvMount, type ReproStatus, recommend } from './recommend.js'
+import { type BreedAction, type InvMount, recommend } from './recommend.js'
 import { baseColorsOf, colorsOf, genOf, type Species } from './species.js'
 
 const ENCLOS_CAP = 10
@@ -187,10 +187,13 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
 
   // "Ripening / on hand" = féconde anywhere + fertile ALREADY in an enclos (usable parent soon).
   const ripening: Record<string, { M: number; F: number }> = {}
-  const bumpRipe = (c: string, s: 'M' | 'F') => (ripening[c] ??= { M: 0, F: 0 })[s]++
+  const ripeOf = (c: string) => {
+    ripening[c] ??= { M: 0, F: 0 }
+    return ripening[c]
+  }
   for (const d of mounts)
     if (d.color && (d.status === 'feconde' || (d.status === 'fertile' && d.enclosId !== null)))
-      bumpRipe(d.color, d.sex)
+      ripeOf(d.color)[d.sex]++
 
   // Raise candidates: STABLE, fertile, non-keeper, of a colour the plan still consumes as a parent.
   // Grouped by colour so we can fill capacity round-robin (a spread of colours), bottom-up.
@@ -252,7 +255,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       if (totalFree <= 0) break
       const list = byColor.get(color)!
       if (!list.length) continue
-      const r = (ripening[color] ??= { M: 0, F: 0 })
+      const r = ripeOf(color)
       const need = sexNeed[color] ?? partnerLacks(color)
       const sexShort = !!need && r[need] === 0 && list.some((mt) => mt.sex === need)
       // Enough of this colour already ripening/on hand, unless none of them is of the sex needed

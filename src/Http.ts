@@ -5,7 +5,6 @@ import {
   purchasePlan,
   SPECIES,
   SPECIES_LIST,
-  type Species,
   type SpeciesConfig
 } from '@dd/core'
 import {
@@ -88,7 +87,7 @@ const readBody = HttpServerRequest.HttpServerRequest.pipe(
   Effect.catchAll(() => Effect.succeed<unknown>({}))
 )
 
-const idParam = HttpRouter.params.pipe(Effect.map((p) => Number(p['id'])))
+const idParam = HttpRouter.params.pipe(Effect.map((p) => Number(p.id)))
 
 // ── Better Auth (Discord OAuth + sessions) ───────────────────────────────────
 const baNodeHandler = auth && toNodeHandler(auth)
@@ -126,7 +125,7 @@ export const authGate = HttpMiddleware.make((app) =>
     const req = yield* HttpServerRequest.HttpServerRequest
     const path = req.url.split('?')[0]
     if (path.startsWith('/api/') && !path.startsWith('/api/auth/')) {
-      const header = req.headers['authorization'] ?? ''
+      const header = req.headers.authorization ?? ''
       const token = header.startsWith('Bearer ') ? header.slice(7).trim() : null
       if (token) {
         const repo = yield* Repo
@@ -170,14 +169,14 @@ const router1 = HttpRouter.empty.pipe(
     '/assets/:name',
     Effect.gen(function* () {
       const p = yield* HttpRouter.params
-      return yield* serveStatic(`assets/${p['name'] ?? ''}`)
+      return yield* serveStatic(`assets/${p.name ?? ''}`)
     })
   ),
   HttpRouter.get(
     '/rewards/:name',
     Effect.gen(function* () {
       const p = yield* HttpRouter.params
-      return yield* serveStatic(`rewards/${p['name'] ?? ''}`)
+      return yield* serveStatic(`rewards/${p.name ?? ''}`)
     })
   ),
 
@@ -381,7 +380,6 @@ const router3 = router2.pipe(
   HttpRouter.post(
     '/api/live/bridge',
     Effect.gen(function* () {
-      const repo = yield* Repo
       const body = (yield* readBody) as { build?: string; species?: string; state?: BridgeState }
       const species = normalizeSpecies(body.species)
       const state = body.state
@@ -652,7 +650,7 @@ export const router = router4.pipe(
       // A bearer (live-agent) caller was already scoped to its user by authGate: answer for it, so a
       // local UI behind the DEV_BEARER dev proxy works without a Discord app.
       const req = yield* HttpServerRequest.HttpServerRequest
-      if (Option.isNone(user) && (req.headers['authorization'] ?? '').startsWith('Bearer ')) {
+      if (Option.isNone(user) && (req.headers.authorization ?? '').startsWith('Bearer ')) {
         const uid = yield* requireUserId
         return HttpServerResponse.unsafeJson({ id: uid, name: 'local (token)', image: null })
       }

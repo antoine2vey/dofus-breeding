@@ -83,15 +83,15 @@ export const makeHerd = (
 
   interface InsertOpts {
     readonly species: Species
-    readonly name?: string // omitted -> auto-named from the convention (colour+sex+keeper+grandparents)
+    readonly name?: string | undefined // omitted -> auto-named from the convention (colour+sex+keeper+grandparents)
     readonly enclosId?: number | null // default null = born into the stable
-    readonly color?: string
-    readonly sex?: Sex
-    readonly status?: ReproStatus
-    readonly keeper?: boolean
+    readonly color?: string | undefined
+    readonly sex?: Sex | undefined
+    readonly status?: ReproStatus | undefined
+    readonly keeper?: boolean | undefined
     readonly parentA?: number | null
     readonly parentB?: number | null
-    readonly grandparents?: ReadonlyArray<string>
+    readonly grandparents?: ReadonlyArray<string> | undefined
   }
 
   const insertDrago = (opts: InsertOpts) =>

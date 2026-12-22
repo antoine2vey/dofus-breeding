@@ -189,7 +189,7 @@ describe('assistantPlan', () => {
     expect(need['Ebène et Indigo'] ?? 0).toBeGreaterThan(0) // parent of Pourpre + Orchidée
     expect(need['Amande et Rousse'] ?? 0).toBeGreaterThan(0) // parent of Pourpre
     // The gen-5 targets themselves (not done) → needed.
-    expect((need['Pourpre'] ?? 0) + (need['Orchidée'] ?? 0)).toBeGreaterThan(0)
+    expect((need.Pourpre ?? 0) + (need.Orchidée ?? 0)).toBeGreaterThan(0)
 
     // Control: WITHOUT the succès, the same gen-4 dead-end IS required (it's a sink ≤ target).
     const ctl = assistantPlan('dragodinde', {

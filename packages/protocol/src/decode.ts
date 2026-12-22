@@ -1,35 +1,20 @@
 // Typed decoding. Pure: bytes in, event or null out. Anything structurally unexpected yields null so
 // the agent can report "protocol changed" instead of writing a half-true state.
 
-import {
-  type Field,
-  first,
-  int,
-  message,
-  readFields,
-  text,
-  uint
-} from './wire.js'
-import {
-  asMountEntry,
-  asMountPair,
-  classify,
-  isBar,
-  maskToPositions,
-  type EventKind
-} from './fingerprints.js'
+import { asMountPair, classify, type EventKind, isBar, maskToPositions } from './fingerprints.js'
+import { type Field, first, int, message, readFields, text, uint } from './wire.js'
 
 export interface ObservedMount {
   readonly uuid: string
-  readonly level?: number
-  readonly serenity?: number
-  readonly xp?: number
+  readonly level?: number | undefined
+  readonly serenity?: number | undefined
+  readonly xp?: number | undefined
   readonly name: string
   readonly sex: 'M' | 'F'
   readonly gauges: ReadonlyArray<{ kind: number; value: number }>
   readonly effects: ReadonlyArray<{ id: number; value: number }>
-  readonly colourId?: number
-  readonly parentColourIds?: ReadonlyArray<number>
+  readonly colourId?: number | undefined
+  readonly parentColourIds?: ReadonlyArray<number> | undefined
   /** Empty message on field `2`. Present on a subset of full-gauge mounts (stérile or féconde). */
   readonly statusFlag: boolean
 }
@@ -54,8 +39,15 @@ export type GameEvent =
       readonly bars: ReadonlyArray<ObservedBar>
       readonly checked: ReadonlyArray<number>
     }
-  | { readonly kind: 'enclos-fuel'; readonly bars: ReadonlyArray<ObservedBar>; readonly checked: ReadonlyArray<number> }
-  | { readonly kind: 'enclos-set'; readonly enclos: ReadonlyArray<{ index: number; enabled: boolean }> }
+  | {
+      readonly kind: 'enclos-fuel'
+      readonly bars: ReadonlyArray<ObservedBar>
+      readonly checked: ReadonlyArray<number>
+    }
+  | {
+      readonly kind: 'enclos-set'
+      readonly enclos: ReadonlyArray<{ index: number; enabled: boolean }>
+    }
   | { readonly kind: 'mount-moved'; readonly uuid: string; readonly destination: number }
   | { readonly kind: 'mount-record'; readonly mount: ObservedMount }
 
@@ -146,7 +138,11 @@ export function decode(body: Uint8Array): GameEvent | null {
       const inner = message(fields[0])
       const container = inner && message(first(inner, 2))
       if (!inner || !container) return null
-      return { kind, bars: barsAt(container, 3), checked: maskToPositions(first(container, 4)?.bytes) }
+      return {
+        kind,
+        bars: barsAt(container, 3),
+        checked: maskToPositions(first(container, 4)?.bytes)
+      }
     }
     case 'mount-moved': {
       const inner = message(fields[0])

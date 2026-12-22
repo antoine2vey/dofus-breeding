@@ -106,7 +106,7 @@ export function parseName(species: Species, name: string): NameParts | null {
 
 // ── In-game rule validation (independent of our convention & species) ───────
 export const MAX_LEN = 20
-const ALLOWED = /^[A-Za-z \-]*$/ // Latin letters, space, hyphen only
+const ALLOWED = /^[A-Za-z -]*$/ // Latin letters, space, hyphen only
 
 export interface Validation {
   readonly valid: boolean
@@ -119,13 +119,13 @@ export function validateInGame(name: string): Validation {
   const errors: string[] = []
   if (name.length > MAX_LEN) errors.push(`Trop long : ${name.length}/${MAX_LEN} caractères.`)
   if (!ALLOWED.test(name)) {
-    const bad = [...new Set([...name].filter((ch) => !/[A-Za-z \-]/.test(ch)))]
+    const bad = [...new Set([...name].filter((ch) => !/[A-Za-z -]/.test(ch)))]
     const digits = bad.some((c) => /[0-9]/.test(c))
-    const accents = bad.some((c) => /[^\x00-\x7F]/.test(c))
+    const accents = bad.some((c) => c.charCodeAt(0) > 0x7f)
     let msg = `Caractères interdits : ${bad.map((c) => `« ${c} »`).join('  ')}`
     if (digits) msg += ' — chiffres interdits'
     if (accents) msg += ' — accents interdits'
-    errors.push(msg + '.')
+    errors.push(`${msg}.`)
   }
   return { valid: errors.length === 0, length: name.length, errors }
 }

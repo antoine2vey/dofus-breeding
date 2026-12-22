@@ -117,7 +117,7 @@ export function simulateOnce(cfg: SimConfig, rng: () => number): SimRun {
     const recipe = byName.get(race)!.parents!
     // Safety valve against pathological recursion depth (shouldn't trigger; gen<=10).
     const guard = depth > 40
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       const a = produce(recipe[0], depth + 1)
       const b = produce(recipe[1], depth + 1)
       const outcome = sample(a, b)

@@ -23,10 +23,13 @@
     "build": "npm run protocol:build && npm -w dragodinde-web run build",
     "build:server": "npm run protocol:build && tsc -p tsconfig.build.json",
     "app:build": "npm -w @dd/desktop run build",
-    "typecheck": "npm run protocol:build && tsc --noEmit",
+    "typecheck": "npm run live:build && tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "format": "biome check --write .",
-    "format:check": "biome check ."
+    "format:check": "biome check --error-on-warnings .",
+    "effect:check": "effect-language-service diagnostics --project tsconfig.json --severity error,warning --strict",
+    "lint": "biome lint --error-on-warnings .",
+    "check": "npm run format:check && npm run typecheck && npm run effect:check"
   },
   "dependencies": {
     "@dd/core": "*",
@@ -41,6 +44,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.0",
+    "@effect/language-service": "0.87.5",
     "@effect/vitest": "0.29.0",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "25.9.3",

@@ -320,7 +320,7 @@ describe('mount moves (the real message is the details one)', () => {
   })
 
   it('moves back to the étable with field 1 = 1', () => {
-    expect(mountMoveOut(uuid).toString('hex')).toBe('0801' + mountMoveIn(uuid).toString('hex'))
+    expect(mountMoveOut(uuid).toString('hex')).toBe(`0801${mountMoveIn(uuid).toString('hex')}`)
   })
 
   it('matches the captured bodies byte for byte', () => {

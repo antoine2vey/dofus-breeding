@@ -228,10 +228,8 @@ function planAt(
       for (let i = 0; i < n; i++) {
         const sa = aStock[i]
         const sb = bStock[i]
-        if (sa && sb) aSex.push(sa), bSex.push(sb)
-        else if (sa) aSex.push(sa), bSex.push(sa === 'M' ? 'F' : 'M')
-        else if (sb) bSex.push(sb), aSex.push(sb === 'M' ? 'F' : 'M')
-        else aSex.push('M'), bSex.push('F')
+        aSex.push(sa || (sb === 'M' ? 'F' : 'M'))
+        bSex.push(sb || (sa === 'F' ? 'M' : 'F'))
       }
       next.push({ color: a, sexes: aSex }, { color: b, sexes: bSex })
     }
