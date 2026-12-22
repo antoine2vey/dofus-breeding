@@ -105,7 +105,6 @@ function EnclosCard({
   raising: LiveFeed['wave']['enclos'][number] | undefined
   /** Free, and to take the next mounts to raise. */
   waits: boolean
-  /** A bar is topped up once it is down to this. */
   refuelAt: number
   now: number
 }) {

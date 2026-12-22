@@ -17,8 +17,7 @@ param(
   # The bridge host tool; the companion injects the bridge with it whenever the game runs without
   # it. Default: this checkout's build, else the newest build in a sibling workspace.
   [string]$BridgeHost = $env:DD_BRIDGE_HOST,
-  # The fuel step (1 to 4) the bars run at; 0 = the companion's default.
-  [int]$FuelStep = 0,
+  [ValidateRange(1, 4)][int]$FuelStep = 3,
   [switch]$Stop
 )
 $ErrorActionPreference = 'Stop'
@@ -79,8 +78,7 @@ function Start-Logged($name, $dir, $nodeArgs, $envs) {
 Start-Logged 'backend' $root @('node_modules/tsx/dist/cli.mjs', 'src/main.ts') @{ DATABASE_FILE = $full; BACKUP_DIR = $backups; PORT = '3000'; DD_LIVE_LOG_DIR = $LogDir }
 Start-Logged 'web' (Join-Path $root 'web') @('../node_modules/vite/bin/vite.js', '--port', '5174', '--strictPort') @{ DEV_BEARER = $Token; BACKEND_URL = 'http://127.0.0.1:3000' }
 Start-Sleep -Seconds 6
-$companionArgs = @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel')
+$companionArgs = @('packages/live/dist/cli.js', '--bridge', '--every', '5000', '--execute', '--survey', '60000', '--bar-survey', '60000', '--refuel', '--fuel-step', "$FuelStep")
 if ($BridgeHost) { $companionArgs += @('--inject', $BridgeHost) }
-if ($FuelStep) { $companionArgs += @('--fuel-step', "$FuelStep") }
 Start-Logged 'companion' $root $companionArgs @{ DD_LIVE_TOKEN = $Token; DD_LIVE_BACKEND = 'http://127.0.0.1:3000' }
 Write-Output "logs: $LogDir"

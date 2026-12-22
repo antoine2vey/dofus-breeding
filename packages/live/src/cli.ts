@@ -26,6 +26,7 @@ import {
   DEFAULT_FUEL_STEP,
   FUEL_STEPS,
   type FuelKey,
+  type FuelStep,
   parseFuelStep,
   parseOptimakinaAsk,
   readIsComplete,
@@ -83,17 +84,15 @@ const refuel = flag('refuel')
 // Optimakinas may be used: on the crosses the backend's ranking leaves a stack for (highest target
 // generation first, core optimakina.ts), else the Animakina.
 const optimakina = flag('optimakina')
-// The step decides which extracts are spent: anything unclear stops here rather than run at the
-// default (`--fuel-step=2` and a missing value included).
-const stepArg = args.findIndex((a) => a.startsWith('--fuel-step'))
-const fuelStep =
-  stepArg < 0
-    ? DEFAULT_FUEL_STEP
-    : parseFuelStep(args[stepArg] === '--fuel-step' ? args[stepArg + 1] : undefined)
-if (!fuelStep) {
+const fuelStepOrExit = (): FuelStep => {
+  const at = args.findIndex((a) => a.startsWith('--fuel-step'))
+  if (at < 0) return DEFAULT_FUEL_STEP
+  const step = args[at] === '--fuel-step' ? parseFuelStep(args[at + 1]) : undefined
+  if (step) return step
   console.error('--fuel-step takes 1, 2, 3 or 4, as in: --fuel-step 3')
   process.exit(1)
 }
+const fuelStep = fuelStepOrExit()
 const { at: refuelAt, to: refuelTo } = FUEL_STEPS[fuelStep]
 // Keep the mating or cloning tab open from one pair to the next (bridge.ts, LabOptions.keepTab). Off
 // until tried live: whether the client keeps the stable list up to date behind the tab is not known.

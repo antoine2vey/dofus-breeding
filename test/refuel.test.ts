@@ -77,7 +77,6 @@ describe('planRefuel', () => {
 })
 
 describe('planRefuel at another fuel step', () => {
-  // Every tier in stock for bar 0, so what a step leaves unused is its choice.
   const all: Extract[] = [...stock, { id: 33500, bar: 0, add: 5000, cap: 0, qty: 10 }]
 
   it('step 2 leaves a bar above 80000 alone', () => {

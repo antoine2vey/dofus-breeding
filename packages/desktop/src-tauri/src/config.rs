@@ -17,8 +17,7 @@ pub fn data_dir() -> PathBuf {
     base
 }
 
-/// The game's fuel steps; what each one means is in packages/core/src/refuel.ts.
-pub const FUEL_STEPS: std::ops::RangeInclusive<u8> = 1..=4;
+pub const VALID_FUEL_STEPS: std::ops::RangeInclusive<u8> = 1..=4;
 const DEFAULT_FUEL_STEP: u8 = 3;
 
 /// What the companion does in the game.
@@ -31,7 +30,6 @@ pub struct Options {
     pub automate: bool,
     /// Refill the enclos bars with the extracts carried.
     pub refuel: bool,
-    /// The fuel step the bars of every enclos run at.
     pub fuel_step: u8,
     /// Spend Optimakinas on the highest target generations.
     pub optimakina: bool,
@@ -80,15 +78,17 @@ fn path() -> PathBuf {
     data_dir().join("config.json")
 }
 
-/// A fuel step edited by hand into something else must not cost the token and the other options, nor
-/// reach the companion, which refuses to start with it: it becomes the default.
-fn parse(text: &str) -> Option<Config> {
-    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
-    if let Some(step) = v.pointer_mut("/options/fuelStep") {
-        if !step.as_u64().and_then(|n| u8::try_from(n).ok()).is_some_and(|n| FUEL_STEPS.contains(&n)) {
+fn reset_invalid_fuel_step(config: &mut serde_json::Value) {
+    if let Some(step) = config.pointer_mut("/options/fuelStep") {
+        if !step.as_u64().and_then(|n| u8::try_from(n).ok()).is_some_and(|n| VALID_FUEL_STEPS.contains(&n)) {
             *step = DEFAULT_FUEL_STEP.into();
         }
     }
+}
+
+fn parse(text: &str) -> Option<Config> {
+    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+    reset_invalid_fuel_step(&mut v);
     serde_json::from_value(v).ok().filter(|c: &Config| c.token.len() >= 32)
 }
 
@@ -118,7 +118,6 @@ mod tests {
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
-    /// A config.json whose options end with `more`.
     fn with(more: &str) -> Config {
         let text = format!(
             r#"{{"token":"{TOKEN}","port":4000,"options":{{"species":"muldo","automate":true,"refuel":true,"optimakina":true,"autoInject":false{more}}}}}"#

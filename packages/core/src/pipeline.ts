@@ -453,16 +453,14 @@ const adopt = (
     .filter((g) => g.mountIds.length > 0)
 }
 
-/** How long the phases of an enclos usually take (2026-12-22, bars at USUAL_RATE), until the pace of
- *  this one is known. */
-export const PHASE_USUAL_MS: Readonly<Record<WavePhase, number>> = {
+export const PHASE_MS_AT_STEP_3: Readonly<Record<WavePhase, number>> = {
   calm: 15 * 60_000,
   build: 113 * 60_000,
   warm: 8 * 60_000,
   love: 113 * 60_000,
   done: 0
 }
-const USUAL_RATE = FUEL_STEPS[3].rate
+const STEP_3_DRAIN = FUEL_STEPS[3].rate
 
 /** How far a group is from the end of its phase, in stat points. */
 export const groupLeft = (group: WaveGroup, mounts: ReadonlyArray<WaveMount>): number => {
@@ -477,19 +475,14 @@ export interface PhaseSample {
   readonly left: number
 }
 
-/**
- * Time left in the phase and until the mounts are féconde, from how fast the furthest member came
- * closer over the samples of this phase; until there is enough of that, from how long the phase
- * usually takes when the bars drain `rate` per tick.
- */
 export function waveEta(
   phase: WavePhase,
   phaseAt: number,
   samples: ReadonlyArray<PhaseSample>,
   now: number,
-  rate: number = USUAL_RATE
+  drainPerTick: number = STEP_3_DRAIN
 ): { readonly phaseMs: number; readonly waveMs: number; readonly measured: boolean } {
-  const usualOf = (p: WavePhase) => (PHASE_USUAL_MS[p] * USUAL_RATE) / rate
+  const usualOf = (p: WavePhase) => (PHASE_MS_AT_STEP_3[p] * STEP_3_DRAIN) / drainPerTick
   const usual = Math.max(0, usualOf(phase) - (now - phaseAt))
   const first = samples[0]
   const last = samples[samples.length - 1]

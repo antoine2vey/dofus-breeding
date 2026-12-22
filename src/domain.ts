@@ -1,6 +1,6 @@
 // Pure domain logic for the mount simulation — no Effect, no IO, fully testable.
 
-import { FUEL_STEPS, type ReproStatus, SPECIES, type Species } from '@dd/core'
+import { BAR_MAX, FUEL_STEPS, type ReproStatus, SPECIES, type Species } from '@dd/core'
 
 export type { ReproStatus, Species }
 
@@ -12,10 +12,7 @@ export const STAT_MAX = 20000 // endurance / maturite / amour cap
 export const SERENITY_MIN = -5000 // serenity scale / clamp range
 export const SERENITY_MAX = 5000
 export const SERENITY_GOAL = 200 // serenity "done" when within [-200, +200]
-// Fuel bars, as the game defines them (PaddockGaugesData, read from the client 2026-12-15): every
-// bar holds 0..200000 and drains per 10 s tick at a rate set by its step (FUEL_STEPS in core). The
-// old model (max 100000, steps at 40000/70000/90000) is gone from the game.
-export const FUEL_MAX = 200000
+export const FUEL_MAX = BAR_MAX
 export const MAX_ENCLOS = 6
 export const MAX_MOUNTS = 10 // hard cap of mounts placed in a single enclos
 export const MAX_DRAGODINDES = MAX_MOUNTS // back-compat alias

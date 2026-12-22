@@ -400,12 +400,8 @@ export const stuckTargets = (
   return { frozen, frozenPaddocks }
 }
 
-/**
- * What the slowest checked bar of an enclos drains per tick; undefined when none holds fuel. The XP
- * bar is checked in every phase and no phase waits for it.
- */
-const slowestRate = (e: Enclos): number | undefined => {
-  const rates = BARS.filter((b) => b.target !== null && e.focus.includes(b.key))
+const slowestDrainPhaseWaitsFor = (e: Enclos): number | undefined => {
+  const rates = BARS.filter((b) => b.key !== 'xp' && e.focus.includes(b.key))
     .map((b) => bandRate(e.fuel[b.key]))
     .filter((r) => r > 0)
   return rates.length ? Math.min(...rates) : undefined
@@ -422,7 +418,7 @@ export const waveStatus = (species: Species) =>
     // The step is only recomputed when no game command is in flight, so while a wave's moves run
     // its enclosIds are the ones from before them: take each member's place from the database.
     const placeOf = new Map((yield* repo.herd).map((m) => [m.id, m.enclosId]))
-    const rateOf = new Map((yield* repo.all).map((e) => [e.id, slowestRate(e)]))
+    const rateOf = new Map((yield* repo.all).map((e) => [e.id, slowestDrainPhaseWaitsFor(e)]))
     const now = Date.now()
     const enclos = (wave?.groups ?? []).map((g) => {
       const seen = samples.get(`${key}:${g.enclosId}`)

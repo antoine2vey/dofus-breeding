@@ -13,7 +13,6 @@ const SWITCHES: { key: 'automate' | 'refuel' | 'optimakina' | 'autoInject'; labe
 
 const points = (n: number) => n.toLocaleString('fr-FR')
 
-/** What the bars do at a fuel step, and the extracts it takes. */
 const stepHint = (step: FuelStep): string => {
   const { at, to, rate } = FUEL_STEPS[step]
   const extracts =
@@ -33,8 +32,7 @@ export function DesktopSettings({
 }) {
   // Shown at once; the status, read every few seconds, follows.
   const [options, setOptions] = useState(status.options)
-  // Where the thumb is while it moves. Saving restarts the companion, so only the release saves it.
-  const [dragged, setDragged] = useState<FuelStep | null>(null)
+  const [unsavedStep, setUnsavedStep] = useState<FuelStep | null>(null)
   const [error, setError] = useState('')
   const change = (patch: Partial<DesktopOptions>) => {
     const next = { ...options, ...patch }
@@ -47,11 +45,11 @@ export function DesktopSettings({
         setError(String(e))
       })
   }
-  const release = () => {
-    setDragged(null)
-    if (dragged && dragged !== options.fuelStep) change({ fuelStep: dragged })
+  const saveStep = () => {
+    setUnsavedStep(null)
+    if (unsavedStep && unsavedStep !== options.fuelStep) change({ fuelStep: unsavedStep })
   }
-  const step = dragged ?? options.fuelStep
+  const step = unsavedStep ?? options.fuelStep
   return (
     <>
       <h2>Automate</h2>
@@ -87,10 +85,10 @@ export function DesktopSettings({
                     value={step}
                     disabled={!options.refuel || !options.automate}
                     aria-describedby="fuel-step-hint"
-                    onChange={(e) => setDragged(parseFuelStep(e.target.value) ?? null)}
-                    onPointerUp={release}
-                    onKeyUp={release}
-                    onBlur={release}
+                    onChange={(e) => setUnsavedStep(parseFuelStep(e.target.value) ?? null)}
+                    onPointerUp={saveStep}
+                    onKeyUp={saveStep}
+                    onBlur={saveStep}
                   />
                 </label>
                 <div id="fuel-step-hint" className="hint">

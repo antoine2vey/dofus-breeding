@@ -16,9 +16,7 @@ export type FuelStep = 1 | 2 | 3 | 4
 
 /**
  * The game's four fuel steps (PaddockGaugesData): a bar holding `to` or less drains `rate` per 10 s
- * tick, and gives the mounts as many points. To run at a step, a bar is topped up to `to` once it
- * has drained to `at` or below. Fuel per point is the same at every step; the lower ones are slower
- * and take the extracts with a lower cap. Step 1 refills at 40000: a bar at 0 stops.
+ * tick, and gives the mounts as many points. Step 1 refills at 40000: a bar at 0 stops.
  */
 export const FUEL_STEPS: Readonly<
   Record<
@@ -33,7 +31,6 @@ export const FUEL_STEPS: Readonly<
 }
 export const DEFAULT_FUEL_STEP: FuelStep = 3
 
-/** A step from outside (command line, form field): the number or its digit, nothing else. */
 export const parseFuelStep = (x: unknown): FuelStep | undefined =>
   Object.values(FUEL_STEPS).find((s) => s.step === x || String(s.step) === x)?.step
 
@@ -58,18 +55,11 @@ export interface RefuelPlan {
   readonly passes: ReadonlyArray<ReadonlyArray<{ readonly id: number; readonly qty: number }>>
   /** Expected value of each planned bar once every pass has landed. */
   readonly expect: Readonly<Record<number, number>>
-  /** Bars that will fall short of the step's `to` for want of extracts, by how much. */
   readonly short: Readonly<Record<number, number>>
 }
 
 const capOf = (e: Extract) => (e.cap > 0 ? e.cap : BAR_MAX)
 
-/**
- * Plan the fills that bring every bar at or below the step's `at` back to its `to`. Within a tier,
- * the biggest items go first and the rest is covered by the smallest item that still covers it, so
- * the overshoot (spent partly) stays small. When a tier runs out, the next one covers for it, above
- * the step too. Stock is shared across bars and passes and never overspent.
- */
 export function planRefuel(
   bars: ReadonlyArray<{ readonly kind: number; readonly value: number }>,
   stock: ReadonlyArray<Extract>,

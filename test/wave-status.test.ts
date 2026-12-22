@@ -7,7 +7,6 @@ import { withUser } from '../src/tenant.js'
 
 const TestRepo = Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' })))
 
-/** The minutes announced for an enclos that starts love (usually 113 min) with these bars. */
 const loveMinutes = (fuel: { amour: number; xp: number; endurance: number }) =>
   Effect.gen(function* () {
     const repo = yield* Repo
@@ -31,7 +30,7 @@ it.effect('the time left follows the step the checked bar runs at', () =>
     expect(yield* loveMinutes({ ...other, amour: 160_000 })).toBeCloseTo(113, 0)
     expect(yield* loveMinutes({ ...other, amour: 120_000 })).toBeCloseTo(169.5, 0)
     expect(yield* loveMinutes({ ...other, amour: 60_000 })).toBeCloseTo(339, 0)
-    expect(yield* loveMinutes({ ...other, amour: 0 })).toBeCloseTo(113, 0) // empty: no pace to go by
+    expect(yield* loveMinutes({ ...other, amour: 0 })).toBeCloseTo(113, 0)
   })
 )
 

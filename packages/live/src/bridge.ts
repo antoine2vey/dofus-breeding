@@ -2447,10 +2447,6 @@ export interface RefuelOutcome {
   readonly calls: ReadonlyArray<{ readonly what: string; readonly result: unknown }>
 }
 
-/**
- * Refuel one paddock: open it, top its bars up as `step` asks (planRefuel: one fill per cap tier,
- * cheapest first), then reopen the paddock that was open. Spends inventory items.
- */
 export async function refuelPaddock(
   client: BridgeClient,
   paddock: number,
