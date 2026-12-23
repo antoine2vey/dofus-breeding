@@ -1,7 +1,9 @@
 import { BAR_MAX, FUEL_STEPS, type FuelStep, parseFuelStep } from '@dd/core'
 import { Fragment, useState } from 'react'
+import type { LiveFeed } from '../api'
 import { type DesktopOptions, type DesktopStatus, desktop } from '../desktop'
 import type { SpeciesMeta } from '../types'
+import { FuelEstimate } from './FuelEstimate'
 import { lasting } from './liveShared'
 
 const SWITCHES: { key: 'automate' | 'refuel' | 'optimakina' | 'autoInject'; label: string }[] = [
@@ -49,10 +51,12 @@ function Kamas(props: { label: string; value: number; onSave: (n: number) => voi
 /** What the companion does in the game. A change restarts it once it has ended its current action. */
 export function DesktopSettings({
   status,
-  species
+  species,
+  feed
 }: {
   status: DesktopStatus
   species: SpeciesMeta[]
+  feed: LiveFeed | null
 }) {
   // Shown at once; the status, read every few seconds, follows.
   const [options, setOptions] = useState(status.options)
@@ -118,6 +122,7 @@ export function DesktopSettings({
                 <div id="fuel-step-hint" className="hint">
                   {stepHint(step)}
                 </div>
+                <FuelEstimate step={step} options={options} feed={feed} />
                 {options.refuel && options.automate && (
                   <>
                     <label>

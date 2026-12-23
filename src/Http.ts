@@ -38,6 +38,7 @@ import {
 import { ingest } from './Engine.js'
 import { liveDetail, liveFeed } from './LiveFeed.js'
 import { wavePlan } from './Pipeline.js'
+import { parsePrices, pricesNow, pricesWanted, rememberPrices } from './Prices.js'
 import { type DragoPatch, Repo } from './Repo.js'
 import { requireUserId, withUser } from './tenant.js'
 
@@ -387,7 +388,7 @@ const router3 = router2.pipe(
         return HttpServerResponse.unsafeJson({ error: 'state required' }, { status: 400 })
       }
       const out = yield* ingest(species, state, body.build?.slice(0, 64) ?? null)
-      return HttpServerResponse.unsafeJson(out)
+      return HttpServerResponse.unsafeJson({ ...out, prices: yield* pricesWanted })
     }).pipe(Effect.tapErrorCause((cause) => Effect.logError('bridge ingest failed', cause)))
   ),
 
@@ -520,6 +521,18 @@ const router4 = router3.pipe(
         contentType: 'text/event-stream',
         headers: { 'cache-control': 'no-cache' }
       })
+    })
+  ),
+  // Average prices of the fuels and their ingredients, for the cost of the fuel shown in the app.
+  HttpRouter.get('/api/live/prices', Effect.map(pricesNow, HttpServerResponse.unsafeJson)),
+  HttpRouter.post(
+    '/api/live/prices',
+    Effect.gen(function* () {
+      const prices = parsePrices(yield* readBody, Date.now())
+      if (!prices)
+        return HttpServerResponse.unsafeJson({ error: 'averages required' }, { status: 400 })
+      yield* rememberPrices(prices)
+      return HttpServerResponse.unsafeJson({ ok: true })
     })
   ),
   // The companion reports a problem only it can see (extracts missing…), or, with no text, its end.

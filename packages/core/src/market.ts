@@ -402,3 +402,92 @@ export function planRestock(input: RestockInput): RestockPlan {
     toRead: [...new Set(unread.map((line) => line.itemId))]
   }
 }
+
+/** Every item a fuel's cost depends on. */
+export const PRICED_ITEMS: ReadonlySet<number> = new Set(
+  FUELS.flatMap((f) => [f.id, ...f.recipe.map(([id]) => id)])
+)
+
+export interface FuelPrices {
+  /** Ready made. Here and below, undefined = no average known. */
+  readonly bought: number | undefined
+  /** The sum of its ingredients. */
+  readonly crafted: number | undefined
+  readonly parts: ReadonlyArray<{
+    readonly itemId: number
+    readonly each: number
+    /** Of one. */
+    readonly price: number | undefined
+  }>
+}
+/** Average prices of one fuel item, whether or not it can be crafted. */
+export function priceFuel(fuel: Fuel, averages: Averages): FuelPrices {
+  const parts = fuel.recipe.map(([itemId, each]) => ({
+    itemId,
+    each,
+    price: averageOf(averages, itemId)
+  }))
+  const costs = parts.flatMap(({ each, price }) => (price === undefined ? [] : [each * price]))
+  return {
+    bought: averageOf(averages, fuel.id),
+    crafted: costs.length === parts.length ? sum(costs) : undefined,
+    parts
+  }
+}
+export const canCraft = (fuel: Fuel, craft: RestockInput['craft']): boolean =>
+  craft !== false && craft.jobLevel !== undefined && craft.jobLevel >= fuel.level
+
+export interface FuelCost {
+  readonly kind: Route['kind']
+  readonly fuel: Fuel
+  /** Average price of one: bought, or the sum of its ingredients. */
+  readonly unit: number
+  /** Whole items a day. */
+  readonly count: number
+  readonly cost: number
+}
+export interface DailyFuel {
+  readonly bar: number
+  readonly enclos: number
+  /** Drained in 24 h by all these enclos. */
+  readonly points: number
+  /** The cheapest per point; null = no average known. */
+  readonly best: FuelCost | null
+}
+
+/**
+ * What a day at this step costs, from the average prices alone: an order of size to choose a step by.
+ * `planRestock` is what decides a purchase, from the real offers.
+ */
+export function estimateFuel({
+  step,
+  active,
+  averages,
+  craft
+}: Pick<RestockInput, 'step' | 'averages' | 'craft'> & {
+  /** Bar kind → number of enclos where it is active. */
+  readonly active: Readonly<Record<number, number>>
+}): DailyFuel[] {
+  const unitsOf = (fuel: Fuel) => {
+    const { bought, crafted } = priceFuel(fuel, averages)
+    return [
+      ...(bought === undefined ? [] : [{ kind: 'buy' as const, fuel, unit: bought }]),
+      ...(crafted === undefined || !canCraft(fuel, craft)
+        ? []
+        : [{ kind: 'craft' as const, fuel, unit: crafted }])
+    ]
+  }
+  return Object.entries(active)
+    .filter(([, enclos]) => enclos > 0)
+    .map(([key, enclos]) => {
+      const bar = Number(key)
+      const points = FUEL_STEPS[step].rate * TICKS_PER_HOUR * 24 * enclos
+      const cheapest = FUELS.filter((f) => f.bar === bar && f.step === step)
+        .flatMap(unitsOf)
+        .sort((a, b) => a.unit / a.fuel.add - b.unit / b.fuel.add)[0]
+      if (!cheapest) return { bar, enclos, points, best: null }
+      const count = Math.ceil(points / cheapest.fuel.add)
+      return { bar, enclos, points, best: { ...cheapest, count, cost: count * cheapest.unit } }
+    })
+    .sort((a, b) => a.bar - b.bar)
+}

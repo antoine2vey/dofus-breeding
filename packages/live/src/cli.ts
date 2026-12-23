@@ -35,6 +35,7 @@ import {
   FUEL_STEPS,
   type FuelKey,
   type FuelStep,
+  PRICED_ITEMS,
   parseFuelStep,
   parseOptimakinaAsk,
   readIsComplete,
@@ -353,14 +354,35 @@ const runBridge = async () => {
   const store = createFileStore(spendingFile)
   const tripLog = stamped(console.log)
   let world: { readonly of: BridgeClient; readonly is: World } | undefined
+  const worldNow = () => {
+    if (world?.of !== client)
+      world = { of: client, is: createWorld(client, { alive, log: tripLog }) }
+    return world.is
+  }
+
+  /** Average prices, for the cost shown in the app: read when the backend asks, a while apart. */
+  const PRICES_AGAIN_MS = 5 * 60_000
+  let pricesTried = 0
+  const sendPrices = async () => {
+    if (Date.now() - pricesTried < PRICES_AGAIN_MS) return
+    pricesTried = Date.now()
+    try {
+      const averages = [...(await worldNow().averages())].filter(
+        ([id, price]) => PRICED_ITEMS.has(id) && price > 0
+      )
+      const jobLevel = (await worldNow().jobLevel()) ?? null
+      await backend.prices({ averages, jobLevel })
+      console.log(`  average prices sent: ${averages.length} of ${PRICED_ITEMS.size} items`)
+    } catch (err) {
+      console.warn(`  average prices not sent: ${(err as Error).message}`)
+    }
+  }
   const restock =
     spendingFile && execute && !dryRun
       ? createRestock({
           deps: {
             get world() {
-              if (world?.of !== client)
-                world = { of: client, is: createWorld(client, { alive, log: tripLog }) }
-              return world.is
+              return worldNow()
             },
             store,
             limits: spendingLimits,
@@ -802,6 +824,7 @@ const runBridge = async () => {
         keepWarned = false
         await notice('keep-alive', null)
         restock?.reset()
+        pricesTried = 0
         refuelRest.clear() // attempts made on the old process prove nothing about this one
         inFlight = null
         bridgeLost = false
@@ -845,6 +868,7 @@ const runBridge = async () => {
         ...(state.openPaddock ? [state.openPaddock] : [])
       ])
       const res = await backend.bridge(species, state)
+      if (res.prices) await sendPrices()
       if (!!res.pipeline !== waveRunning) {
         waveRunning = !!res.pipeline
         console.log(

@@ -11,11 +11,21 @@ export interface Backend {
   status(): Promise<unknown>
   /** Tell the player about a problem only the companion sees; null: it is over. */
   notice(key: string, text: string | null, level?: 'info'): Promise<void>
-  /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read. */
+  /** Average prices of the fuels and their ingredients, when `bridge` asked for them. */
+  prices(prices: Prices): Promise<void>
+  /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read.
+   *  `prices`: it wants the average prices. */
   bridge(
     species: string,
     state: BridgeState
-  ): Promise<IngestResult & { events?: string[]; pipeline?: boolean; soon?: boolean }>
+  ): Promise<
+    IngestResult & { events?: string[]; pipeline?: boolean; soon?: boolean; prices?: boolean }
+  >
+}
+
+export interface Prices {
+  readonly averages: ReadonlyArray<readonly [itemId: number, price: number]>
+  readonly jobLevel: number | null
 }
 
 export interface IngestResult {
@@ -98,6 +108,9 @@ export const createBackend = (base: string, token: string): Backend => {
     },
     async notice(key, text, level) {
       await call('/api/live/notice', { method: 'POST', body: JSON.stringify({ key, text, level }) })
+    },
+    async prices(prices) {
+      await call('/api/live/prices', { method: 'POST', body: JSON.stringify(prices) })
     },
     async bridge(species, state) {
       const res = await call('/api/live/bridge', {

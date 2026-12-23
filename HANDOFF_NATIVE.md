@@ -788,6 +788,8 @@ Learned from three real trips (2026-12-23), each covered by a test:
 - The journal (`trace.ts`): every trip writes each step with its time and duration, every change seen (map, kamas, bag), every price next to its average, every option with its cost or why it is out, and what the client shows when a window or a journey fails. In the app: `logs\companion.log`.
 - One attempt 90 s earlier stopped before leaving: two clicks on the paddock element, no window within 20 s each. The same click opened it within a second on the next run. Cause unknown.
 
+The Carburant tab (`FuelTab.tsx`) shows the cost per day of each step and the average price of every fuel, ready made and crafted; the settings show the cost of the step chosen in one line. `estimateFuel` (core) takes, per bar active right now, the cheapest per point of the step's fuels, bought or crafted, at the game's average prices. The backend asks for the prices in its answer to `/api/live/bridge` (`prices: true`, when it has none or they are an hour old) and the companion posts them to `/api/live/prices`; they are kept in memory (`src/Prices.ts`). Averages can sit well under the real offers: Os de Pékeualak averaged 2995 on 2026-12-23 and the cheapest one on sale was 4599.
+
 ### Twins in the mating window (2026-12-23)
 
 After twins, the mating window keeps the second one's name through every later cross with one child. Each of those crosses was read as "not observed in time" and its child got no parents. `labSession` now reads the names left in the window before Validate and counts them as known, and `childrenOf` ignores known names.

@@ -2,6 +2,7 @@ import {
   authorise,
   DEFAULT_SPENDING_LIMITS,
   EMPTY_LEDGER,
+  estimateFuel,
   FUELS,
   type FuelStep,
   judgePrice,
@@ -468,5 +469,44 @@ describe('whatever the offers', () => {
     }
     // The invariant holds for nothing if nothing is ever bought, or the limit never bites.
     for (const [what, times] of Object.entries(seen)) expect(times, what).toBeGreaterThan(5)
+  })
+})
+
+describe('estimateFuel', () => {
+  const craft = { jobLevel: 200 }
+
+  it('counts a day of every active bar at the pace of the step', () => {
+    const [low, high] = ([1, 2] as const).map(
+      (step) => estimateFuel({ step, active: { 3: 2 }, averages, craft: false })[0]!
+    )
+    // 10 then 20 points per 10 s, in 2 enclos.
+    expect([low!.points, high!.points]).toEqual([172_800, 345_600])
+  })
+
+  it('takes the cheapest per point: the ingredients when they cost less than the fuel', () => {
+    const [bar] = estimateFuel({ step: 2, active: { 3: 1 }, averages, craft })
+    // 31 + 2947 + 512 for 8000 points, against 5434 ready made or a Gigantesque crafted for 4772.
+    expect(bar!.best).toMatchObject({ kind: 'craft', unit: 3490, count: 22, cost: 22 * 3490 })
+    expect(bar!.best!.fuel.id).toBe(GRAND)
+  })
+
+  it('counts only ready made fuel without craft, a known job level or a high enough one', () => {
+    for (const no of [false, { jobLevel: undefined }, { jobLevel: 1 }] as const)
+      expect(
+        estimateFuel({ step: 2, active: { 3: 1 }, averages, craft: no })[0]!.best
+      ).toMatchObject({ kind: 'buy', unit: 5434, count: 22 })
+  })
+
+  it('never crafts from an ingredient without a price, and says when nothing has one', () => {
+    const noFeather = new Map([...averages].filter(([id]) => id !== 14512 && id !== 8083))
+    const best = estimateFuel({ step: 2, active: { 3: 1 }, averages: noFeather, craft })[0]!.best
+    expect(best?.kind).toBe('buy')
+    expect(estimateFuel({ step: 2, active: { 4: 1 }, averages, craft })).toMatchObject([
+      { bar: 4, enclos: 1, best: null }
+    ])
+  })
+
+  it('leaves out the bars active nowhere', () => {
+    expect(estimateFuel({ step: 2, active: { 3: 0 }, averages, craft })).toEqual([])
   })
 })

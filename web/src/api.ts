@@ -186,6 +186,13 @@ export interface LiveFeed {
   gone: number
 }
 
+/** GET /api/live/prices: the game's averages for the fuels and their ingredients. */
+export interface LivePrices {
+  at: number
+  averages: [itemId: number, price: number][]
+  jobLevel: number | null
+}
+
 /** GET /api/live/detail: the long parts, for the Diagnostic tab. */
 export interface LiveDetail {
   bridge: {
@@ -369,6 +376,7 @@ export const api = {
     request(`/api/live/detail?species=${encodeURIComponent(species)}`).then((r) =>
       json<LiveDetail>(r)
     ),
+  livePrices: () => request('/api/live/prices').then((r) => json<LivePrices | null>(r)),
   liveToken: () =>
     request('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
   liveTokenRevoke: () =>

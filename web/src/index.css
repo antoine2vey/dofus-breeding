@@ -1033,6 +1033,92 @@ button.lv-enclos {
   margin: 12px 0;
 }
 
+.set-list > div {
+  display: grid;
+  gap: 8px;
+}
+.fuel-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.fuel-steps .card {
+  display: grid;
+  gap: 4px;
+  color: var(--text);
+  font-weight: 400;
+  font-size: 12px;
+  text-align: left;
+}
+.fuel-steps .card.on {
+  border-color: var(--accent);
+}
+.fuel-day {
+  font-size: 22px;
+  font-weight: 800;
+}
+.fuel-day small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.fuel-over {
+  color: #f0a08f;
+}
+.fuel-scroll {
+  overflow-x: auto;
+}
+.fuel-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.fuel-table :is(th, td) {
+  padding: 5px 16px 5px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.fuel-table thead th {
+  color: var(--muted);
+  font-weight: 400;
+}
+.fuel-table :is(th, td):first-child,
+.fuel-table .fuel-parts {
+  text-align: left;
+}
+.fuel-table .fuel-parts {
+  width: 100%;
+  min-width: 260px;
+  white-space: normal;
+}
+.fuel-table td.fuel-parts b {
+  font-weight: 600;
+}
+.fuel-table small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.fuel-table .fuel-bar th {
+  padding-top: 16px;
+  font-size: 14px;
+}
+.fuel-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+.fuel-best {
+  color: var(--accent);
+  font-weight: 700;
+}
+.fuel-total td {
+  font-weight: 700;
+}
+
 @media (max-width: 760px) {
   .tabs {
     order: 3;

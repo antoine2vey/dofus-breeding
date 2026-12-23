@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { api, type LiveFeed, type Me, setUnauthorizedHandler } from './api'
 import { DesktopSettings } from './components/DesktopSettings'
 import { DiagnosticTab } from './components/DiagnosticTab'
+import { FuelTab } from './components/FuelTab'
 import { HerdTab } from './components/HerdTab'
 import { HomeTab } from './components/HomeTab'
 import { ago } from './components/liveShared'
@@ -12,9 +13,10 @@ import { type DesktopStatus, desktop, isDesktop } from './desktop'
 import type { AppState, Species } from './types'
 
 type SettingsSection = 'webhook' | 'species' | 'live'
-type Tab = 'home' | 'herd' | 'diagnostic'
+type Tab = 'home' | 'fuel' | 'herd' | 'diagnostic'
 const TABS: ReadonlyArray<readonly [Tab, string]> = [
   ['home', 'Accueil'],
+  ['fuel', 'Carburant'],
   ['herd', 'Troupeau'],
   ['diagnostic', 'Diagnostic']
 ]
@@ -263,6 +265,8 @@ export default function App() {
             now={now}
             onCycle={(cycle) => setFeed((f) => f && { ...f, cycle })}
           />
+        ) : tab === 'fuel' ? (
+          <FuelTab feed={feed} status={status} now={now} />
         ) : (
           <DiagnosticTab species={species} feed={feed} status={status} />
         )}
@@ -270,7 +274,7 @@ export default function App() {
 
       {status && (
         <Modal open={automateOpen} onClose={() => setAutomateOpen(false)}>
-          <DesktopSettings status={status} species={enabledSpecies} />
+          <DesktopSettings status={status} species={enabledSpecies} feed={feed} />
         </Modal>
       )}
 

@@ -1,4 +1,4 @@
-import type { FeedCommand, FeedMount } from '../api'
+import type { FeedCommand, FeedMount, LiveFeed } from '../api'
 
 /** Bridge bar kinds (BRIDGE_CALIBRATION): kind → fuel key, label, colour. */
 export const BARS: { kind: number; key: string; label: string; color: string }[] = [
@@ -9,6 +9,21 @@ export const BARS: { kind: number; key: string; label: string; color: string }[]
   { kind: 4, key: 'amour', label: 'Amour', color: '#f05a6e' },
   { kind: 5, key: 'xp', label: 'XP', color: '#f0b98a' }
 ]
+
+/** Bar kind → number of occupied enclos where it is active, as last read in the game. */
+export const activeBars = (feed: LiveFeed): Record<number, number> => {
+  const read = [...(feed.bridge?.surveyed ?? []), feed.bridge?.openPaddock ?? []].flat()
+  const active: Record<number, number> = {}
+  for (const e of feed.enclos) {
+    if (e.mountIds.length === 0) continue
+    // The open paddock comes last: its read is the latest.
+    const game = read.filter((p) => String(p.index) === e.gameId).at(-1)
+    for (const { kind, key } of BARS)
+      if (game ? game.checked.includes(kind) : e.focus.includes(key))
+        active[kind] = (active[kind] ?? 0) + 1
+  }
+  return active
+}
 
 export const ago = (now: number, ts: number | null | undefined): string => {
   if (!ts) return '—'
