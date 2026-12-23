@@ -261,7 +261,7 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
 
     const breeding = yield* breedingStatus(species)
     if (breeding?.on) {
-      const recent = yield* repo.breedCommandsSince(breeding.startedAt)
+      const recent = yield* repo.breedCommandsSince(species, breeding.startedAt)
       const wait = yield* besideWave(species, blocking(species, yield* openCommands, beside))
       yield* guard('breeding step', besideWave(species, runBreeding(species, { ...wait, recent })))
     }

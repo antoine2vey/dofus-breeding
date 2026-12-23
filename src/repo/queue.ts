@@ -115,8 +115,8 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
       return rows.length
     })
 
-  /** Breed commands created since `since`, newest first, with what the game gave back. */
-  const breedCommandsSince = (since: number) =>
+  /** Breed commands of a species created since `since`, newest first, with what the game gave back. */
+  const breedCommandsSince = (species: Species, since: number) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
       return yield* sql<{
@@ -129,7 +129,7 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
         created_at: number
       }>`
         SELECT kind, payload, state, acked_at, last_error, result, created_at FROM live_command
-        WHERE user_id = ${uid} AND kind = 'breed' AND created_at >= ${since} ORDER BY id DESC
+        WHERE user_id = ${uid} AND species = ${species} AND kind = 'breed' AND created_at >= ${since} ORDER BY id DESC
       `
     })
 
