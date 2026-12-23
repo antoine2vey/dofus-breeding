@@ -773,7 +773,7 @@ First real trip, 2026-12-22 23:55, step 2, Maturité, `--restock-trial maturite`
 
 - Unfollowing an item empties its lot list a moment later, which looks like an answer with nothing on sale. `offers` waits 3 s for lots before it says so.
 - The first click on the resource shop did nothing, the second one opened it. Probably sent before the journey had ended: `market.ts` now waits for that.
-- Not tried in the game yet: crafting, a refused purchase, an item with no seller.
+- Not tried in the game yet: a refused purchase, an item with no seller.
 - `allowAutoZaap` was on: a journey may pay a zaap, which the spending limits do not count.
 
 Learned from three real trips (2026-12-23), each covered by a test:
@@ -782,7 +782,11 @@ Learned from three real trips (2026-12-23), each covered by a test:
 - An ingredient may cost up to 5 % of the fuel's average above its own limit (`ingredientSlack`): one flower at 47 against 46.5 had blocked the cheaper craft.
 - A craft whose ingredients are all paid for is not judged on price again.
 - The workshop is given 15 s to show the ingredients. That the bag reads empty just after it opens is inferred, not seen. A failed craft no longer leads to buying the fuel ready-made.
-- No craft has gone through in the game yet.
+- First craft in the game: 2026-12-23 01:16, 2 × Gigantesque Philtre de Maturité from ingredients already in the bag, budget 0, 0 kamas spent, whole trip 36 s. Bag 3 → 5, ingredients used up.
+- First whole trip that buys then crafts: 2026-12-23 01:22, limits of the trial, 6 ingredients for 9974 kamas, 2 × Gigantesque Philtre de Maturité crafted, home in 79 s. Kamas and bag checked afterwards.
+- With the workshop open, the client's bag goes from 680 to 2033 kinds of items (the bank, by the look of it). What is carried after a craft is therefore worked out from the bag read just before, not read there.
+- The journal (`trace.ts`): every trip writes each step with its time and duration, every change seen (map, kamas, bag), every price next to its average, every option with its cost or why it is out, and what the client shows when a window or a journey fails. In the app: `logs\companion.log`.
+- One attempt 90 s earlier stopped before leaving: two clicks on the paddock element, no window within 20 s each. The same click opened it within a second on the next run. Cause unknown.
 
 ### Twins in the mating window (2026-12-23)
 

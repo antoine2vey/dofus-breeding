@@ -77,6 +77,7 @@ import {
   trialTrip
 } from './restock.js'
 import { supplyText, type World } from './supply.js'
+import { stamped } from './trace.js'
 
 const args = process.argv.slice(2)
 const opt = (name: string, fallback: string): string => {
@@ -188,11 +189,11 @@ const runBridge = async () => {
     return
   }
   if (trialBar !== undefined) {
-    const log = (line: string) => console.log(`${new Date().toLocaleTimeString()} ${line}`)
+    const log = stamped(console.log)
     const awake = createKeepAlive(() => client, log)
     const out = await trialTrip(
       {
-        world: createWorld(client, { alive: () => awake.ping() }),
+        world: createWorld(client, { alive: () => awake.ping(), log }),
         store: createFileStore(spendingFile),
         limits: spendingLimits,
         sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
@@ -350,20 +351,22 @@ const runBridge = async () => {
   }
 
   const store = createFileStore(spendingFile)
+  const tripLog = stamped(console.log)
   let world: { readonly of: BridgeClient; readonly is: World } | undefined
   const restock =
     spendingFile && execute && !dryRun
       ? createRestock({
           deps: {
             get world() {
-              if (world?.of !== client) world = { of: client, is: createWorld(client, { alive }) }
+              if (world?.of !== client)
+                world = { of: client, is: createWorld(client, { alive, log: tripLog }) }
               return world.is
             },
             store,
             limits: spendingLimits,
             sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
             now: Date.now,
-            log: (line) => console.log(line),
+            log: tripLog,
             stopped: () => stopping
           },
           step: fuelStep,

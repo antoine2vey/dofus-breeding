@@ -83,6 +83,7 @@ interface Game {
   save?: (state: SupplyState, game: ReturnType<typeof fakeGame>) => void
   /** How the server answers the nth purchase (from 1): ms before, or what it does instead. */
   answer?: (n: number) => { after: number; kamas?: number; items?: number } | 'nothing'
+  log?: (line: string) => void
 }
 
 function fakeGame(setup: Game) {
@@ -208,7 +209,7 @@ function start(setup: Game = {}) {
     limits: { ...DEFAULT_SPENDING_LIMITS, ...setup.limits },
     sleep: async (ms) => game.pass(ms),
     now: game.now,
-    log: () => {},
+    log: setup.log ?? (() => {}),
     stopped: () => game.stop
   }
   const wanted = Object.entries(setup.needs ?? { 3: 64000 })
@@ -315,6 +316,30 @@ describe('a trip that goes well', () => {
 })
 
 describe('the workshop', () => {
+  it('does not count the fuel in the bank, listed with the bag while the workshop is open', async () => {
+    const dear = Object.fromEntries(
+      FUELS.filter((f) => f.bar === 1 && f.step === 2).map((f) => [f.id, f])
+    )
+    const run = await trip({
+      craft: true,
+      needs: { 1: 20000, 3: 80000 },
+      averages: new Map([...averages, ...Object.values(dear).map((f) => [f.id, f.add] as const)]),
+      shelves: shelves(
+        Object.fromEntries(Object.values(dear).map((f) => [f.id, { 1: f.add * 10 }]))
+      ),
+      world: (game) => ({
+        carried: async () => {
+          const bag = new Map(await game.world.carried())
+          if (game.window === 'workshop') for (const { id } of Object.values(dear)) bag.set(id, 100)
+          return bag
+        }
+      })
+    })
+    expect(run.out.crafted).toEqual([{ itemId: GRAND, count: 10 }])
+    expect(run.out.missing.map(({ bar }) => bar)).toEqual([1])
+    expectHome(run)
+  })
+
   /** Opening the workshop empties the bag as the client shows it, for `ms`. */
   const blindFor = (ms: number) => (game: ReturnType<typeof fakeGame>) => {
     let blindUntil = 0
@@ -1023,5 +1048,79 @@ describe('supplyText', () => {
     })!
     expect(text.length).toBe(NOTICE_MAX)
     expect(text).toMatch(/^Achats bloqués/)
+  })
+})
+
+describe('the journal', () => {
+  const journal = async (setup: Game) => {
+    const lines: string[] = []
+    const run = await trip({ ...setup, log: (line) => lines.push(line) })
+    /** The lines holding these words are there, in this order. */
+    const tells = (...words: string[]) => {
+      let from = 0
+      for (const word of words) {
+        const at = lines.findIndex((line, i) => i >= from && line.includes(word))
+        expect(at, `"${word}" after line ${from} of\n${lines.join('\n')}`).toBeGreaterThanOrEqual(0)
+        from = at + 1
+      }
+    }
+    return { run, lines, tells }
+  }
+
+  it('tells a whole trip: prices, choice, purchases, craft, way home', async () => {
+    const { tells } = await journal({ craft: true, needs: { 3: 80000 } })
+    tells(
+      'trip (step 2, craft on) begins',
+      'from the average prices',
+      'accounts saved: purchases open, away from',
+      'travelling to -16,3',
+      'arrived in -16,3',
+      'open the resource shop: ok',
+      '(593), average 31: 1 at 31, 10 at 310 (31 each)',
+      'arrived in -19,1',
+      'every price read: craft 10 × Grand Philtre de Maturité for 34900',
+      'option: craft 10 × Grand Philtre',
+      'option: buy 10 × Grand Philtre de Maturité for 54990',
+      'back for the ingredients of Grand Philtre',
+      'ingredients read again: craft 10 × Grand Philtre',
+      'purchase #1 allowed',
+      'send the purchase of',
+      'bought (paid-and-received)',
+      'to craft: 10 × Grand Philtre',
+      'arrived in -20,1',
+      '10 of 10 × Grand Philtre de Maturité made',
+      'going home to 5,7',
+      'open the paddocks: ok',
+      'accounts saved: purchases open, at the paddocks',
+      'ends after'
+    )
+  })
+
+  it('says why a price is refused', async () => {
+    const all = Object.entries(FUEL_SHELVES).map(([id, shelf]) => [id, abnormal(shelf)])
+    const { tells } = await journal({ shelves: shelves(Object.fromEntries(all)) })
+    tells(
+      '[above-average]',
+      'nothing acceptable',
+      'ruled out: buy Petit',
+      'over the limit of',
+      'going home'
+    )
+  })
+
+  it('says which step failed, after how long, and what stopped the trip', async () => {
+    const { tells } = await journal({
+      world: () => ({
+        openShop: async () => {
+          throw new Error('no window')
+        }
+      })
+    })
+    tells(
+      'open the fuel shop …',
+      'open the fuel shop: FAILED after 0 ms: no window',
+      'trying again',
+      'going home to 5,7, trip cut: {"reason":"window","window":"fuel"}'
+    )
   })
 })

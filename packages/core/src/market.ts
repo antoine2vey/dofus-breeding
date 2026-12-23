@@ -253,7 +253,7 @@ function priceLine(
   itemId: number,
   count: number,
   max: number,
-  { averages, offers }: RestockInput,
+  { averages, offers }: Pick<RestockInput, 'averages' | 'offers'>,
   rules: RestockRules,
   slack = 0
 ): BuyLine | RouteRefusal {
@@ -289,7 +289,7 @@ function priceLine(
 function buyRoute(
   fuel: Fuel,
   points: number,
-  input: RestockInput,
+  input: Omit<RestockInput, 'needs'>,
   rules: RestockRules
 ): Route | RouteRefusal {
   const max = Math.floor((points * rules.maxOverbuy) / fuel.add)
@@ -312,9 +312,8 @@ const worthOf = (itemId: number, average: number, offers: RestockInput['offers']
 function craftRoute(
   fuel: Fuel,
   points: number,
-  input: RestockInput,
-  rules: RestockRules,
-  carried: ReadonlyMap<number, number>
+  input: Omit<RestockInput, 'needs'>,
+  rules: RestockRules
 ): Route | RouteRefusal {
   if (!input.craft) return { reason: 'craft-off' }
   const has = input.craft.jobLevel
@@ -332,7 +331,7 @@ function craftRoute(
   for (const [itemId, each] of fuel.recipe) {
     const average = averageOf(input.averages, itemId)
     if (average === undefined) return { reason: 'no-reference', itemId, missing: 'average' }
-    const own = Math.min(carried.get(itemId) ?? 0, count * each)
+    const own = Math.min(input.carried.get(itemId) ?? 0, count * each)
     const missing = count * each - own
     // Carried ingredients could be sold instead: using them up costs what they are worth.
     if (input.begun?.id !== fuel.id) cost += own * worthOf(itemId, average, input.offers)
@@ -354,6 +353,23 @@ function craftRoute(
 const cheapestOf = (routes: ReadonlyArray<Route>): Route | undefined =>
   routes.reduce<Route | undefined>((a, b) => (a && a.cost <= b.cost ? a : b), undefined)
 
+/** Every way to cover one bar's need, and why each of the others is out. */
+export function compareRoutes(
+  { bar, points }: BarNeed,
+  input: Omit<RestockInput, 'needs'>
+): { readonly routes: Route[]; readonly refused: Array<BarRestock['refused'][number]> } {
+  const rules = { ...DEFAULT_RESTOCK_RULES, ...input.rules }
+  const routes: Route[] = []
+  const refused: Array<BarRestock['refused'][number]> = []
+  for (const fuel of FUELS.filter((f) => f.bar === bar && f.step === input.step))
+    for (const kind of ['buy', 'craft'] as const) {
+      const route = (kind === 'buy' ? buyRoute : craftRoute)(fuel, points, input, rules)
+      if ('reason' in route) refused.push({ kind, fuelId: fuel.id, why: route })
+      else routes.push(route)
+    }
+  return { routes, refused }
+}
+
 /** Every route covers its bar's whole need, so the lowest cost is the lowest cost per useful point. */
 export function planRestock(input: RestockInput): RestockPlan {
   const rules = { ...DEFAULT_RESTOCK_RULES, ...input.rules }
@@ -361,19 +377,9 @@ export function planRestock(input: RestockInput): RestockPlan {
   const bars = input.needs
     .filter((need) => need.points > 0)
     .map(({ bar, points }): BarRestock => {
-      const refused: Array<BarRestock['refused'][number]> = []
-      const routes: Record<Route['kind'], Route[]> = { buy: [], craft: [] }
-      for (const fuel of FUELS.filter((f) => f.bar === bar && f.step === input.step))
-        for (const kind of ['buy', 'craft'] as const) {
-          const route =
-            kind === 'buy'
-              ? buyRoute(fuel, points, input, rules)
-              : craftRoute(fuel, points, input, rules, carried)
-          if ('reason' in route) refused.push({ kind, fuelId: fuel.id, why: route })
-          else routes[kind].push(route)
-        }
-      const buy = cheapestOf(routes.buy)
-      const craft = cheapestOf(routes.craft)
+      const { routes, refused } = compareRoutes({ bar, points }, { ...input, carried })
+      const buy = cheapestOf(routes.filter(({ kind }) => kind === 'buy'))
+      const craft = cheapestOf(routes.filter(({ kind }) => kind === 'craft'))
       const worthCrafting =
         craft !== undefined && (!buy || craft.cost <= buy.cost * (1 - rules.minCraftSaving))
       const route = (worthCrafting ? craft : buy) ?? null

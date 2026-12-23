@@ -17,12 +17,12 @@ import {
   authorise,
   type BarNeed,
   type BarRestock,
+  compareRoutes,
   EMPTY_LEDGER,
   FUELS,
   type Fuel,
   type FuelStep,
   type Halt,
-  INGREDIENT_NAMES,
   judgePrice,
   type Ledger,
   type Offer,
@@ -37,6 +37,7 @@ import {
   settle,
   spendable
 } from '@dd/core'
+import { nameOf, offersText, optionsText, routeText, traceWorld } from './trace.js'
 
 export interface Place {
   readonly x: number
@@ -271,6 +272,11 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
   }
   const persist = async (next: SupplyState) => {
     saved = await attempt('saving', () => store.save(next))
+    const { ledger, away } = next
+    if (saved)
+      log(
+        `supply: accounts saved: purchases ${ledger.state.kind}, ${away ? 'away from' : 'at'} the paddocks`
+      )
     return saved
   }
 
@@ -290,6 +296,8 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
   ): Promise<Answer | undefined> => {
     if (state.ledger.state.kind !== 'pending') return undefined
     const { purchase } = state.ledger.state
+    const from = now()
+    log(`supply: purchase #${purchase.id} sent, waiting for the kamas and the bag to move`)
     for (;;) {
       const lastLook = now() >= until || !patient()
       const seen = await look(purchase.itemId)
@@ -311,10 +319,17 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
         if (evidence === 'paid-and-received') add(bought, purchase.itemId, purchase.lot)
         const answer =
           evidence === 'mismatch' ? 'halted' : evidence === 'nothing-moved' ? 'released' : 'bought'
-        log(`supply: ${purchase.lot} × ${nameOf(purchase.itemId)} at ${purchase.price}: ${answer}`)
+        log(
+          `supply: purchase #${purchase.id}, ${purchase.lot} × ${nameOf(purchase.itemId)} at ${purchase.price}: ${answer} (${evidence}) after ${now() - from} ms, kamas ${purchase.kamas} → ${kamas}, carried ${state.heldBefore} → ${seen.held}`
+        )
         return answer
       }
-      if (lastLook) return 'unanswered'
+      if (lastLook) {
+        log(
+          `supply: purchase #${purchase.id}: no answer after ${now() - from} ms, kamas ${purchase.kamas} → ${seen?.kamas ?? 'unreadable'}, carried ${state.heldBefore} → ${seen?.held ?? 'unreadable'} (${evidence ?? 'nothing seen'})`
+        )
+        return 'unanswered'
+      }
       await sleep(POLL_MS)
     }
   }
@@ -323,7 +338,12 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
     const kamas = await world.kamas()
     const heldBefore = (await world.carried()).get(order.itemId) ?? 0
     const asked = authorise(state.ledger, deps.limits, order, kamas, now())
-    if (!asked.ok) return cutOf(asked.refusal, order.price)
+    const what = `${order.lot} × ${nameOf(order.itemId)} at ${order.price}`
+    if (!asked.ok) {
+      log(`supply: purchase of ${what} not allowed: ${JSON.stringify(asked.refusal)}`)
+      return cutOf(asked.refusal, order.price)
+    }
+    log(`supply: purchase #${asked.pending.id} allowed: ${what}, kamas ${kamas}`)
     const pending: SupplyState = { ...state, ledger: asked.ledger, heldBefore }
     if (!(await persist(pending))) return { reason: 'save-failed' }
     state = pending
@@ -364,8 +384,9 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
   const craft = async (fuel: Fuel, count: number): Promise<Cut | undefined> => {
     const held = async () => (await world.carried()).get(fuel.id) ?? 0
     const before = await held()
-    const until = now() + CRAFT_START_MS + count * CRAFT_EACH_MS
-    log(`supply: crafting ${count} × ${fuel.name}`)
+    const from = now()
+    const until = from + CRAFT_START_MS + count * CRAFT_EACH_MS
+    log(`supply: crafting ${count} × ${fuel.name}, ${before} carried`)
     await attempt('crafting', () => world.craft(fuel.id, count))
     let made = 0
     for (;;) {
@@ -375,6 +396,7 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
       if (made >= count || now() >= until) break
       await sleep(POLL_MS)
     }
+    log(`supply: ${made} of ${count} × ${fuel.name} made after ${now() - from} ms`)
     if (made > 0) add(crafted, fuel.id, made)
     return made >= count
       ? undefined
@@ -404,19 +426,26 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
 
   const go = async (to: Place, giveUp: () => Cut | undefined): Promise<Cut | undefined> => {
     await attempt('closing the window', () => world.closeWindow())
-    const until = now() + TRAVEL_MS
+    const from = now()
+    const until = from + TRAVEL_MS
     let here = await whereNow()
-    if (samePlace(here, to)) return undefined
+    if (samePlace(here, to)) {
+      log(`supply: already in ${to.x},${to.y}`)
+      return undefined
+    }
     for (let sent = 0; sent < TRAVEL_SENDS && now() < until; sent++) {
       const held = await waitUntilFree(giveUp)
       if (held) return held
-      log(`supply: travelling to ${to.x},${to.y}`)
+      log(`supply: travelling to ${to.x},${to.y}, try ${sent + 1} of ${TRAVEL_SENDS}`)
       await attempt('travelling', () => world.travel(to))
       let movedAt = now()
       while (now() - movedAt < STILL_MS && now() < until) {
         await sleep(TRAVEL_POLL_MS)
         const place = await whereNow()
-        if (samePlace(place, to)) return undefined
+        if (samePlace(place, to)) {
+          log(`supply: arrived in ${to.x},${to.y} after ${now() - from} ms`)
+          return undefined
+        }
         const cut = giveUp()
         if (cut) return cut
         if ((await whyBusy()) !== undefined) {
@@ -429,12 +458,16 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
         }
       }
     }
+    log(`supply: ${to.x},${to.y} not reached after ${now() - from} ms`)
     return { reason: 'no-arrival', to }
   }
 
   const open = async (window: Window): Promise<Cut | undefined> => {
     for (let tries = 0; tries < WINDOW_TRIES; tries++) {
-      if (tries > 0) await sleep(WINDOW_RETRY_MS)
+      if (tries > 0) {
+        log(`supply: trying again in ${WINDOW_RETRY_MS} ms`)
+        await sleep(WINDOW_RETRY_MS)
+      }
       const opened = await attempt(`opening the window (${window})`, () => {
         if (window === 'workshop') return world.openWorkshop()
         if (window === 'paddocks') return world.openPaddocks()
@@ -495,6 +528,10 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
     missing: ReadonlyArray<BarRestock> = []
   ): Promise<SupplyOutcome> => {
     const { away } = state
+    if (away)
+      log(
+        `supply: going home to ${away.home.x},${away.home.y}${cut ? `, trip cut: ${JSON.stringify(cut)}` : ''}`
+      )
     const stuck = away
       ? ((await go(away.home, () => undefined)) ?? (await open('paddocks')))
       : undefined
@@ -591,12 +628,20 @@ const planOuting = (
     return { ...why, price: Math.min(why.price, ...fair.map(({ price }) => price)) }
   }
 
+  /**
+   * What is really carried once the crafts are done: with the workshop open, the game lists 1355 more
+   * kinds of items (the bank, by the look of it), and fuel in there does not reach the paddocks.
+   */
+  let atWorkshop: ReadonlyMap<number, number> | undefined
+  /** The needs as last planned, with what was carried: for the journal. */
+  let planned: Pick<RestockInput, 'carried' | 'needs' | 'rules'> | undefined
   const bars = async (): Promise<BarRestock[]> => {
-    const carried = new Map(await world.carried())
+    const carried = new Map(atWorkshop ?? (await world.carried()))
     const kamas = await world.kamas()
     const wanted = needs(carried).filter((need) => need.points > 0)
     const maxPurchase = spendable(session.ledger(), limits, kamas, now())
     let budget = spendable(session.ledger(), withoutLotLimit(limits), kamas, now())
+    planned = { carried: new Map(carried), needs: wanted, rules: { maxPurchase } }
 
     const planBar = (need: BarNeed, over: Partial<RestockInput>): BarRestock => {
       const plan = planRestock({
@@ -676,7 +721,9 @@ const planOuting = (
   const read = async (itemId: number) => {
     reads++
     try {
-      offers.set(itemId, await world.offers(itemId))
+      const seen = await world.offers(itemId)
+      offers.set(itemId, seen)
+      log(`supply: ${offersText(itemId, seen, averages)}`)
       unanswered = 0
     } catch (err) {
       // The server may not answer for an item nobody sells: that one is skipped. Several in a row
@@ -695,8 +742,12 @@ const planOuting = (
       const cut = tired()
       if (cut) return cut
       const todo = next(await bars())
-      if (todo.kind === 'done') return undefined
+      if (todo.kind === 'done') {
+        log('supply: nothing more to do in this shop')
+        return undefined
+      }
       if (todo.kind === 'read') {
+        log(`supply: ${todo.items.length} price(s) to read`)
         for (const itemId of todo.items) {
           const cut = tired()
           if (cut) return cut
@@ -704,11 +755,14 @@ const planOuting = (
         }
         justRead = undefined
       } else if (todo.purchase.itemId !== justRead) {
+        log(`supply: reading ${nameOf(todo.purchase.itemId)} again just before buying it`)
         await read(todo.purchase.itemId)
         justRead = todo.purchase.itemId
       } else {
         if (todo.bar.route?.kind === 'craft') started.set(todo.bar.bar, todo.bar.route.fuel)
         purchases++
+        if (todo.bar.route)
+          log(`supply: buying for bar ${todo.bar.bar}: ${routeText(todo.bar.route)}`)
         const cut = await session.purchase(todo.purchase)
         if (cut) return cut
         justRead = undefined
@@ -731,12 +785,16 @@ const planOuting = (
       return firstPurchase(scope.filter(({ route }) => route?.kind === 'buy'))
     }
 
-  const logComparison = (all: ReadonlyArray<BarRestock>) => {
+  /** Every option of every bar and the one kept. */
+  const explain = (when: string, all: ReadonlyArray<BarRestock>) => {
     for (const { bar, points, route } of all) {
-      const says = route
-        ? `${route.kind} ${route.count} × ${route.fuel.name} for ${Math.round(route.cost)}`
-        : 'nothing acceptable'
-      log(`supply: bar ${bar}, ${points} points, every price read: ${says}`)
+      log(
+        `supply: bar ${bar}, ${points} points, ${when}: ${route ? routeText(route) : 'nothing acceptable'}`
+      )
+      if (!planned) continue
+      const input = { step, averages, offers, craft: craft && { jobLevel }, ...planned }
+      const { routes, refused } = compareRoutes({ bar, points }, input)
+      for (const line of optionsText(routes, refused)) log(`supply:   ${line}`)
     }
   }
   /** Every ingredient of every size, before the first choice: an average can hide a bargain. */
@@ -763,6 +821,7 @@ const planOuting = (
   const visit = async (place: Place, window: Window) => {
     const cut = tired()
     if (cut) return cut
+    atWorkshop = undefined
     return (await session.go(place, tired)) ?? (await session.open(window))
   }
 
@@ -794,21 +853,47 @@ const planOuting = (
 
   const craftReady = async (): Promise<Cut | undefined> => {
     const crafts = await craftable()
-    if (crafts.length === 0) return undefined
-    return (await visit(WORKSHOP, 'workshop')) ?? (await craftAll(crafts))
+    if (crafts.length === 0) {
+      log('supply: nothing to craft')
+      return undefined
+    }
+    log(`supply: to craft: ${crafts.map((c) => `${c.count} × ${c.fuel.name}`).join(', ')}`)
+    const carried = new Map(await world.carried())
+    const cut = (await visit(WORKSHOP, 'workshop')) ?? (await craftAll(crafts))
+    if (cut) return cut
+    const change = (id: number, n: number) =>
+      carried.set(id, Math.max(0, (carried.get(id) ?? 0) + n))
+    for (const { fuel, count } of crafts) {
+      for (const [id, each] of fuel.recipe) change(id, -count * each)
+      change(fuel.id, count)
+    }
+    atWorkshop = carried
+    return undefined
   }
 
-  const buyOnly = async () => (await visit(FUEL_SHOP, 'fuel')) ?? (await shop(buyFuels(() => true)))
+  const buyOnly = async () => {
+    const cut = (await visit(FUEL_SHOP, 'fuel')) ?? (await shop(readFuels))
+    if (cut) return cut
+    explain('every price read', await bars())
+    return shop(buyFuels(() => true))
+  }
 
   const buyIngredients = async (): Promise<Cut | undefined> => {
     const crafts = (await bars()).flatMap(({ route }) =>
       route?.kind === 'craft' && route.lines.length > 0 ? route.fuel : []
     )
-    if (crafts.length === 0) return undefined
+    if (crafts.length === 0) {
+      log('supply: no ingredient to buy')
+      return undefined
+    }
+    log(`supply: back for the ingredients of ${crafts.map((f) => f.name).join(', ')}`)
     const cut = await visit(RESOURCE_SHOP, 'resource')
     if (cut) return cut
     // Read minutes ago, before the fuels: all of a recipe is read again before any of it is bought.
     for (const [id] of crafts.flatMap((fuel) => fuel.recipe)) offers.delete(id)
+    const unread = await shop(readIngredients)
+    if (unread) return unread
+    explain('ingredients read again', await bars())
     return shop(ingredientStep)
   }
 
@@ -821,7 +906,7 @@ const planOuting = (
       (await shop(readFuels))
     if (read) return read
     const all = await bars()
-    logComparison(all)
+    explain('every price read', all)
     const cut =
       (await shop(buyFuels(() => true))) ?? (await buyIngredients()) ?? (await craftReady())
     if (cut) return cut
@@ -837,7 +922,7 @@ const planOuting = (
   const cheapestUnit = (bar: number) =>
     Math.min(...sizesOf(bar).flatMap((f) => averages.get(f.id) || []))
 
-  return { bars, run, cheapestUnit }
+  return { bars, run, cheapestUnit, explain }
 }
 
 /** The limit in the way of the cheapest thing refused for its price alone. */
@@ -888,8 +973,24 @@ const resumeSession = async (session: Session, now: () => number): Promise<Suppl
   return session.comeBack(settled ? null : cut)
 }
 
+/** The same trip with its journal: every step, every change seen, how it ended. */
+const traced = async (
+  what: string,
+  given: SupplyDeps,
+  run: (deps: SupplyDeps) => Promise<SupplyOutcome>
+): Promise<SupplyOutcome> => {
+  const { log, now, limits } = given
+  const from = now()
+  log(`supply: ${what} begins, limits ${JSON.stringify(limits)}`)
+  const out = await run({ ...given, world: traceWorld(given.world, log, now) })
+  log(`supply: ${what} ends after ${now() - from} ms: ${JSON.stringify(out)}`)
+  return out
+}
+
 /** To call when the companion starts. Does nothing when nothing was under way. */
-export async function recover(deps: SupplyDeps): Promise<SupplyOutcome> {
+export const recover = (deps: SupplyDeps) => traced('recovery', deps, recoverTrip)
+
+async function recoverTrip(deps: SupplyDeps): Promise<SupplyOutcome> {
   try {
     const session = openSession(deps, await deps.store.load())
     const underWay = session.isAway() || session.ledger().state.kind === 'pending'
@@ -900,7 +1001,12 @@ export async function recover(deps: SupplyDeps): Promise<SupplyOutcome> {
 }
 
 /** One trip. Never throws, and never returns without having tried to bring the character home. */
-export async function supply(deps: SupplyDeps, order: SupplyOrder): Promise<SupplyOutcome> {
+export const supply = (deps: SupplyDeps, order: SupplyOrder) =>
+  traced(`trip (step ${order.step}, craft ${order.craft ? 'on' : 'off'})`, deps, (d) =>
+    supplyTrip(d, order)
+  )
+
+async function supplyTrip(deps: SupplyDeps, order: SupplyOrder): Promise<SupplyOutcome> {
   const { world, stopped, now, log } = deps
   let session: Session
   try {
@@ -928,6 +1034,7 @@ export async function supply(deps: SupplyDeps, order: SupplyOrder): Promise<Supp
     const jobLevel = order.craft ? await world.jobLevel() : undefined
     const outing = planOuting(deps, order, { averages, jobLevel }, session)
     const estimate = await outing.bars()
+    outing.explain('from the average prices', estimate)
     const routed = estimate.filter(({ route }) => route)
     if (routed.length === 0) return await stay(null, estimate)
     const price = Math.min(
@@ -953,6 +1060,7 @@ export async function supply(deps: SupplyDeps, order: SupplyOrder): Promise<Supp
       cut = (await outing.run()) ?? null
       if (!cut) {
         missing = await outing.bars()
+        outing.explain('still missing', missing)
         cut = await limitHit(deps, session.ledger(), missing)
       }
     } catch (err) {
@@ -967,8 +1075,6 @@ export async function supply(deps: SupplyDeps, order: SupplyOrder): Promise<Supp
 
 export const NOTICE_MAX = 400
 
-const nameOf = (itemId: number) =>
-  FUEL_BY_ID.get(itemId)?.name ?? INGREDIENT_NAMES.get(itemId) ?? `objet ${itemId}`
 const kamasText = (n: number) => `${String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ' ')} kamas`
 const itemsText = (items: ReadonlyArray<Items>) =>
   items.map(({ itemId, count }) => `${count} × ${nameOf(itemId)}`).join(', ')

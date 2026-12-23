@@ -708,9 +708,38 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
     return here
   }
 
+  /** What the client shows, for the journal, when something did not happen as expected. */
+  const logState = async (what: string) => {
+    const part = async (name: string, read: () => Promise<unknown>) => {
+      const seen = await read().catch((err: unknown) => `unreadable (${messageOf(err)})`)
+      return `${name} ${typeof seen === 'string' ? seen : JSON.stringify(seen ?? null)}`
+    }
+    const windows = async () => {
+      const open: string[] = []
+      for (const w of Object.values(L.windows))
+        if ((await see.openWindow(w)) !== undefined) open.push(w.name)
+      return open
+    }
+    const elements = async () =>
+      (await see.usables()).map((e) => ({ type: e.type, skills: Object.fromEntries(e.skills) }))
+    log(
+      `market: ${what}: the client shows ${[
+        await part('map', see.map),
+        await part('travelling', travelling),
+        await part('busy', see.busy),
+        await part('windows', windows),
+        await part('usable elements', elements)
+      ].join(', ')}`
+    )
+  }
+
   const elementFor = async (what: string, skills: ReadonlyArray<number>, type?: number) => {
+    const from = now()
     // The character is on the map before its journey is over, and a click before that is lost.
-    await until(JOURNEY_END_MS, async () => ((await travelling()) ? undefined : true))
+    const still = await until(JOURNEY_END_MS, async () => ((await travelling()) ? undefined : true))
+    log(
+      `market: ${what}: ${still ? 'the character stands still' : 'STILL TRAVELLING'} after ${now() - from} ms`
+    )
     const found = await until(ELEMENT_MS, async () => {
       if (!(await see.map())) return undefined
       for (const e of await see.usables()) {
@@ -719,7 +748,10 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
       }
       return undefined
     })
-    if (!found) throw new NotSent(`${what}: nothing on this map opens it`)
+    if (!found) {
+      await logState(what)
+      throw new NotSent(`${what}: nothing on this map opens it`)
+    }
     return found
   }
 
@@ -733,7 +765,10 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
       const closed = await until(CLOSE_MS, async () =>
         (await see.openWindow(window)) === undefined ? true : undefined
       )
-      if (!closed) throw new Error(`the ${window.name} window stays open`)
+      if (!closed) {
+        await logState(`close ${window.name}`)
+        throw new Error(`the ${window.name} window stays open`)
+      }
     }
   }
 
@@ -749,10 +784,12 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
       seen = await see.house()
       return seen?.type === type && seen.cache !== before ? seen : undefined
     })
-    if (!opened)
+    if (!opened) {
+      await logState(what)
       throw new Error(
         `${what}: ${seen ? `house of type ${seen.type}, ${seen.cache === before ? 'old' : 'new'} listing` : 'no window'}`
       )
+    }
     entered = { type, cache: opened.cache }
     log(`market: ${shop} shop open, lots of ${opened.sizes.join('/')}`)
   }
@@ -869,7 +906,10 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
     const started = await until(START_MS, async () =>
       (await travelling()) || (await see.map())?.mapId !== from ? true : undefined
     )
-    log(`market: ${what}: ${started ? 'under way' : 'the client did not start'}`)
+    log(
+      `market: ${what} from map ${from ?? 'unknown'}: ${started ? 'under way' : 'the client did not start'}`
+    )
+    if (!started) await logState(what)
   }
 
   const openWorkshop = async () => {
@@ -881,17 +921,26 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
       const ui = await see.openWindow(L.windows.workshop)
       return ui !== undefined && (await m.i32(ui, L.craft.skill)) === skill ? true : undefined
     })
-    if (!opened) throw new Error(`${what}: no window for skill ${skill}`)
+    if (!opened) {
+      await logState(what)
+      throw new Error(`${what}: no window for skill ${skill}`)
+    }
   }
 
   const openPaddocks = async () => {
-    if ((await see.openWindow(L.windows.paddocks)) !== undefined) return
     const what = 'open the paddocks'
+    if ((await see.openWindow(L.windows.paddocks)) !== undefined) {
+      log(`market: ${what}: already open`)
+      return
+    }
     await closeWindow()
     const { e, skill } = await elementFor(what, SKILL.paddocks, ELEMENT.paddock)
     await act.use(what, e, skill)
     const opened = await until(OPEN_MS, () => see.openWindow(L.windows.paddocks))
-    if (opened === undefined) throw new Error(`${what}: no window`)
+    if (opened === undefined) {
+      await logState(what)
+      throw new Error(`${what}: no window`)
+    }
   }
 
   const craft = async (fuelId: number, count: number) => {

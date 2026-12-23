@@ -220,7 +220,7 @@ const TRIAL_MAX_LOT = 10
 
 /** One whole trip for a little fuel, whatever is carried already: prices, choice, purchases, craft. */
 export const trialTrip = async (deps: SupplyDeps, step: FuelStep, bar: number) => {
-  const { world, store, limits, log, now } = deps
+  const { world, store, limits, now } = deps
   const sizes = FUELS.filter((f) => f.bar === bar && f.step === step)
   const pointsIn = (carried: ReadonlyMap<number, number>) =>
     sizes.reduce((points, f) => points + f.add * (carried.get(f.id) ?? 0), 0)
@@ -230,7 +230,6 @@ export const trialTrip = async (deps: SupplyDeps, step: FuelStep, bar: number) =
     .reduce((kamas, s) => kamas + s.kamas, 0)
   const buy = async (purchase: Purchase) => {
     if (purchase.lot > TRIAL_MAX_LOT) throw new Error(`lot of ${purchase.lot} refused`)
-    log(`trial: buying ${JSON.stringify(purchase)}`)
     await world.buy(purchase)
   }
   return supply(
