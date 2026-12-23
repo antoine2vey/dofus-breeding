@@ -116,6 +116,19 @@ describe('needsOf', () => {
     expect(some).toEqual([{ bar: LOVE, points: 60_000 + ahead - 10 * smallest.add }])
   })
 
+  it('needs nothing more once it has bought what it said, whatever is left of another step', () => {
+    const paddocks = [paddock(1, 80_000, [LOVE])]
+    const other = FUELS.find((f) => f.bar === LOVE && f.step === 3)!
+    const [first] = needsOf(paddocks, STEP, new Map([[other.id, 100]]))
+    expect(first).toEqual({ bar: LOVE, points: 60_000 + ahead })
+    const bought = Math.ceil(first!.points / smallest.add)
+    const then = new Map([
+      [other.id, 100],
+      [smallest.id, bought]
+    ])
+    expect(needsOf(paddocks, STEP, then)).toEqual([])
+  })
+
   it('needs nothing once enough is carried', () => {
     const paddocks = [paddock(1, 80_000, [LOVE])]
     expect(needsOf(paddocks, STEP, new Map([[smallest.id, 10_000]]))).toEqual([])
@@ -236,6 +249,32 @@ describe('createRestock', () => {
     expect(t.restock.due()).toBe(false)
     t.wait(24 * 3600_000)
     expect(t.restock.due()).toBe(true)
+  })
+
+  it('goes at once when the player asks, rest or not, and only once', async () => {
+    const t = setUp(EMPTY_SUPPLY)
+    await t.restock.recover()
+    t.restock.want()
+    await t.restock.trip()
+    expect(t.restock.due()).toBe(false)
+    t.restock.askNow()
+    expect(t.restock.due()).toBe(true)
+    await t.restock.trip()
+    expect(t.restock.due()).toBe(false)
+  })
+
+  it('says so when the player asks and nothing is missing', async () => {
+    const t = setUp(EMPTY_SUPPLY, { carried: async () => new Map([[smallest.id, 10_000]]) })
+    await t.restock.recover()
+    t.restock.askNow()
+    expect((await t.restock.trip()).kind).toBe('stayed')
+    expect(t.did).toEqual([])
+    expect(t.said.at(-1)).toEqual([
+      'supply-done',
+      expect.stringContaining('rien à racheter'),
+      'info'
+    ])
+    expect(t.restock.due()).toBe(false)
   })
 
   it('tells an empty stock from a bag it could not read', async () => {

@@ -107,7 +107,10 @@ export const needsOf = (
   step: FuelStep,
   carried: ReadonlyMap<number, number>
 ): BarNeed[] => {
-  const stock = fuelsOf(carried)
+  // Only the fuels of this step count, here as in `stockNeed`: a refuel planned with what is left of
+  // another step needs nothing until fuel of this step is bought, then everything.
+  const own = new Set(FUELS.filter((f) => f.step === step).map((f) => f.id))
+  const stock = fuelsOf(carried).filter(({ id }) => own.has(id))
   const active: Record<number, number> = {}
   for (const bar of paddocks.flatMap((p) => p.checked)) active[bar] = (active[bar] ?? 0) + 1
   return stockNeed({
@@ -135,6 +138,8 @@ export interface RestockOptions {
 export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => {
   const seen = new Map<number, BridgeOpenPaddock>()
   let wanted = false
+  /** The player asked for this trip: it answers even when there is nothing to do. */
+  let asked = false
   let restUntil = 0
   /** Something of an earlier run may be under way: nothing else in game before it is ended. */
   let unfinished = true
@@ -170,6 +175,12 @@ export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => 
     want: () => {
       wanted = true
     },
+    /** The player's own request does not wait for the rest after an earlier trip. */
+    askNow: () => {
+      wanted = true
+      asked = true
+      restUntil = 0
+    },
     /** The inventory panel listed no fuel: is there really none left? */
     outOfFuel: async () => {
       const carried = await deps.world.carried()
@@ -199,6 +210,13 @@ export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => 
         supply(deps, { step, craft, needs: (carried) => needsOf(paddocks, step, carried) })
       )
       wanted = out.cut !== null || out.missing.length > 0
+      if (asked && out.kind === 'stayed' && supplyText(out) === null)
+        await notice(
+          'supply-done',
+          `Ravitaillement : rien à racheter, le sac couvre déjà ${RESTOCK_HOURS} h.`,
+          'info'
+        )
+      asked = false
       return out
     }
   }

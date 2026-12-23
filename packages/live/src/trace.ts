@@ -8,6 +8,7 @@ import {
   INGREDIENT_NAMES,
   judgePrice,
   type Offer,
+  type Purchase,
   type Route,
   type RouteRefusal
 } from '@dd/core'
@@ -169,11 +170,21 @@ export const refusalWhy = (why: RouteRefusal): string => {
   }
 }
 
+/** `40 times 1 at 47 + 1 at 49` */
+const lotsText = (purchases: ReadonlyArray<Purchase>): string => {
+  const times = new Map<string, number>()
+  for (const { lot, price } of purchases) {
+    const what = `${lot} at ${price}`
+    times.set(what, (times.get(what) ?? 0) + 1)
+  }
+  return [...times].map(([what, n]) => (n > 1 ? `${n} times ${what}` : what)).join(' + ')
+}
+
 export const routeText = ({ kind, fuel, count, cost, lines }: Route): string => {
   const parts = lines.map((line) => {
     const lots = line.estimated
       ? `about ${Math.round(line.cost)}, not read yet`
-      : line.purchases.map((p) => `${p.lot} at ${p.price}`).join(' + ')
+      : lotsText(line.purchases)
     return `${line.count} × ${nameOf(line.itemId)} [${lots}]`
   })
   const toPay = parts.length > 0 ? `to buy: ${parts.join(', ')}` : 'nothing to buy, all carried'

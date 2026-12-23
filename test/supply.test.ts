@@ -315,6 +315,44 @@ describe('a trip that goes well', () => {
   })
 })
 
+describe('a big trip', () => {
+  /** Singles only, the nth stone or later at ten times its price. */
+  const climbing = (n: number) => ({
+    [HERB]: { 1: 31 },
+    [STONE]: { 1: Array.from({ length: 60 }, (_, i) => (i < n ? 2947 : 29470)) },
+    [POWDER]: { 1: 512 }
+  })
+
+  it('grows the ingredients together: a price that climbs leaves none unused', async () => {
+    const run = await trip({
+      craft: true,
+      needs: { 3: 160000 },
+      shelves: shelves(climbing(12))
+    })
+    // 12 of the 20 sets were fair: they are crafted, the rest is bought ready made.
+    expect(run.out.crafted).toEqual([{ itemId: GRAND, count: 12 }])
+    expect(run.game.bag.get(STONE)).toBe(0)
+    expect(run.game.bag.get(HERB)! + run.game.bag.get(POWDER)!).toBeLessThanOrEqual(2)
+    expect(run.out.missing).toEqual([])
+    expectHome(run)
+  })
+
+  it('crafts what it bought when it reaches its number of purchases', async () => {
+    const run = await trip({
+      craft: true,
+      needs: { 3: 150 * 8000 },
+      shelves: shelves({
+        [HERB]: { 1: 31 },
+        [STONE]: { 1: 2947 },
+        [POWDER]: { 1: 512 }
+      })
+    })
+    expect(run.out.cut).toEqual({ reason: 'bound', bound: 'purchases' })
+    expect(count(run.out.crafted, GRAND)).toBe(Math.floor(MAX_PURCHASES / 3))
+    expectHome(run)
+  })
+})
+
 describe('the workshop', () => {
   it('does not count the fuel in the bank, listed with the bag while the workshop is open', async () => {
     const dear = Object.fromEntries(
@@ -1080,7 +1118,7 @@ describe('the journal', () => {
       'arrived in -19,1',
       'every price read: craft 10 × Grand Philtre de Maturité for 34900',
       'option: craft 10 × Grand Philtre',
-      'option: buy 10 × Grand Philtre de Maturité for 54990',
+      'option: buy 10 × Grand Philtre de Maturité for 54993',
       'back for the ingredients of Grand Philtre',
       'ingredients read again: craft 10 × Grand Philtre',
       'purchase #1 allowed',

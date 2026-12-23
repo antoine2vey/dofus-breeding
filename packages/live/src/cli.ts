@@ -869,6 +869,10 @@ const runBridge = async () => {
       ])
       const res = await backend.bridge(species, state)
       if (res.prices) await sendPrices()
+      if (res.restock) {
+        tripLog(`supply: trip asked by the player${restocking ? '' : ', but restocking is off'}`)
+        if (restocking) restock?.askNow()
+      }
       if (!!res.pipeline !== waveRunning) {
         waveRunning = !!res.pipeline
         console.log(

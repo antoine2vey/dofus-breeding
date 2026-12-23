@@ -11,8 +11,8 @@ import {
   priceFuel
 } from '@dd/core'
 import { Fragment, useState } from 'react'
-import type { LiveFeed } from '../api'
-import type { DesktopStatus } from '../desktop'
+import { api, type LiveFeed } from '../api'
+import type { DesktopOptions, DesktopStatus } from '../desktop'
 import { craftOf, dailyFuel, OverBudget, usePrices, whole } from './FuelEstimate'
 import { activeBars, ago, BARS, lasting } from './liveShared'
 
@@ -83,6 +83,14 @@ export function FuelTab({
         })}
       </div>
       <OverBudget total={total} options={options} />
+      {options && (
+        <RestockNow
+          options={options}
+          problems={feed.problems}
+          halfDay={dailyFuel(current, feed, prices, options).total / 2}
+          now={now}
+        />
+      )}
 
       <h3 className="lv-h">Par jour au palier {step}</h3>
       {rows.length > 0 ? (
@@ -130,6 +138,56 @@ export function FuelTab({
         {prices.jobLevel !== null && ` Niveau d’Éleveur : ${prices.jobLevel}.`}
       </p>
     </div>
+  )
+}
+
+/** The companion hears the request with its next read, every 5 s; past this, it did not. */
+const HEARD_MS = 60_000
+
+/** The same trip as when a refuel runs short, started by hand. */
+function RestockNow({
+  options,
+  problems,
+  halfDay,
+  now
+}: {
+  options: DesktopOptions
+  problems: LiveFeed['problems']
+  /** Estimate for the 12 h a trip brings back. */
+  halfDay: number
+  now: number
+}) {
+  const [askedAt, setAskedAt] = useState(0)
+  const [error, setError] = useState('')
+  const says = problems.filter((p) => p.key.startsWith('supply'))
+  const away = says.some((p) => p.key === 'supply-trip')
+  const on = options.automate && options.refuel && options.restock
+  const asked = askedAt > 0 && !away && now - askedAt < HEARD_MS
+  const ask = () =>
+    api
+      .restockNow()
+      .then(() => {
+        setAskedAt(Date.now())
+        setError('')
+      })
+      .catch((e: Error) => setError(e.message))
+  return (
+    <section className="fuel-now">
+      <button type="button" disabled={!on || away || asked} onClick={ask}>
+        {away ? 'En route…' : asked ? 'Demandé…' : 'Ravitailler maintenant'}
+      </button>
+      <span className="muted">
+        {on
+          ? `Rapporte de quoi tenir 12 h au palier ${options.fuelStep}, soit environ ${whole(halfDay)} kamas aux prix moyens, plus de quoi remplir les jauges basses, moins ce qui est dans ton sac. Ton budget et ta réserve sont respectés.`
+          : 'Active d’abord « Racheter du carburant » dans Réglages, Automate.'}
+      </span>
+      {says.map((p) => (
+        <div key={p.key} role="status" className={`hm-alert ${p.level}`}>
+          {p.text}
+        </div>
+      ))}
+      {error && <div className="hm-alert problem">{error}</div>}
+    </section>
   )
 }
 

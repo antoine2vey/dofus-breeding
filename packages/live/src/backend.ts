@@ -14,12 +14,18 @@ export interface Backend {
   /** Average prices of the fuels and their ingredients, when `bridge` asked for them. */
   prices(prices: Prices): Promise<void>
   /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read.
-   *  `prices`: it wants the average prices. */
+   *  `prices`: it wants the average prices. `restock`: the player asked for a supply trip now. */
   bridge(
     species: string,
     state: BridgeState
   ): Promise<
-    IngestResult & { events?: string[]; pipeline?: boolean; soon?: boolean; prices?: boolean }
+    IngestResult & {
+      events?: string[]
+      pipeline?: boolean
+      soon?: boolean
+      prices?: boolean
+      restock?: boolean
+    }
   >
 }
 

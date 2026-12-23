@@ -184,9 +184,10 @@ const WINDOW_RETRY_MS = 3 * SECOND
 
 /** Every enclos waits while the character is away. The way home is not counted. */
 export const TRIP_MS = 20 * MINUTE
-export const MAX_PURCHASES = 100
+/** Of 2 s each. 12 h of fuel for 5 enclos took 250 in a simulation with real prices. */
+export const MAX_PURCHASES = 400
 /** Each purchase takes one read, or two when the price moved; plus every size and ingredient once. */
-export const MAX_READS = 500
+export const MAX_READS = 1000
 const MAX_UNANSWERED = 3
 const BAG_MS = 15 * SECOND
 const CRAFT_START_MS = 30 * SECOND
@@ -580,11 +581,19 @@ type ShopStep =
   | { readonly kind: 'buy'; readonly purchase: Purchase; readonly bar: BarRestock }
   | { readonly kind: 'done' }
 
+/**
+ * Of a recipe, the ingredient with the most still to buy goes first, so that they grow together: when
+ * a price climbs too high on the way, what was bought makes whole fuels all the same.
+ */
 const firstPurchase = (bars: ReadonlyArray<BarRestock>): ShopStep => {
-  for (const bar of bars)
-    for (const line of bar.route?.lines ?? [])
+  for (const bar of bars) {
+    const each = new Map(bar.route?.fuel.recipe)
+    const setsLeft = ({ itemId, count }: Route['lines'][number]) => count / (each.get(itemId) ?? 1)
+    const lines = [...(bar.route?.lines ?? [])].sort((a, b) => setsLeft(b) - setsLeft(a))
+    for (const line of lines)
       if (!line.estimated && line.purchases[0])
         return { kind: 'buy', purchase: line.purchases[0], bar }
+  }
   return { kind: 'done' }
 }
 
@@ -714,6 +723,9 @@ const planOuting = (
   const tired = (): Cut | undefined => {
     if (stopped()) return { reason: 'stopped' }
     if (now() >= deadline) return { reason: 'bound', bound: 'duration' }
+    return undefined
+  }
+  const shoppedOut = (): Cut | undefined => {
     if (reads >= MAX_READS) return { reason: 'bound', bound: 'reads' }
     if (purchases >= MAX_PURCHASES) return { reason: 'bound', bound: 'purchases' }
     return undefined
@@ -739,7 +751,7 @@ const planOuting = (
   ): Promise<Cut | undefined> => {
     let justRead: number | undefined
     for (;;) {
-      const cut = tired()
+      const cut = tired() ?? shoppedOut()
       if (cut) return cut
       const todo = next(await bars())
       if (todo.kind === 'done') {
@@ -749,7 +761,7 @@ const planOuting = (
       if (todo.kind === 'read') {
         log(`supply: ${todo.items.length} price(s) to read`)
         for (const itemId of todo.items) {
-          const cut = tired()
+          const cut = tired() ?? shoppedOut()
           if (cut) return cut
           await read(itemId)
         }
@@ -907,9 +919,11 @@ const planOuting = (
     if (read) return read
     const all = await bars()
     explain('every price read', all)
-    const cut =
-      (await shop(buyFuels(() => true))) ?? (await buyIngredients()) ?? (await craftReady())
-    if (cut) return cut
+    const cut = (await shop(buyFuels(() => true))) ?? (await buyIngredients())
+    // Too many purchases, but still time to craft what they bought.
+    if (cut && !(cut.reason === 'bound' && cut.bound !== 'duration')) return cut
+    const crafted = await craftReady()
+    if (cut || crafted) return crafted ?? cut
     const again = (await bars()).filter(({ bar, route }) => toBuy.has(bar) && route)
     if (again.length === 0) return undefined
     log(`supply: ${again.length} bar(s) to buy ready made`)

@@ -1,6 +1,7 @@
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 import { parsePrices, pricesNow, pricesWanted, rememberPrices } from '../src/Prices.js'
+import { ASK_VALID_MS, askRestock, takeRestock } from '../src/Restock.js'
 import { withUser } from '../src/tenant.js'
 
 const averages = [
@@ -30,5 +31,21 @@ describe('average prices posted by the companion', () => {
     expect(await as('prices-b', pricesNow)).toBeNull()
     await as('prices-a', rememberPrices(old!))
     expect(await as('prices-a', pricesWanted)).toBe(true)
+  })
+})
+
+describe('a supply trip asked by the player', () => {
+  const as = <A>(user: string, run: Effect.Effect<A>) => Effect.runPromise(withUser(user, run))
+
+  it('is handed over once, to that player only', async () => {
+    await as('trip-a', askRestock(1000))
+    expect(await as('trip-b', takeRestock(2000))).toBe(false)
+    expect(await as('trip-a', takeRestock(2000))).toBe(true)
+    expect(await as('trip-a', takeRestock(3000))).toBe(false)
+  })
+
+  it('is forgotten when nobody heard it in time', async () => {
+    await as('trip-c', askRestock(1000))
+    expect(await as('trip-c', takeRestock(1000 + ASK_VALID_MS))).toBe(false)
   })
 })

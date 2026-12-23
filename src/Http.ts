@@ -40,6 +40,7 @@ import { liveDetail, liveFeed } from './LiveFeed.js'
 import { wavePlan } from './Pipeline.js'
 import { parsePrices, pricesNow, pricesWanted, rememberPrices } from './Prices.js'
 import { type DragoPatch, Repo } from './Repo.js'
+import { askRestock, takeRestock } from './Restock.js'
 import { requireUserId, withUser } from './tenant.js'
 
 /** Started by the desktop app: one user, known by the app's key; no sign-in, no Better Auth. */
@@ -388,7 +389,11 @@ const router3 = router2.pipe(
         return HttpServerResponse.unsafeJson({ error: 'state required' }, { status: 400 })
       }
       const out = yield* ingest(species, state, body.build?.slice(0, 64) ?? null)
-      return HttpServerResponse.unsafeJson({ ...out, prices: yield* pricesWanted })
+      return HttpServerResponse.unsafeJson({
+        ...out,
+        prices: yield* pricesWanted,
+        restock: yield* takeRestock(Date.now())
+      })
     }).pipe(Effect.tapErrorCause((cause) => Effect.logError('bridge ingest failed', cause)))
   ),
 
@@ -534,6 +539,14 @@ const router4 = router3.pipe(
       yield* rememberPrices(prices)
       return HttpServerResponse.unsafeJson({ ok: true })
     })
+  ),
+  // The player wants a supply trip now: the companion hears it with its next read.
+  HttpRouter.post(
+    '/api/live/restock',
+    Effect.as(
+      Effect.suspend(() => askRestock(Date.now())),
+      HttpServerResponse.unsafeJson({ ok: true })
+    )
   ),
   // The companion reports a problem only it can see (extracts missing…), or, with no text, its end.
   HttpRouter.post(

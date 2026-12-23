@@ -149,13 +149,19 @@ export interface RestockRules extends PriceGuard {
   readonly ingredientSlack: number
   /** Dearest lot to consider, see `spendable`. */
   readonly maxPurchase: number
+  /**
+   * Kamas a purchase must save over a bigger lot: each takes 2 s, and 72 single ores to save 11 kamas
+   * apiece kept the character away for minutes. Never part of a cost.
+   */
+  readonly perPurchase: number
 }
 export const DEFAULT_RESTOCK_RULES: RestockRules = {
   ...DEFAULT_PRICE_GUARD,
   maxOverbuy: 2,
   minCraftSaving: 0.15,
   ingredientSlack: 0.05,
-  maxPurchase: Infinity
+  maxPurchase: Infinity,
+  perPurchase: 100
 }
 
 export interface RestockInput {
@@ -225,14 +231,15 @@ export interface RestockPlan {
 function composeLots(
   count: number,
   max: number,
-  offers: ReadonlyArray<Purchase>
+  offers: ReadonlyArray<Purchase>,
+  perPurchase: number
 ): Purchase[] | undefined {
   const best: Array<{ cost: number; last?: Purchase }> = [{ cost: 0 }]
   let end: number | undefined
   for (let n = 1; n <= max; n++) {
     let cheapest: { cost: number; last?: Purchase } = { cost: Infinity }
     for (const offer of offers) {
-      const cost = (best[n - offer.lot]?.cost ?? Infinity) + offer.price
+      const cost = (best[n - offer.lot]?.cost ?? Infinity) + offer.price + perPurchase
       if (cost < cheapest.cost) cheapest = { cost, last: offer }
     }
     best.push(cheapest)
@@ -275,7 +282,7 @@ function priceLine(
     else fair.push({ itemId, lot, price })
   }
   if (fair.length === 0) return refusal
-  const purchases = composeLots(count, Math.max(count, max), fair)
+  const purchases = composeLots(count, Math.max(count, max), fair, rules.perPurchase)
   if (!purchases) return { reason: 'lots-too-big', itemId, count }
   return {
     estimated: false,

@@ -377,6 +377,9 @@ export const api = {
       json<LiveDetail>(r)
     ),
   livePrices: () => request('/api/live/prices').then((r) => json<LivePrices | null>(r)),
+  /** A supply trip now, as when a refuel runs short. */
+  restockNow: () =>
+    request('/api/live/restock', { method: 'POST' }).then((r) => json<{ ok: boolean }>(r)),
   liveToken: () =>
     request('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
   liveTokenRevoke: () =>

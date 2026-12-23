@@ -472,6 +472,21 @@ describe('whatever the offers', () => {
   })
 })
 
+describe('how many purchases', () => {
+  const bought = (one: number, ten: number) => {
+    const line = plan({
+      needs: need(80000),
+      offers: new Map([[GRAND, lots(one, ten)]]),
+      averages: new Map([...averages].filter(([id]) => id === GRAND || id === GIGA))
+    }).bars[0]!.route!.lines[0]!
+    return line.estimated ? [] : line.purchases.map((p) => p.lot)
+  }
+  it('takes a bigger lot unless the small ones save 100 kamas a purchase', () => {
+    expect(bought(5434, 55_200)).toEqual([10])
+    expect(bought(5434, 55_300)).toEqual(Array(10).fill(1))
+  })
+})
+
 describe('estimateFuel', () => {
   const craft = { jobLevel: 200 }
 
