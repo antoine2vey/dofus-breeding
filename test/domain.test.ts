@@ -169,6 +169,12 @@ describe('tickEnclos', () => {
     expect(r.enclos.focus).toEqual(['endurance']) // amour reached by all -> unchecked; endurance stays
   })
 
+  it('keeps every bar of an enclos bound to the game, which never unchecks one', () => {
+    const full = { endurance: STAT_MAX, maturite: 0, amour: 0, serenity: -500 }
+    const pen = enclos({}, [{ ...makeDragodinde(1), stats: full }], ['endurance', 'maturite'])
+    expect(tickEnclos({ ...pen, gameId: '3' }).enclos.focus).toEqual(['endurance', 'maturite'])
+  })
+
   it('keeps draining while at least one dragodinde still needs the stat', () => {
     const maxed = {
       ...makeDragodinde(1),

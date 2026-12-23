@@ -226,9 +226,10 @@ export const tickEnclos = (
     return next
   })
 
-  // Auto-uncheck any focused bar whose goal is now reached by EVERY mount.
+  // Auto-uncheck any focused bar whose goal is now reached by EVERY mount. Not in a bound enclos: the
+  // game leaves it checked, and the wave would ask for it again on every read.
   const focus =
-    mounts.length > 0
+    mounts.length > 0 && !(Number(e.gameId) > 0)
       ? e.focus.filter((k) => !mounts.every((d) => barGoalReached(BAR_BY_KEY[k], d.stats)))
       : e.focus
 
