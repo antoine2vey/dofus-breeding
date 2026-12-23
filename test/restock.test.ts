@@ -294,6 +294,51 @@ describe('createRestock', () => {
     expect(t.restock.due()).toBe(false)
   })
 
+  /** What the player hears: the companion sends a text only when it differs from the key's last one. */
+  const heard = (said: ReadonlyArray<readonly [string, string | null, ...unknown[]]>) => {
+    const last = new Map<string, string | null>()
+    return said.flatMap(([key, text]) => {
+      const same = (last.get(key) ?? null) === text
+      last.set(key, text)
+      return same || text === null ? [] : [text]
+    })
+  }
+  const LEAVING = 'Ravitaillement en carburant en cours'
+
+  it('says a second trip that ends just like the first', async () => {
+    const t = sell((id) => (fuelOf(id) ? lots(fuelOf(id)!.add) : []))
+    await t.restock.recover()
+    for (let i = 0; i < 2; i++) {
+      t.bag.set(smallest.id, 0)
+      for (const f of FUELS) t.bag.delete(f.id)
+      t.restock.askNow()
+      expect(await t.restock.trip()).toMatchObject({ kind: 'back', cut: null, missing: [] })
+    }
+    const done = expect.stringMatching(/^Ravitaillement : acheté /)
+    expect(heard(t.said)).toEqual([LEAVING, done, LEAVING, done])
+    expect(heard(t.said)[1]).toBe(heard(t.said)[3])
+  })
+
+  it('says a trip cut by a restart as resumed, once however often the way home fails', async () => {
+    const away = { ...EMPTY_SUPPLY, away: { home: { x: -18, y: 0 }, since: AT } }
+    const t = setUp(away, { travel: async () => {} })
+    await t.restock.recover()
+    t.wait(3600_000)
+    await t.restock.recover()
+    expect(heard(t.said)).toEqual([
+      'Reprise du ravitaillement interrompu',
+      expect.stringContaining('Personnage resté en route')
+    ])
+  })
+
+  it('announces no trip when it cannot leave', async () => {
+    const t = setUp(haltedState())
+    await t.restock.recover()
+    t.restock.askNow()
+    expect((await t.restock.trip()).kind).toBe('stayed')
+    expect(heard(t.said)).toEqual([expect.stringContaining('Achats bloqués')])
+  })
+
   it('tells an empty stock from a bag it could not read', async () => {
     const bag = (carried: Map<number, number>) =>
       setUp(EMPTY_SUPPLY, { carried: async () => carried }).restock.outOfFuel()

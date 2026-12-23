@@ -121,6 +121,7 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
   let restUntil = 0
   /** Something of an earlier run may be under way: nothing else in game before it is ended. */
   let unfinished = true
+  let stranded = false
 
   const say = async (out: SupplyOutcome) => {
     const text = supplyText(out)
@@ -136,10 +137,15 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
     await notice(key, text, key === 'supply-done' ? 'info' : undefined)
     if (text) deps.log(`supply: ${text}`)
   }
+  /** The last trip's result is over too: the same one again is news. */
+  const underWay = async (text: string) => {
+    await notice(TRIP_NOTICE, text, 'info')
+    await notice('supply-done', null)
+  }
   const run = async (what: () => Promise<SupplyOutcome>): Promise<SupplyOutcome> => {
-    await notice(TRIP_NOTICE, 'Ravitaillement en carburant en cours', 'info')
     const out = await what()
-    unfinished = out.kind === 'stranded'
+    stranded = out.kind === 'stranded'
+    unfinished = stranded
     restUntil = deps.now() + out.restMs
     await say(out)
     return out
@@ -208,12 +214,16 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
         unfinished = false
         return
       }
+      // Tried again every 10 min while stranded, which is said already.
+      if (!stranded) await underWay('Reprise du ravitaillement interrompu')
       await run(() => recover(deps))
     },
     due: () => wanted && !unfinished && seen.size > 0 && deps.now() >= restUntil,
     trip: async (): Promise<SupplyOutcome> => {
       const order = orderNow()
-      const out = await run(() => supply(deps, order))
+      // Said on the way out, not when asked: a trip that cannot leave is tried again every few min.
+      const leaving = () => underWay('Ravitaillement en carburant en cours')
+      const out = await run(() => supply({ ...deps, leaving }, order))
       wanted = out.cut !== null || out.missing.length > 0
       if (asked && out.kind === 'stayed' && supplyText(out) === null)
         await notice(
