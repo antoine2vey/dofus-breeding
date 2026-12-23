@@ -762,3 +762,39 @@ Tested against a small fake game only (`test/fake-game.ts`), not yet live.
 - Sim (150 runs, from the live herd, waves to gen 10, median): L39 no makina 82; L45 0/25/50/100/
   150/200/300 Optimakinas → 68/65/67/58/57/55/47. Sweet spot ~100; 300 is the fastest. Spending
   them early beats saving them for gen 9–10 (few crosses there; the bottleneck is mid-tree).
+
+## Restocking fuel (2026-12-22)
+
+When a refuel runs short, the companion goes shopping: `restock.ts` (when, how much, spending file), `supply.ts` (the trip), `market.ts` in `packages/live` (the client's calls), `market.ts` and `spending.ts` in `packages/core` (prices, limits). Off by default: `--restock`, or the switch in the app.
+
+Route: resources (-16,3), every ingredient of every craftable size is read; fuels (-19,1), every size is read, then buy or craft is decided per bar; if a craft wins, back to -16,3 for the ingredients, then the workshop (-20,1); home.
+
+First real trip, 2026-12-22 23:55, step 2, Maturité, `--restock-trial maturite`: 1 × Petit Philtre bought at 3599, kamas and bag checked afterwards. Seen in the game: closing the windows, `faz.wwp` travel, `fci.imr` on the shops and the paddocks, following an item (answers in 0.2 to 0.3 s), `faq.wvj` purchase.
+
+- Unfollowing an item empties its lot list a moment later, which looks like an answer with nothing on sale. `offers` waits 3 s for lots before it says so.
+- The first click on the resource shop did nothing, the second one opened it. Probably sent before the journey had ended: `market.ts` now waits for that.
+- Not tried in the game yet: crafting, a refused purchase, an item with no seller.
+- `allowAutoZaap` was on: a journey may pay a zaap, which the spending limits do not count.
+
+Learned from three real trips (2026-12-23), each covered by a test:
+
+- Following an item again empties its lot list for a moment. An empty list only means "none on sale" after 3 s.
+- An ingredient may cost up to 5 % of the fuel's average above its own limit (`ingredientSlack`): one flower at 47 against 46.5 had blocked the cheaper craft.
+- A craft whose ingredients are all paid for is not judged on price again.
+- The workshop is given 15 s to show the ingredients. That the bag reads empty just after it opens is inferred, not seen. A failed craft no longer leads to buying the fuel ready-made.
+- No craft has gone through in the game yet.
+
+### Twins in the mating window (2026-12-23)
+
+After twins, the mating window keeps the second one's name through every later cross with one child. Each of those crosses was read as "not observed in time" and its child got no parents. `labSession` now reads the names left in the window before Validate and counts them as known, and `childrenOf` ignores known names.
+
+Confirmed in the game the same night: crosses #8477 to #8480 and #8490 landed with the old twin's name still in the window, each child with its parents. The 17 children born meanwhile were given theirs from the crosses' payloads, after a backup (`backups/live-before-parents-*.db`).
+
+### Which mounts go into an enclos (2026-12-23)
+
+- An enclos that finishes takes the planner's first ten picks, in its order. From 2026-12-22 19:23 to this change, serenity chose ten out of twenty. A clone keeps the serenity of the mount kept (33 of 33 clonings, 0 to +1574), a newborn starts anywhere from -5000 to +5000, so the cloned generation 1 mounts always looked alike and went in first.
+- In calm, a mount that has reached -1 comes out when the serenity bar still has more than 300 to go and that would make the way back up longer (`CALM_STAY`, `calmFix`). It goes back in for build. A group with a low mount already in it gains nothing from that, so nobody comes out for it.
+
+`scripts/herd-sim.ts` plays days of the real herd (a copy of `live.db`) with the real planner and odds. 24 seeds, 14 days, 20 points a tick, colours after 14 days against the serenity choice: planner order +2.3 ± 2.1, generation 2 and up first +2.1 ± 1.7. So the order matters little for the colours; what is short after a few days is mounts, not time in the enclos.
+
+The calm change on the same groups of ten, old rule against new, 120 groups each at 20 points a tick, time from the start to amour: ten clones 191 to 183 min, nine clones and a newborn 202 to 195, five and five 227.8 to 227.3. Never slower.
