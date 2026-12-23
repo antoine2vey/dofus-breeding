@@ -40,6 +40,9 @@ export const CALM_LOW = -1500
 /** How far below CALM_LOW a mount may drift before it needs a fix: a mount going down overshoots by
  *  what the bar does until the next read, and still gains maturité down to −1999. */
 const CALM_DRIFT = 400
+/** A calm mount stays in for this much more of the serenity− bar: 100 s at 30 a tick, not worth
+ *  taking it out and back in. */
+const CALM_STAY = 300
 /** Maturité's window ends at +2000: the same margin on the high side. */
 export const MATURITE_HIGH = 1500
 export const WARM_AT = 1 // warm: at or above this
@@ -197,23 +200,31 @@ export interface CalmFix {
 /**
  * The serenity bar that brings a group into the band, or null when all of it is there. Down first,
  * then up: a bar runs until the last mount it is for has arrived, and any mount it would push out of
- * the band by then stays out of the enclos. A group no wider than the band has none of those.
+ * the band by then stays out of the enclos.
+ *
+ * Nor does the bar down take a calm mount lower than the lowest one of the group: warm lasts as long
+ * as the lowest needs to come back above 0, so mounts left to sink to −1500 made it 8 min longer at
+ * 30 a tick (2026-12-23). They wait in the étable and go back in for build.
  */
 export function calmFix(
-  mounts: ReadonlyArray<Pick<WaveMount, 'id' | 'stats'>>,
+  mounts: ReadonlyArray<Pick<WaveMount, 'id' | 'stats' | 'enclosId'>>,
   running: ReadonlyArray<FuelKey>
 ): CalmFix | null {
   const ms = mounts.map((m) => {
     const v = m.stats.serenity
     const { lo, hi } = needsBuild(m.stats) ? buildWindow(m.stats) : { lo: -5000, hi: 5000 }
-    return { id: m.id, over: v - hi, under: lo - v }
+    return { id: m.id, over: v - hi, under: lo - v, v, lo, away: m.enclosId === null }
   })
   const down = Math.max(0, ...ms.map((m) => m.over))
-  if (down > 0)
+  if (down > 0) {
+    const lowest = Math.min(WARM_AT, ...ms.map((m) => m.v))
+    const stays = (m: (typeof ms)[number]) =>
+      m.v - down >= Math.max(m.lo, lowest - (m.away ? 0 : CALM_STAY))
     return {
       bars: DOWN,
-      inside: new Set(ms.filter((m) => m.over > 0 || m.under + down <= 0).map((m) => m.id))
+      inside: new Set(ms.filter((m) => m.over > 0 || stays(m)).map((m) => m.id))
     }
+  }
   // A mount up to CALM_DRIFT under the band still gains everything, so it starts no fix; one under
   // way goes on to the band's edge.
   const up = Math.max(0, ...ms.map((m) => m.under))

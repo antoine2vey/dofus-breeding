@@ -93,6 +93,34 @@ describe('pipeline — a wave', () => {
     expect(r.focus).toEqual([2, 3, 4].map((enclosId) => ({ enclosId, bars: [] })))
   })
 
+  it('takes a calm mount out before it sinks, when the way back up would last longer for it', () => {
+    const down = pens(1, ['serenityMinus', 'xp'])
+    const out = (ms: WaveMount[]) =>
+      waveStep(
+        wave(
+          'calm',
+          ms.map((m) => m.id)
+        ),
+        ms,
+        down,
+        NOW
+      ).moves
+    const last = mount(9, { serenity: 900 }, 1)
+    expect(out([mount(1, { serenity: -30 }, 1), last])).toEqual([
+      { id: 1, to: null, why: 'calm reached' }
+    ])
+    // One that is already low makes the way up as long anyway: nobody comes out for it.
+    expect(out([mount(1, { serenity: -30 }, 1), mount(2, { serenity: -1400 }), last])).toEqual([])
+    // Nor for the little that is left to go.
+    expect(out([mount(1, { serenity: -30 }, 1), mount(9, { serenity: 200 }, 1)])).toEqual([])
+    // Once out, it stays out until the others are calm too.
+    expect(out([mount(1, { serenity: -30 }), mount(9, { serenity: 200 }, 1)])).toEqual([])
+    const all = [mount(1, { serenity: -30 }), mount(9, { serenity: -20 }, 1)]
+    const r = waveStep(wave('calm', [1, 9]), all, down, NOW)
+    expect(r.wave.phase).toBe('build')
+    expect(r.moves).toEqual([{ id: 1, to: 1, why: 'build' }])
+  })
+
   it('never withdraws on a stale read', () => {
     const ms = [mount(1, { serenity: -150 }, 1, { syncedAt: NOW - 10 * 60_000 })]
     const r = waveStep(wave('calm', [1]), ms, pens(4, ['serenityMinus', 'xp']), NOW)
