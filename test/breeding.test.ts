@@ -42,7 +42,14 @@ describe('pickBreed', () => {
 
   it('takes the first ranked pair the game can do now', () => {
     const out = pickBreed([br(1, 2), br(3, 4)], [mount(1), mount(2), mount(3), mount(4)], { now })
-    expect(out.pick).toEqual({ aId: 1, bId: 2, a: 'u1', b: 'u2', intended: 'Orchidée' })
+    expect(out.pick).toEqual({
+      aId: 1,
+      bId: 2,
+      a: 'u1',
+      b: 'u2',
+      intended: 'Orchidée',
+      targetGen: 6
+    })
   })
 
   it('passes over pairs with an unidentified, stale, keeper or non-féconde parent', () => {

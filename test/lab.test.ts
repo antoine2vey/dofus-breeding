@@ -139,6 +139,30 @@ describe('breedPairs', () => {
     expect(game.makinas[0]!.qty).toBe(3)
   })
 
+  it('spends the lowest Animakina that covers the cross, whatever its generation', async () => {
+    game = new FakeGame()
+    game.makinas = [
+      { id: 13, qty: 1, gen: 10, sexChoice: true },
+      { id: 11, qty: 1, gen: 3, sexChoice: true },
+      { id: 12, qty: 1, gen: 9, sexChoice: true }
+    ]
+    await breed([{ ...pairs(1)[0]!, sex: 'F', targetGen: 4 }])
+    expect(game.validated).toMatchObject([{ makina: 12, sex: 'F' }])
+  })
+
+  it('goes on to the next Animakina when the game refuses one, lower generations last', async () => {
+    game = new FakeGame()
+    game.makinas = [
+      { id: 11, qty: 1, gen: 3, sexChoice: true },
+      { id: 12, qty: 1, gen: 9, sexChoice: true }
+    ]
+    game.useless.add(12)
+    const [end] = await breed([{ ...pairs(1)[0]!, sex: 'F', targetGen: 4 }])
+    expect(end!.state).toBe('landed')
+    expect(game.validated).toMatchObject([{ makina: 11, sex: 'F' }])
+    expect(game.makinas.map((m) => m.qty)).toEqual([0, 1])
+  }, 25_000)
+
   it('leaves the slots alone when no Optimakina was put in', async () => {
     game = new FakeGame()
     game.makinas = [{ id: 12, qty: 1, gen: 8, sexChoice: false }]

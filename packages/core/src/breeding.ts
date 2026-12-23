@@ -28,6 +28,7 @@ export interface BreedPick {
   readonly a: string
   readonly b: string
   readonly intended: string
+  readonly targetGen: number
   /** With an Animakina: the child's sex the planner asks for (childSexFor), and why. */
   readonly sex?: 'M' | 'F'
   readonly sexWhy?: string
@@ -89,6 +90,7 @@ export function pickBreed(
         a: a.gameUuid!,
         b: b.gameUuid!,
         intended: br.intended,
+        targetGen: br.targetGen,
         ...(br.sex ? { sex: br.sex, sexWhy: br.sexWhy ?? '' } : {})
       },
       passed

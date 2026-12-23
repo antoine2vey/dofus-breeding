@@ -1571,13 +1571,19 @@ export async function readMakinas(client: BridgeClient): Promise<MakinaStack[]> 
   return out
 }
 
-/** The breeding inventory's Animakina stacks (makina items with the choose-the-sex effect). */
+/**
+ * The breeding inventory's Animakina stacks, in the order to try them on a cross: those of its
+ * target generation or higher, lowest first (spent first), then the lower ones, highest first.
+ */
 export async function readAnimakinas(
-  client: BridgeClient
-): Promise<Array<{ entry: string; id: number; qty: number }>> {
-  return (await readMakinas(client))
+  client: BridgeClient,
+  targetGen = Number.POSITIVE_INFINITY
+): Promise<MakinaStack[]> {
+  const all = (await readMakinas(client))
     .filter((m) => m.sexChoice)
-    .map(({ entry, id, qty }) => ({ entry, id, qty }))
+    .sort((a, b) => (a.gen ?? 0) - (b.gen ?? 0))
+  const fits = (m: MakinaStack) => (m.gen ?? 0) >= targetGen
+  return [...all.filter(fits), ...all.filter((m) => !fits(m)).reverse()]
 }
 
 /** The breeding inventory's Optimakina stacks, lowest generation first (spent first). */
@@ -1628,27 +1634,36 @@ const optimakinaStep =
     return refused('changed', { optimakina: 'refused by the game for this cross', tried })
   }
 
-/** The prepare step that equips an Animakina and sets the child's sex. */
+/**
+ * The prepare step that equips an Animakina and sets the child's sex. Any generation will do: none
+ * is kept for a higher cross (unlike the Optimakinas), and each stack is tried until the game takes
+ * one.
+ */
 const animakinaStep =
-  (sex: 'M' | 'F'): LabPrepare =>
-  async ({ client, self, call, read }) => {
-    const stacks = await readAnimakinas(client)
+  (sex: 'M' | 'F', targetGen?: number): LabPrepare =>
+  async ({ client, self, call, read, replace }) => {
+    const stacks = await readAnimakinas(client, targetGen)
     if (!stacks.length) return refused('clean', { makina: 'none in the inventory' })
-    const stack = stacks[0]!
-    if (!(await call(ANIMAKINA.equip, self, [{ obj: stack.entry }])))
-      return refused('changed', { makina: 'equip failed' })
-    // The server's preview decides whether the makina applies to this cross.
-    let o: Json = {}
-    const chosen = await until(8000, async () => {
-      o = await read(self)
-      return o[ANIMAKINA.canChoose] === true
-    })
-    if (!chosen)
-      return refused('changed', {
-        makina: 'refused by the game for this cross',
-        useful: o[ANIMAKINA.useful] ?? null,
-        item: stack.id
+    const tried: unknown[] = []
+    let stack: MakinaStack | undefined
+    for (const [i, s] of stacks.entries()) {
+      if (i > 0 && !(await replace()))
+        return refused('changed', { makina: 'pair refused after a try', tried })
+      if (!(await call(ANIMAKINA.equip, self, [{ obj: s.entry }])))
+        return refused('changed', { makina: 'equip failed', tried })
+      // The server's preview decides whether the makina applies to this cross.
+      let o: Json = {}
+      const chosen = await until(8000, async () => {
+        o = await read(self)
+        return o[ANIMAKINA.canChoose] === true
       })
+      if (chosen) {
+        stack = s
+        break
+      }
+      tried.push({ id: s.id, gen: s.gen, useful: o[ANIMAKINA.useful] ?? null })
+    }
+    if (!stack) return refused('changed', { makina: 'refused by the game for this cross', tried })
     // The sex switch: read from the live window, checked by type and name before any call.
     const raw = await client.rpc({
       cmd: 'readmem',
@@ -1675,7 +1690,10 @@ const animakinaStep =
       ))
     )
       return refused('changed', { makina: 'sex switch did not move' })
-    return { kind: 'equipped', note: { makina: stack.id, left: stack.qty - 1, sex, checked: want } }
+    return {
+      kind: 'equipped',
+      note: { makina: stack.id, gen: stack.gen, left: stack.qty - 1, sex, checked: want, tried }
+    }
   }
 
 /** Two rides to put through a tab, and the optional steps before Validate, tried in order until one
@@ -2070,6 +2088,8 @@ export interface CrossAsk {
   readonly b: string
   /** The child's sex to choose with an Animakina. */
   readonly sex?: 'M' | 'F'
+  /** The cross's target generation: which Animakinas to try first. */
+  readonly targetGen?: number
   /** The backend's ranking of this cross for the Optimakina stock; true tries every stack. */
   readonly optimakina?: boolean | OptimakinaAsk
 }
@@ -2097,7 +2117,7 @@ export const breedPairs = (
       // game refuses them all.
       prepare: [
         ...(x.optimakina ? [optimakinaStep(x.optimakina === true ? undefined : x.optimakina)] : []),
-        ...(x.sex ? [animakinaStep(x.sex)] : [])
+        ...(x.sex ? [animakinaStep(x.sex, x.targetGen)] : [])
       ]
     })),
     (_job, now, known, result) =>

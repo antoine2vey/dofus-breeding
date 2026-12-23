@@ -570,7 +570,8 @@ const runBridge = async () => {
               a: c.payload.a,
               b: c.payload.b,
               optimakina: optimakina && ask !== false ? (ask ?? true) : false,
-              ...(sex ? { sex } : {})
+              ...(sex ? { sex } : {}),
+              ...(typeof c.payload.targetGen === 'number' ? { targetGen: c.payload.targetGen } : {})
             }
           }),
           (i, end) => {

@@ -350,9 +350,18 @@ export const runBreeding = (
     }
     yield* repo.enqueueCommands(
       species,
-      crosses.map(({ aId, bId, a, b, intended, sex, sexWhy, optimakina }) => ({
+      crosses.map(({ aId, bId, a, b, intended, targetGen, sex, sexWhy, optimakina }) => ({
         kind: 'breed',
-        payload: { a, b, aId, bId, intended, optimakina, ...(sex ? { sex, sexWhy } : {}) }
+        payload: {
+          a,
+          b,
+          aId,
+          bId,
+          intended,
+          targetGen,
+          optimakina,
+          ...(sex ? { sex, sexWhy } : {})
+        }
       }))
     )
     const nameOf = (id: number) => herd.find((m) => m.id === id)?.name ?? `#${id}`

@@ -520,7 +520,8 @@ The client was patched on 2026-12-15 and **every obfuscated name changed**; the 
   to the scarcer sex. Parents and stériles are left out. `assistantPlan({animakina: true})` gives
   each cross `sex`/`sexWhy`; the breeding run always asks.
 - **Live path** (`breedRides(…, {sex})`): after the two rides show in Preview → `OnEquipObject`
-  with the first Animakina stack → wait ≤ 8 s for `m_canSelectGenderValue` → read the switch from
+  with an Animakina stack → wait ≤ 8 s for `m_canSelectGenderValue`, else the next stack (target
+  generation or higher first, lowest of them first; then the lower ones) → read the switch from
   MatingUi+0x1a8, check type + `m_Name` → `set_isChecked` if needed, re-read → Validate. No stack,
   or the game says not useful: reset, put the rides back, cross without it (ack `makina` says why).
 
