@@ -1,5 +1,6 @@
 import {
   type Averages,
+  CYCLE_SHARE,
   canCraft,
   type DailyFuel,
   DEFAULT_FUEL_STEP,
@@ -8,10 +9,11 @@ import {
   type Fuel,
   type FuelStep,
   INGREDIENT_NAMES,
-  priceFuel
+  priceFuel,
+  type TripPreview
 } from '@dd/core'
 import { Fragment, useState } from 'react'
-import { api, type LiveFeed } from '../api'
+import { api, type LiveFeed, type LivePrices } from '../api'
 import type { DesktopOptions, DesktopStatus } from '../desktop'
 import { craftOf, dailyFuel, OverBudget, usePrices, whole } from './FuelEstimate'
 import { activeBars, ago, BARS, lasting } from './liveShared'
@@ -26,6 +28,7 @@ const STEPS = Object.values(FUEL_STEPS)
 /** What a mount needs of each stat: the measure to compare the sizes by. */
 const PER_POINTS = 20_000
 const MS_PER_TICK = 10_000
+const DAY_MS = 24 * 3600_000
 
 /** The fuel of each step: what a day costs, and the average price of everything it can come from. */
 export function FuelTab({
@@ -37,7 +40,7 @@ export function FuelTab({
   status: DesktopStatus | null
   now: number
 }) {
-  const prices = usePrices()
+  const prices = usePrices(true)
   const [picked, setPicked] = useState<FuelStep | null>(null)
   const options = status?.options
   const current = options?.fuelStep ?? DEFAULT_FUEL_STEP
@@ -84,23 +87,18 @@ export function FuelTab({
       </div>
       <OverBudget total={total} options={options} />
       {options && (
-        <RestockNow
-          options={options}
-          problems={feed.problems}
-          halfDay={dailyFuel(current, feed, prices, options).total / 2}
-          now={now}
-        />
+        <RestockNow options={options} problems={feed.problems} prices={prices} now={now} />
       )}
 
       <h3 className="lv-h">Par jour au palier {step}</h3>
       {rows.length > 0 ? (
         <Daily rows={rows} total={total} unknown={unknown} />
       ) : (
-        <p className="muted">Aucune jauge active dans les enclos en ce moment.</p>
+        <p className="muted">Aucun enclos occupé en ce moment.</p>
       )}
       <p className="hint">
-        Pour les jauges actives en ce moment, 24 h sur 24. Prix moyens du jeu, lus il y a{' '}
-        {ago(now, prices.at)} : en hôtel de vente ils peuvent être plus hauts.
+        Pour tes enclos occupés, qui enchaînent les cycles d’élevage 24 h sur 24. Prix moyens du
+        jeu, lus il y a {ago(now, prices.at)} : en hôtel de vente ils peuvent être plus hauts.
         {picked && picked !== current && ' Le palier utilisé se change dans Réglages, Automate.'}
       </p>
 
@@ -148,13 +146,12 @@ const HEARD_MS = 60_000
 function RestockNow({
   options,
   problems,
-  halfDay,
+  prices,
   now
 }: {
   options: DesktopOptions
   problems: LiveFeed['problems']
-  /** Estimate for the 12 h a trip brings back. */
-  halfDay: number
+  prices: LivePrices
   now: number
 }) {
   const [askedAt, setAskedAt] = useState(0)
@@ -163,6 +160,8 @@ function RestockNow({
   const away = says.some((p) => p.key === 'supply-trip')
   const on = options.automate && options.refuel && options.restock
   const asked = askedAt > 0 && !away && now - askedAt < HEARD_MS
+  // Just after a change of step, the companion has not worked out the new one yet.
+  const preview = prices.preview?.step === options.fuelStep ? prices.preview : null
   const ask = () =>
     api
       .restockNow()
@@ -178,7 +177,7 @@ function RestockNow({
       </button>
       <span className="muted">
         {on
-          ? `Rapporte de quoi tenir 12 h au palier ${options.fuelStep}, soit environ ${whole(halfDay)} kamas aux prix moyens, plus de quoi remplir les jauges basses, moins ce qui est dans ton sac. Ton budget et ta réserve sont respectés.`
+          ? 'Rapporte de quoi remplir une fois chaque jauge de chaque enclos, XP comprise, dans la limite de ton budget et de ta réserve.'
           : 'Active d’abord « Racheter du carburant » dans Réglages, Automate.'}
       </span>
       {says.map((p) => (
@@ -187,7 +186,93 @@ function RestockNow({
         </div>
       ))}
       {error && <div className="hm-alert problem">{error}</div>}
+      {!away && <Preview preview={preview} readAt={prices.at} now={now} />}
     </section>
+  )
+}
+
+const itemName = (id: number) =>
+  FUELS.find((f) => f.id === id)?.name ?? INGREDIENT_NAMES.get(id) ?? `objet ${id}`
+
+/** What the trip would do if it left now, worked out by the companion with the code of the trip. */
+function Preview({
+  preview,
+  readAt,
+  now
+}: {
+  preview: TripPreview | null
+  readAt: number
+  now: number
+}) {
+  if (!preview) return <p className="hint fuel-wide">Aperçu du voyage : en attente du jeu.</p>
+  const { bars, budgetLeft } = preview
+  if (bars.length === 0)
+    return (
+      <p className="fuel-wide">
+        S’il partait maintenant : rien à racheter, ton sac a de quoi remplir chaque jauge une fois.
+      </p>
+    )
+  const toPay = bars.flatMap((b) => b.route?.lines ?? []).reduce((sum, l) => sum + l.cost, 0)
+  return (
+    <div className="fuel-wide">
+      <h3 className="lv-h">S’il partait maintenant</h3>
+      <div className="fuel-scroll">
+        <table className="fuel-table">
+          <thead>
+            <tr>
+              <th>Jauge</th>
+              <th>Points à racheter</th>
+              <th>À payer</th>
+              <th className="fuel-parts">Ce qu’il ferait</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bars.map(({ bar, points, route }) => (
+              <tr key={bar}>
+                <td>{BARS.find((b) => b.kind === bar)?.label ?? bar}</td>
+                <td>{whole(points)}</td>
+                <td>{route ? whole(route.lines.reduce((sum, l) => sum + l.cost, 0)) : '?'}</td>
+                <td className="fuel-parts">
+                  {route ? (
+                    <>
+                      <b>
+                        {route.kind === 'craft' ? 'Fabriquer' : 'Acheter'} {whole(route.count)} ×{' '}
+                        {itemName(route.fuelId)}
+                      </b>
+                      {route.kind === 'craft' && (
+                        <div>
+                          {route.lines.length > 0
+                            ? `en achetant ${route.lines.map((l) => `${whole(l.count)} × ${itemName(l.itemId)}`).join(', ')}`
+                            : 'avec les ingrédients de ton sac'}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    'aucun prix acceptable'
+                  )}
+                </td>
+              </tr>
+            ))}
+            <tr className="fuel-total">
+              <td colSpan={2}>Total estimé</td>
+              <td>{whole(toPay)}</td>
+              <td className="fuel-parts" />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {toPay > budgetLeft && (
+        <div className="fuel-over">
+          Il reste {whole(budgetLeft)} kamas à dépenser avec ton budget et ta réserve : tout ne sera
+          pas acheté.
+        </div>
+      )}
+      <p className="hint">
+        Une fois chaque jauge de chaque enclos, moins ce que ton sac contient déjà. Lu il y a{' '}
+        {ago(now, readAt)}, aux prix moyens. Sur place, il lit les vrais prix et peut changer de
+        taille, ou acheter au lieu de fabriquer.
+      </p>
+    </div>
   )
 }
 
@@ -205,10 +290,13 @@ function Daily({ rows, total, unknown }: { rows: DailyFuel[]; total: number; unk
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ bar, enclos, best }) => (
+          {BARS.flatMap((b) => {
+            const row = rows.find(({ bar }) => bar === b.kind)
+            return row ? [{ ...row, ...b }] : []
+          }).map(({ bar, key, label, best }) => (
             <tr key={bar}>
               <td>
-                {BARS.find((b) => b.kind === bar)?.label ?? bar} <small>{enclos} enclos</small>
+                {label} <small>{lasting(CYCLE_SHARE[key] * DAY_MS)} par enclos</small>
               </td>
               <td>{best ? whole(best.unit) : '?'}</td>
               <td>{best ? whole(best.count) : '?'}</td>

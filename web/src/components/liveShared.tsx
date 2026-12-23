@@ -1,7 +1,8 @@
+import type { FuelKey } from '@dd/core'
 import type { FeedCommand, FeedMount, LiveFeed } from '../api'
 
 /** Bridge bar kinds (BRIDGE_CALIBRATION): kind → fuel key, label, colour. */
-export const BARS: { kind: number; key: string; label: string; color: string }[] = [
+export const BARS: { kind: number; key: FuelKey; label: string; color: string }[] = [
   { kind: 0, key: 'serenityMinus', label: 'Sérénité −', color: '#c85fe0' },
   { kind: 1, key: 'serenityPlus', label: 'Sérénité +', color: '#d17ef0' },
   { kind: 2, key: 'endurance', label: 'Endurance', color: '#f0c43a' },

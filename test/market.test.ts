@@ -7,12 +7,11 @@ import {
   type FuelStep,
   judgePrice,
   type Offer,
-  planRefuel,
   planRestock,
   type RestockInput,
+  refillNeed,
   settle,
-  spendable,
-  stockNeed
+  spendable
 } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
@@ -63,23 +62,25 @@ const need = (points: number, bar = 3) => [{ bar, points }]
 const whyNot = (p: ReturnType<typeof plan>, kind: 'buy' | 'craft', fuelId: number) =>
   p.bars[0]!.refused.find((r) => r.kind === kind && r.fuelId === fuelId)?.why
 
-describe('stockNeed', () => {
-  const potion = { id: GIGA, bar: 3, add: 10000, cap: 140000, qty: 2 }
+describe('refillNeed', () => {
+  const paddock = (...values: number[]) => ({
+    bars: values.map((value, kind) => ({ kind, value }))
+  })
 
-  it('adds the hours to come in every enclos to what the bars miss', () => {
-    // 60000 missing − 20000 carried, then 20 points × 360 ticks × 10 h × 3 enclos.
-    const refuels = [planRefuel([{ kind: 3, value: 80000 }], [potion], 2)]
-    expect(stockNeed({ step: 2, hours: 10, active: { 3: 3 }, refuels, stock: [potion] })).toEqual([
-      { bar: 3, points: 40000 + 216000 }
+  it('wants one refill of every bar of every enclos, more for a bar already lower', () => {
+    // 80000 → 140000 at step 2, whatever the bar still holds above 80000.
+    expect(refillNeed(2, [paddock(200000, 80000), paddock(90000, 30000)], new Map())).toEqual([
+      { bar: 0, points: 120000 },
+      { bar: 1, points: 60000 + 110000 }
     ])
   })
 
-  it('needs nothing when the bag holds enough, and ignores the items of other steps', () => {
-    const input = { step: 2, hours: 1, active: { 3: 1 }, refuels: [] } as const
-    expect(stockNeed({ ...input, stock: [{ id: GIGA, qty: 50 }] })).toEqual([])
-    expect(stockNeed({ ...input, stock: [{ id: 33456, qty: 50 }] })).toEqual([
-      { bar: 3, points: 7200 }
-    ])
+  it('counts what is carried of this step only, and is met once it is bought', () => {
+    const one = [{ bars: [{ kind: 3, value: 80000 }] }]
+    const need = (...stock: Array<[number, number]>) => refillNeed(2, one, new Map(stock))
+    expect(need([GIGA, 2], [33456, 100])).toEqual([{ bar: 3, points: 40000 }])
+    expect(need([GIGA, 6], [33456, 100])).toEqual([])
+    expect(need([GIGA, 50])).toEqual([])
   })
 })
 

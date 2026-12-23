@@ -1069,7 +1069,7 @@ button.lv-enclos {
   gap: 8px 14px;
   margin: 12px 0;
 }
-.fuel-now .hm-alert {
+.fuel-now :is(.hm-alert, .fuel-wide) {
   grid-column: 1 / -1;
   margin: 0;
 }

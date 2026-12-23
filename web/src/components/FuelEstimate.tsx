@@ -1,25 +1,26 @@
-import { type DailyFuel, estimateFuel, type FuelStep } from '@dd/core'
+import { CYCLE_SHARE, type DailyFuel, estimateFuel, type FuelStep } from '@dd/core'
 import { useEffect, useState } from 'react'
 import { api, type LiveFeed, type LivePrices } from '../api'
 import type { DesktopOptions } from '../desktop'
-import { activeBars } from './liveShared'
+import { BARS } from './liveShared'
 
 const PRICES_EVERY_MS = 60_000
+const WATCHED_EVERY_MS = 5_000
 export const whole = (n: number) => Math.round(n).toLocaleString('fr-FR')
 
-/** The game's average prices, as the companion last sent them. */
-export const usePrices = (): LivePrices | null => {
+/** The game's average prices, as the companion last sent them. `watch`: keep them fresh. */
+export const usePrices = (watch: boolean): LivePrices | null => {
   const [prices, setPrices] = useState<LivePrices | null>(null)
   useEffect(() => {
     const load = () =>
       api
-        .livePrices()
+        .livePrices(watch)
         .then(setPrices)
         .catch(() => {})
     void load()
-    const t = setInterval(load, PRICES_EVERY_MS)
+    const t = setInterval(load, watch ? WATCHED_EVERY_MS : PRICES_EVERY_MS)
     return () => clearInterval(t)
-  }, [])
+  }, [watch])
   return prices
 }
 
@@ -28,16 +29,20 @@ type Restocking = Pick<DesktopOptions, 'restock' | 'craft' | 'dailyBudget'>
 export const craftOf = (prices: LivePrices, options: Restocking | undefined) =>
   options?.restock && !options.craft ? (false as const) : { jobLevel: prices.jobLevel ?? undefined }
 
-/** A day of fuel at this step, with the bars active right now. */
+/** Bar kind → part of the day an enclos has it on. */
+const SHARES = BARS.map(({ kind, key }) => [kind, CYCLE_SHARE[key]] as const)
+
+/** A day of fuel at this step for the occupied enclos, each going through its breeding cycles. */
 export const dailyFuel = (
   step: FuelStep,
   feed: LiveFeed,
   prices: LivePrices,
   options: Restocking | undefined
 ): { rows: DailyFuel[]; total: number; unknown: boolean } => {
+  const enclos = feed.enclos.filter((e) => e.mountIds.length > 0).length
   const rows = estimateFuel({
     step,
-    active: activeBars(feed),
+    active: Object.fromEntries(SHARES.map(([kind, share]) => [kind, share * enclos])),
     averages: new Map(prices.averages),
     craft: craftOf(prices, options)
   })
@@ -68,7 +73,7 @@ export function FuelEstimate({
   options: Restocking
   feed: LiveFeed | null
 }) {
-  const prices = usePrices()
+  const prices = usePrices(false)
   if (!feed || !prices) return null
   const { rows, total, unknown } = dailyFuel(step, feed, prices, options)
   if (rows.length === 0) return null

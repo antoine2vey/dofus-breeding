@@ -426,6 +426,23 @@ export const PHASE_MS_AT_STEP_3: Readonly<Record<WavePhase, number>> = {
 }
 const STEP_3_DRAIN = FUEL_STEPS[3].rate
 
+/**
+ * Part of a breeding cycle each bar is on for. The same at every step: a faster drain shortens all
+ * the phases alike. Calm is counted on the serenity− bar, the one mounts at 0 or above need.
+ */
+export const CYCLE_SHARE: Readonly<Record<FuelKey, number>> = (() => {
+  const { calm, build, warm, love } = PHASE_MS_AT_STEP_3
+  const cycle = calm + build + warm + love
+  return {
+    serenityMinus: calm / cycle,
+    serenityPlus: warm / cycle,
+    endurance: build / cycle,
+    maturite: build / cycle,
+    amour: love / cycle,
+    xp: (calm + warm + love) / cycle
+  }
+})()
+
 /** How far a group is from the end of its phase, in stat points. */
 export const groupLeft = (group: WaveGroup, mounts: ReadonlyArray<WaveMount>): number => {
   const ids = new Set(group.mountIds)

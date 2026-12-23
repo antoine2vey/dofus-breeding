@@ -2,7 +2,6 @@
 
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import {
-  type BarNeed,
   type BridgeOpenPaddock,
   type Extract,
   FUEL_STEPS,
@@ -11,22 +10,21 @@ import {
   isLot,
   isPrice,
   type Purchase,
-  planRefuel,
+  refillNeed,
   resume,
-  stockNeed
+  type TripPreview
 } from '@dd/core'
 import {
   EMPTY_SUPPLY,
+  previewTrip,
   recover,
   type SupplyDeps,
+  type SupplyOrder,
   type SupplyOutcome,
   type SupplyState,
   supply,
   supplyText
 } from './supply.js'
-
-/** Each trip stops every enclos for minutes: bring back enough for this long. */
-export const RESTOCK_HOURS = 12
 
 type Json = Record<string, unknown>
 const isObject = (x: unknown): x is Json => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -102,26 +100,6 @@ export const fuelsOf = (carried: ReadonlyMap<number, number>): Extract[] =>
     return qty > 0 ? [{ id, bar, add, cap, qty }] : []
   })
 
-export const needsOf = (
-  paddocks: ReadonlyArray<BridgeOpenPaddock>,
-  step: FuelStep,
-  carried: ReadonlyMap<number, number>
-): BarNeed[] => {
-  // Only the fuels of this step count, here as in `stockNeed`: a refuel planned with what is left of
-  // another step needs nothing until fuel of this step is bought, then everything.
-  const own = new Set(FUELS.filter((f) => f.step === step).map((f) => f.id))
-  const stock = fuelsOf(carried).filter(({ id }) => own.has(id))
-  const active: Record<number, number> = {}
-  for (const bar of paddocks.flatMap((p) => p.checked)) active[bar] = (active[bar] ?? 0) + 1
-  return stockNeed({
-    step,
-    hours: RESTOCK_HOURS,
-    active,
-    refuels: paddocks.map((p) => planRefuel(p.bars, stock, step)),
-    stock
-  })
-}
-
 export type Notices = (key: string, text: string | null, level?: 'info') => Promise<void>
 
 /** The backend knows this key: no game read is expected while it is up. */
@@ -167,7 +145,36 @@ export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => 
     return out
   }
 
+  const orderNow = (): SupplyOrder => {
+    const paddocks = [...seen.values()]
+    return { step, craft, needs: (carried) => refillNeed(step, paddocks, carried) }
+  }
+
   return {
+    /** What `trip` would do now; undefined = not known yet, or a trip is under way. */
+    preview: async (): Promise<TripPreview | undefined> => {
+      if (seen.size === 0 || unfinished) return undefined
+      const { bars, budgetLeft } = await previewTrip(deps, orderNow())
+      return {
+        step,
+        budgetLeft,
+        bars: bars.map(({ bar, points, route }) => ({
+          bar,
+          points,
+          route: route && {
+            kind: route.kind,
+            fuelId: route.fuel.id,
+            count: route.count,
+            cost: Math.round(route.cost),
+            lines: route.lines.map(({ itemId, count, cost }) => ({
+              itemId,
+              count,
+              cost: Math.round(cost)
+            }))
+          }
+        }))
+      }
+    },
     /** Bars as last read; the trip buys for all the paddocks. */
     observe: (paddocks: ReadonlyArray<BridgeOpenPaddock>) => {
       for (const p of paddocks) seen.set(p.index, p)
@@ -205,15 +212,13 @@ export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => 
     },
     due: () => wanted && !unfinished && seen.size > 0 && deps.now() >= restUntil,
     trip: async (): Promise<SupplyOutcome> => {
-      const paddocks = [...seen.values()]
-      const out = await run(() =>
-        supply(deps, { step, craft, needs: (carried) => needsOf(paddocks, step, carried) })
-      )
+      const order = orderNow()
+      const out = await run(() => supply(deps, order))
       wanted = out.cut !== null || out.missing.length > 0
       if (asked && out.kind === 'stayed' && supplyText(out) === null)
         await notice(
           'supply-done',
-          `Ravitaillement : rien à racheter, le sac couvre déjà ${RESTOCK_HOURS} h.`,
+          'Ravitaillement : rien à racheter, le sac a de quoi remplir chaque jauge une fois.',
           'info'
         )
       asked = false

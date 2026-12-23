@@ -106,7 +106,7 @@ export interface SupplyDeps {
 export interface SupplyOrder {
   readonly step: FuelStep
   readonly craft: boolean
-  /** What the bars still need given what is carried, see `stockNeed`. */
+  /** What the bars still need given what is carried, see `refillNeed`. */
   readonly needs: (carried: ReadonlyMap<number, number>) => ReadonlyArray<BarNeed>
 }
 
@@ -1012,6 +1012,20 @@ async function recoverTrip(deps: SupplyDeps): Promise<SupplyOutcome> {
   } catch (err) {
     return nothingDone(messageOf(err))
   }
+}
+
+/** What a trip would do now, from the average prices alone. Only reads. */
+export async function previewTrip(
+  deps: SupplyDeps,
+  order: SupplyOrder
+): Promise<{ readonly bars: ReadonlyArray<BarRestock>; readonly budgetLeft: number }> {
+  const { world, limits, now } = deps
+  const session = openSession(deps, await deps.store.load())
+  const averages = await world.averages()
+  const jobLevel = order.craft ? await world.jobLevel() : undefined
+  const bars = await planOuting(deps, order, { averages, jobLevel }, session).bars()
+  const left = spendable(session.ledger(), withoutLotLimit(limits), await world.kamas(), now())
+  return { bars, budgetLeft: Math.max(0, left) }
 }
 
 /** One trip. Never throws, and never returns without having tried to bring the character home. */

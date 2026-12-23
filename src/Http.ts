@@ -38,7 +38,7 @@ import {
 import { ingest } from './Engine.js'
 import { liveDetail, liveFeed } from './LiveFeed.js'
 import { wavePlan } from './Pipeline.js'
-import { parsePrices, pricesNow, pricesWanted, rememberPrices } from './Prices.js'
+import { parsePrices, pricesNow, pricesWanted, rememberPrices, watchPrices } from './Prices.js'
 import { type DragoPatch, Repo } from './Repo.js'
 import { askRestock, takeRestock } from './Restock.js'
 import { requireUserId, withUser } from './tenant.js'
@@ -529,7 +529,15 @@ const router4 = router3.pipe(
     })
   ),
   // Average prices of the fuels and their ingredients, for the cost of the fuel shown in the app.
-  HttpRouter.get('/api/live/prices', Effect.map(pricesNow, HttpServerResponse.unsafeJson)),
+  // `watch`: the page showing them is open, keep them fresh.
+  HttpRouter.get(
+    '/api/live/prices',
+    Effect.gen(function* () {
+      const req = yield* HttpServerRequest.HttpServerRequest
+      if (new URL(req.url, 'http://x').searchParams.has('watch')) yield* watchPrices
+      return HttpServerResponse.unsafeJson(yield* pricesNow)
+    })
+  ),
   HttpRouter.post(
     '/api/live/prices',
     Effect.gen(function* () {

@@ -7,7 +7,7 @@
 // (`next`), so read the prices and plan again after each one.
 
 import { FUELS, type Fuel } from './fuel-catalogue.js'
-import { type Extract, FUEL_STEPS, type FuelStep, type RefuelPlan } from './refuel.js'
+import { FUEL_STEPS, type FuelStep } from './refuel.js'
 import { isLot, isPrice, type Purchase } from './spending.js'
 
 const TICKS_PER_HOUR = 360
@@ -20,33 +20,24 @@ export interface BarNeed {
 }
 
 /**
- * Points to restock per bar so that every enclos fills up now and runs `hours` more. `refuels` are
- * the plans made from `stock`: `short` is what is missing once their passes have spent it, so what
- * the passes take is added back before `stock` is subtracted, or it would count twice.
+ * Points to restock per bar so that every enclos can have one full refill of it, less what `stock`
+ * already holds. An enclos goes through every bar in a breeding cycle, so they all count, on or off.
+ * A bar above the refill level is counted as it will be when its refill comes.
  */
-export function stockNeed(input: {
-  readonly step: FuelStep
-  readonly hours: number
-  /** Bar kind → number of enclos where it is active. */
-  readonly active: Readonly<Record<number, number>>
-  readonly refuels: ReadonlyArray<Pick<RefuelPlan, 'passes' | 'short'>>
-  readonly stock: ReadonlyArray<Pick<Extract, 'id' | 'qty'>>
-}): BarNeed[] {
+export function refillNeed(
+  step: FuelStep,
+  paddocks: ReadonlyArray<{
+    readonly bars: ReadonlyArray<{ readonly kind: number; readonly value: number }>
+  }>,
+  stock: ReadonlyMap<number, number>
+): BarNeed[] {
+  const { at, to } = FUEL_STEPS[step]
   const points = new Map<number, number>()
   const add = (bar: number, n: number) => points.set(bar, (points.get(bar) ?? 0) + n)
-  const addItems = (items: ReadonlyArray<Pick<Extract, 'id' | 'qty'>>, sign: 1 | -1) => {
-    for (const { id, qty } of items) {
-      const fuel = FUEL_BY_ID.get(id)
-      if (fuel?.step === input.step) add(fuel.bar, sign * qty * fuel.add)
-    }
-  }
-  const drained = FUEL_STEPS[input.step].rate * TICKS_PER_HOUR * input.hours
-  for (const [bar, enclos] of Object.entries(input.active)) add(Number(bar), drained * enclos)
-  for (const { short, passes } of input.refuels) {
-    for (const [bar, missing] of Object.entries(short)) add(Number(bar), missing)
-    addItems(passes.flat(), 1)
-  }
-  addItems(input.stock, -1)
+  for (const { kind, value } of paddocks.flatMap((p) => p.bars)) add(kind, to - Math.min(at, value))
+  // Only the fuels of this step: counted on, what is left of another one would hide a need until
+  // fuel of this step is bought.
+  for (const f of FUELS) if (f.step === step) add(f.bar, -f.add * (stock.get(f.id) ?? 0))
   return [...points]
     .map(([bar, n]) => ({ bar, points: Math.ceil(n) }))
     .filter((need) => need.points > 0)
@@ -410,6 +401,30 @@ export function planRestock(input: RestockInput): RestockPlan {
   }
 }
 
+/** What a supply trip would do, as the companion tells the page. */
+export interface TripPreview {
+  readonly step: FuelStep
+  /** Kamas the budget and the reserve still allow. */
+  readonly budgetLeft: number
+  readonly bars: ReadonlyArray<{
+    readonly bar: number
+    readonly points: number
+    /** null = nothing acceptable. */
+    readonly route: {
+      readonly kind: Route['kind']
+      readonly fuelId: number
+      readonly count: number
+      readonly cost: number
+      /** Still to buy. */
+      readonly lines: ReadonlyArray<{
+        readonly itemId: number
+        readonly count: number
+        readonly cost: number
+      }>
+    } | null
+  }>
+}
+
 /** Every item a fuel's cost depends on. */
 export const PRICED_ITEMS: ReadonlySet<number> = new Set(
   FUELS.flatMap((f) => [f.id, ...f.recipe.map(([id]) => id)])
@@ -472,7 +487,7 @@ export function estimateFuel({
   averages,
   craft
 }: Pick<RestockInput, 'step' | 'averages' | 'craft'> & {
-  /** Bar kind → number of enclos where it is active. */
+  /** Bar kind → number of enclos where it is active; half the day in one enclos = 0.5. */
   readonly active: Readonly<Record<number, number>>
 }): DailyFuel[] {
   const unitsOf = (fuel: Fuel) => {

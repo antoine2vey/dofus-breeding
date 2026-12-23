@@ -361,8 +361,14 @@ const runBridge = async () => {
   }
 
   /** Average prices, for the cost shown in the app: read when the backend asks, a while apart. */
-  const PRICES_AGAIN_MS = 5 * 60_000
+  const PRICES_AGAIN_MS = 20_000
   let pricesTried = 0
+  let pricesSaid = ''
+  /** Asked for every half minute while the player looks at them: said when it changes. */
+  const sayPrices = (text: string) => {
+    if (text !== pricesSaid) console.log(`  ${text}`)
+    pricesSaid = text
+  }
   const sendPrices = async () => {
     if (Date.now() - pricesTried < PRICES_AGAIN_MS) return
     pricesTried = Date.now()
@@ -371,10 +377,11 @@ const runBridge = async () => {
         ([id, price]) => PRICED_ITEMS.has(id) && price > 0
       )
       const jobLevel = (await worldNow().jobLevel()) ?? null
-      await backend.prices({ averages, jobLevel })
-      console.log(`  average prices sent: ${averages.length} of ${PRICED_ITEMS.size} items`)
+      const preview = (await restock?.preview()) ?? null
+      await backend.prices({ averages, jobLevel, preview })
+      sayPrices(`average prices sent: ${averages.length} of ${PRICED_ITEMS.size} items`)
     } catch (err) {
-      console.warn(`  average prices not sent: ${(err as Error).message}`)
+      sayPrices(`average prices not sent: ${(err as Error).message}`)
     }
   }
   const restock =
@@ -868,7 +875,8 @@ const runBridge = async () => {
         ...(state.openPaddock ? [state.openPaddock] : [])
       ])
       const res = await backend.bridge(species, state)
-      if (res.prices) await sendPrices()
+      // Also once at the start: the settings may have changed, and the preview with them.
+      if (res.prices || !pricesTried) await sendPrices()
       if (res.restock) {
         tripLog(`supply: trip asked by the player${restocking ? '' : ', but restocking is off'}`)
         if (restocking) restock?.askNow()

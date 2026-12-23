@@ -1,4 +1,4 @@
-import type { Species, SpeciesConfig } from '@dd/core'
+import type { Species, SpeciesConfig, TripPreview } from '@dd/core'
 import { desktop, isDesktop } from './desktop'
 import type { AppState, Dragodinde, DragoPatch } from './types'
 
@@ -191,6 +191,8 @@ export interface LivePrices {
   at: number
   averages: [itemId: number, price: number][]
   jobLevel: number | null
+  /** What a supply trip would do now, from these averages. */
+  preview: TripPreview | null
 }
 
 /** GET /api/live/detail: the long parts, for the Diagnostic tab. */
@@ -376,7 +378,9 @@ export const api = {
     request(`/api/live/detail?species=${encodeURIComponent(species)}`).then((r) =>
       json<LiveDetail>(r)
     ),
-  livePrices: () => request('/api/live/prices').then((r) => json<LivePrices | null>(r)),
+  /** `watch`: kept fresh by the companion while they are on screen. */
+  livePrices: (watch: boolean) =>
+    request(`/api/live/prices${watch ? '?watch=1' : ''}`).then((r) => json<LivePrices | null>(r)),
   /** A supply trip now, as when a refuel runs short. */
   restockNow: () =>
     request('/api/live/restock', { method: 'POST' }).then((r) => json<{ ok: boolean }>(r)),

@@ -1,21 +1,13 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  authorise,
-  type BridgeOpenPaddock,
-  DEFAULT_SPENDING_LIMITS,
-  EMPTY_LEDGER,
-  FUELS
-} from '@dd/core'
+import { authorise, DEFAULT_SPENDING_LIMITS, EMPTY_LEDGER, FUELS } from '@dd/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createFileStore,
   createRestock,
   liftHalt,
-  needsOf,
   parseSupply,
-  RESTOCK_HOURS,
   TRIAL_MAX_KAMAS,
   TRIAL_POINTS,
   trialTrip
@@ -100,41 +92,6 @@ describe('the spending file', () => {
   })
 })
 
-describe('needsOf', () => {
-  const paddock = (index: number, value: number, checked: number[]): BridgeOpenPaddock => ({
-    index,
-    bars: [{ kind: LOVE, value }],
-    checked
-  })
-  const ahead = 20 * 360 * RESTOCK_HOURS
-
-  it('fills the low bars and covers the hours ahead of the active ones, less what is carried', () => {
-    const paddocks = [paddock(1, 80_000, [LOVE]), paddock(2, 100_000, [])]
-    const none = needsOf(paddocks, STEP, new Map())
-    expect(none).toEqual([{ bar: LOVE, points: 60_000 + ahead }])
-    const some = needsOf(paddocks, STEP, new Map([[smallest.id, 10]]))
-    expect(some).toEqual([{ bar: LOVE, points: 60_000 + ahead - 10 * smallest.add }])
-  })
-
-  it('needs nothing more once it has bought what it said, whatever is left of another step', () => {
-    const paddocks = [paddock(1, 80_000, [LOVE])]
-    const other = FUELS.find((f) => f.bar === LOVE && f.step === 3)!
-    const [first] = needsOf(paddocks, STEP, new Map([[other.id, 100]]))
-    expect(first).toEqual({ bar: LOVE, points: 60_000 + ahead })
-    const bought = Math.ceil(first!.points / smallest.add)
-    const then = new Map([
-      [other.id, 100],
-      [smallest.id, bought]
-    ])
-    expect(needsOf(paddocks, STEP, then)).toEqual([])
-  })
-
-  it('needs nothing once enough is carried', () => {
-    const paddocks = [paddock(1, 80_000, [LOVE])]
-    expect(needsOf(paddocks, STEP, new Map([[smallest.id, 10_000]]))).toEqual([])
-  })
-})
-
 /** Stands at home, and sells nothing: any purchase here is a bug. */
 const setUp = (state: SupplyState, over: Partial<World> = {}) => {
   let clock = AT
@@ -201,6 +158,42 @@ const setUp = (state: SupplyState, over: Partial<World> = {}) => {
   }
 }
 
+const sell = (offers: (id: number) => Array<{ lot: number; price: number }>, carried = 0) => {
+  let kamas = 50_000_000
+  const bag = new Map([
+    [1, 1],
+    [smallest.id, carried]
+  ])
+  const orders: Array<{ itemId: number; lot: number; price: number }> = []
+  const t = setUp(
+    { ...EMPTY_SUPPLY, ledger: { ...EMPTY_LEDGER, spent: [{ at: AT, kamas: 3599 }] } },
+    {
+      averages: async () =>
+        new Map([
+          ...FUELS.flatMap((f) => f.recipe.map(([id]) => [id, 100] as const)),
+          ...FUELS.map((f) => [f.id, f.add] as const)
+        ]),
+      offers: async (id) => offers(id),
+      kamas: async () => kamas,
+      carried: async () => new Map(bag),
+      buy: async (order) => {
+        orders.push(order)
+        kamas -= order.price
+        bag.set(order.itemId, (bag.get(order.itemId) ?? 0) + order.lot)
+      },
+      craft: async (id, count) => {
+        for (const [item, each] of FUELS.find((f) => f.id === id)!.recipe)
+          bag.set(item, (bag.get(item) ?? 0) - each * count)
+        bag.set(id, (bag.get(id) ?? 0) + count)
+      }
+    }
+  )
+  const spent = () => 50_000_000 - kamas
+  return { ...t, orders, bag, spent }
+}
+const fuelOf = (id: number) => FUELS.find((f) => f.id === id)
+const lots = (unit: number) => [1, 10, 100].map((lot) => ({ lot, price: lot * unit }))
+
 describe('createRestock', () => {
   it('does nothing at the start when nothing was under way, and says nothing', async () => {
     const t = setUp(EMPTY_SUPPLY)
@@ -263,6 +256,30 @@ describe('createRestock', () => {
     expect(t.restock.due()).toBe(false)
   })
 
+  it('previews the trip it would make, without a step or a purchase', async () => {
+    const { deps } = sell((id) => lots(fuelOf(id)?.add ?? 100))
+    const said: string[] = []
+    const restock = createRestock({
+      deps,
+      step: STEP,
+      craft: true,
+      notice: async (key) => void said.push(key)
+    })
+    expect(await restock.preview()).toBeUndefined()
+    await restock.recover()
+    restock.observe([{ index: 1, bars: [{ kind: LOVE, value: 40_000 }], checked: [LOVE] }])
+    const seen = await restock.preview()
+    expect(seen).toMatchObject({ step: STEP, bars: [{ bar: LOVE, points: 100_000 }] })
+    expect(said).toEqual([])
+
+    restock.askNow()
+    const out = await restock.trip()
+    const { route } = seen!.bars[0]!
+    expect(route?.kind).toBe('craft')
+    expect(out.crafted).toEqual([{ itemId: route!.fuelId, count: route!.count }])
+    expect((await restock.preview())?.bars).toEqual([])
+  })
+
   it('says so when the player asks and nothing is missing', async () => {
     const t = setUp(EMPTY_SUPPLY, { carried: async () => new Map([[smallest.id, 10_000]]) })
     await t.restock.recover()
@@ -287,42 +304,6 @@ describe('createRestock', () => {
 })
 
 describe('trialTrip', () => {
-  const sell = (offers: (id: number) => Array<{ lot: number; price: number }>, carried = 0) => {
-    let kamas = 50_000_000
-    const bag = new Map([
-      [1, 1],
-      [smallest.id, carried]
-    ])
-    const orders: Array<{ itemId: number; lot: number; price: number }> = []
-    const t = setUp(
-      { ...EMPTY_SUPPLY, ledger: { ...EMPTY_LEDGER, spent: [{ at: AT, kamas: 3599 }] } },
-      {
-        averages: async () =>
-          new Map([
-            ...FUELS.flatMap((f) => f.recipe.map(([id]) => [id, 100] as const)),
-            ...FUELS.map((f) => [f.id, f.add] as const)
-          ]),
-        offers: async (id) => offers(id),
-        kamas: async () => kamas,
-        carried: async () => new Map(bag),
-        buy: async (order) => {
-          orders.push(order)
-          kamas -= order.price
-          bag.set(order.itemId, (bag.get(order.itemId) ?? 0) + order.lot)
-        },
-        craft: async (id, count) => {
-          for (const [item, each] of FUELS.find((f) => f.id === id)!.recipe)
-            bag.set(item, (bag.get(item) ?? 0) - each * count)
-          bag.set(id, (bag.get(id) ?? 0) + count)
-        }
-      }
-    )
-    const spent = () => 50_000_000 - kamas
-    return { ...t, orders, bag, spent }
-  }
-  const fuelOf = (id: number) => FUELS.find((f) => f.id === id)
-  const lots = (unit: number) => [1, 10, 100].map((lot) => ({ lot, price: lot * unit }))
-
   it('crafts 20000 points when that is cheaper, whatever is carried already', async () => {
     const t = sell((id) => lots(fuelOf(id)?.add ?? 100), 500)
     const out = await trialTrip(t.deps, STEP, LOVE)

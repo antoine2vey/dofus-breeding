@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
-import { parsePrices, pricesNow, pricesWanted, rememberPrices } from '../src/Prices.js'
+import { parsePrices, pricesNow, pricesWanted, rememberPrices, watchPrices } from '../src/Prices.js'
 import { ASK_VALID_MS, askRestock, takeRestock } from '../src/Restock.js'
 import { withUser } from '../src/tenant.js'
 
@@ -11,8 +11,34 @@ const averages = [
 
 describe('average prices posted by the companion', () => {
   it('takes pairs of item and price, and an unknown job level', () => {
-    expect(parsePrices({ averages, jobLevel: 172 }, 5)).toEqual({ at: 5, averages, jobLevel: 172 })
+    expect(parsePrices({ averages, jobLevel: 172 }, 5)).toEqual({
+      at: 5,
+      averages,
+      jobLevel: 172,
+      preview: null
+    })
     expect(parsePrices({ averages, jobLevel: null }, 5)?.jobLevel).toBeNull()
+  })
+
+  it('takes the preview of a trip, or does without one it cannot read', () => {
+    const route = {
+      kind: 'craft',
+      fuelId: 33403,
+      count: 2,
+      cost: 62,
+      lines: [{ itemId: 593, count: 2, cost: 62 }]
+    }
+    const preview = {
+      step: 2,
+      budgetLeft: 1000,
+      bars: [
+        { bar: 3, points: 20000, route },
+        { bar: 4, points: 10, route: null }
+      ]
+    }
+    expect(parsePrices({ averages, preview }, 5)?.preview).toEqual(preview)
+    for (const bad of [{}, { ...preview, bars: [{ bar: 3, points: 1, route: { kind: 'x' } }] }])
+      expect(parsePrices({ averages, preview: bad }, 5)).toMatchObject({ averages, preview: null })
   })
 
   it('refuses anything else', () => {
@@ -29,6 +55,11 @@ describe('average prices posted by the companion', () => {
     await as('prices-a', rememberPrices(fresh!))
     expect(await as('prices-a', pricesWanted)).toBe(false)
     expect(await as('prices-b', pricesNow)).toBeNull()
+    const aMinuteAgo = parsePrices({ averages }, Date.now() - 60_000)!
+    await as('prices-a', rememberPrices(aMinuteAgo))
+    expect(await as('prices-a', pricesWanted)).toBe(false)
+    await as('prices-a', watchPrices)
+    expect(await as('prices-a', pricesWanted)).toBe(true)
     await as('prices-a', rememberPrices(old!))
     expect(await as('prices-a', pricesWanted)).toBe(true)
   })
