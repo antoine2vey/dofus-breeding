@@ -828,3 +828,20 @@ Calm to -100 against the rule before it (down to -1500 allowed), 30 groups of te
 - Cost: about 20 s of work a game for that herd, 37 ms for the longest step. While the games play, `/api/live/feed` answers in 30 to 50 ms.
 - First games in the app: 2026-12-23 03:42 to 03:52, right after it started on this build. Eight games in 572 s, the game read every 5 s all along, the feed answered in 80 to 130 ms. All dry after 9 to 23 days (the middle one 10.6), 32 to 45 colours more (42), captures Doré 22, Pourpre 16, Ebène 12, Indigo 9, Orchidée 5. Run from the sources with the tests beside it, one game had taken six minutes.
 - Left out, as in `herd-sim.ts`: twins, riders in love, Optimakinas, a bar that runs dry, parents of another level than the planner's. Not modelled yet: the captures and purchases themselves, which is what a date for all the colours would need.
+
+### Mounts received from another player (2026-12-23)
+
+The game's succès asks for a birth ("Obtenir la naissance de tous les Volkornes de dixième génération", `fr.bin` of the installed client), for generations 2 to 10. Until now the first sight of a colour unlocked it, so a herd given from the top would have been ticked off with nothing born.
+
+- `mount.received` (when it was first seen; 0 for every row from before): set on a mount first seen at generation 2 or higher whose uuid is no child of a confirmed cross. A child read before its cross is confirmed is taken for a received one until then: `linkBreedChildren` clears it and the next read unlocks its colour. It does the same when the confirmation was lost (a `failed` command, both parents stérile, a mount of their two colours first seen since). A cross made by hand in the game is not recognised: tick its colour. Every herd read by a new database counts as received; its succès are ticked by hand.
+- `obtainedColours` (`cheptel.ts`) is the one place that says what counts: a received mount is supply but does not obtain its colour. Everything below starts from a received mount, so a herd without one is planned exactly as before.
+- `computePlan` `unborn`: a colour held but never born is owed one birth, from two of its own (♂ and ♀, `reborn`) when the plan can spare them, else by its recipe. Two of a colour give it again 42 % of the time at level 39.
+- Going down: a miss gives the colour of a parent or a grandparent, one of generation 1 to 9. Received mounts the plan does not cross are raised in the places left, while they can still give a colour missing or in demand (`stillGives`), and are not offered for extraction until then.
+- A wave takes the mounts of another species out of its enclos; `placeOthers` follows where they are, so a withdrawal that fails is asked again. Switching species leaves the first one's wave where it was.
+- The first mounts of a species turn it on in the settings, or the page would not show it.
+- The purchase list still offers to buy the missing colour itself (depth 0), though that alone unlocks nothing: left as it was, since its output for a herd bred here had to stay the same.
+
+Checks:
+
+- `scripts/golden-herd.ts`: everything the planner says of a copy of `live.db`, to compare two versions byte for byte. Against the code before this, on the herd of 2026-12-23 16:55 (166 muldos, 124 dragodindes): identical, as it is, over 40 crosses played on it, and in four forecast games played to their end.
+- `scripts/gift-sim.ts`: a received herd played with births only. Volkornes, five enclos at 20 a tick, nothing captured, 116 colours to be born: two of each colour of generations 7 to 10 (130 mounts) give 67, four of each 84 and 85, eight of each 103, 200 at random 82 and 76, four of each with 80 captured generation 1 mounts 102. Then the herd is dry and asks for captures.

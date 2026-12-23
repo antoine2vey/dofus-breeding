@@ -122,7 +122,8 @@ const planMounts = (herd: ReadonlyArray<Mount>): PlanMount[] =>
     status: m.status,
     keeper: m.keeper,
     enclosId: m.enclosId,
-    grandparents: [...m.grandparents]
+    grandparents: [...m.grandparents],
+    ...(m.received ? { received: true } : {})
   }))
 
 const labMounts = (uid: string, herd: ReadonlyArray<Mount>): BreedMount[] =>

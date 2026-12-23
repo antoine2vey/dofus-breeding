@@ -223,6 +223,32 @@ describe('reconcile — facts', () => {
     expect(again.patches.some((p) => p.kind === 'unlock-achievement')).toBe(false)
   })
 
+  it('takes an unknown mount of generation 2 or higher for a received one, unless born here', () => {
+    const read = (over: Partial<LiveState>, colourId = 33) =>
+      reconcile(
+        state({ mounts: [], ...over }),
+        'dragodinde',
+        snap([observed({ uuid: 'n', name: '', colourId })]),
+        1,
+        idToName
+      ).patches
+    const unlocks = (ps: ReturnType<typeof read>) =>
+      ps.filter((p) => p.kind === 'unlock-achievement').length
+    const isReceived = (ps: ReturnType<typeof read>) =>
+      ps.some((p) => p.kind === 'insert' && p.received)
+
+    const given = read({})
+    expect([unlocks(given), isReceived(given)]).toEqual([0, true])
+    const born = read({ born: new Set(['n']) })
+    expect([unlocks(born), isReceived(born)]).toEqual([1, false])
+    const captured = read({}, 20)
+    expect([unlocks(captured), isReceived(captured)]).toEqual([1, false])
+    // Read before its cross was confirmed: the birth counts as soon as it is.
+    const known = [mount({ gameUuid: 'n', received: true })]
+    expect(unlocks(read({ mounts: known }))).toBe(0)
+    expect(unlocks(read({ mounts: known, born: new Set(['n']) }))).toBe(1)
+  })
+
   it('reports a name deviation against the expected convention name', () => {
     const s = state({ expectedNames: { [observed().uuid]: 'ad-m-a-a' } })
     const { deviations } = reconcile(

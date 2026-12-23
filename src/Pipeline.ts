@@ -110,13 +110,20 @@ const context = (species: Species) =>
     const repo = yield* Repo
     const uid = yield* requireUserId
     const enclos = yield* repo.all
-    const herd = (yield* repo.herd).filter((m) => m.species === species)
+    const all = yield* repo.herd
+    const herd = all.filter((m) => m.species === species)
     const waveEnclos: WaveEnclos[] = enclos.map((e) => ({
       id: e.id,
       bound: Number(e.gameId) > 0,
       focus: [...e.focus] as FuelKey[]
     }))
-    return { repo, uid, enclos, herd, waveEnclos, mounts: toWaveMounts(uid, herd) }
+    const mounts = toWaveMounts(uid, herd)
+    // Mounts of another species left in the enclos: strangers to the wave, which takes them out.
+    const others = toWaveMounts(
+      uid,
+      all.filter((m) => m.species !== species && m.enclosId !== null && !m.gone)
+    )
+    return { repo, uid, enclos, herd, all, waveEnclos, mounts, others }
   })
 
 /**
@@ -154,7 +161,7 @@ export const riderCandidates = (
 ): number[] => {
   const members = new Set(wave.mountIds)
   const acc = cheptelAccounting(species, {
-    mounts: herd.map((m) => ({ color: m.color, status: m.status, keeper: m.keeper, sex: m.sex })),
+    mounts: herd,
     achievements,
     targetGen: 10,
     level: PARENT_LEVEL,
@@ -215,7 +222,8 @@ export const wavePlan = (
         keeper: m.keeper,
         enclosId:
           raisedIn.get(m.id) ?? (m.enclosId !== null && bound.has(m.enclosId) ? null : m.enclosId),
-        grandparents: [...m.grandparents]
+        grandparents: [...m.grandparents],
+        ...(m.received ? { received: true } : {})
       })),
       enclos: [
         ...enclos.map((e) => ({
@@ -303,7 +311,17 @@ export const runWave = (
   } = {}
 ) =>
   Effect.gen(function* () {
-    const { repo, uid, enclos, waveEnclos, mounts, herd } = yield* context(species)
+    const {
+      repo,
+      uid,
+      enclos,
+      waveEnclos,
+      mounts: own,
+      others,
+      herd,
+      all
+    } = yield* context(species)
+    const mounts = [...own, ...others]
     const wave: Wave | null = yield* repo.getWave(species)
     if (!wave) return null
     const key = `${uid}:${species}`
@@ -329,7 +347,7 @@ export const runWave = (
     // age out, but only its mount or enclos waits: the rest of the wave goes on. (2026-12-20 the
     // whole wave held 15 min on one mount removed by hand, and calm mounts kept their serenity−
     // bar down to −3000 with nobody withdrawn.)
-    const { frozen, frozenPaddocks } = stuckTargets(opts.stuck ?? [], herd)
+    const { frozen, frozenPaddocks } = stuckTargets(opts.stuck ?? [], all)
     const step0 = waveStep(wave, mounts, waveEnclos, opts.now ?? Date.now(), {
       ...(riders ? { riders } : {}),
       frozen: [...frozen],

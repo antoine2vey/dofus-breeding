@@ -80,7 +80,8 @@ export const forecastHerd = (
       status: m.status,
       enclosId: m.enclosId,
       stats: m.stats,
-      grandparents: m.grandparents.filter((c) => !!c)
+      grandparents: m.grandparents.filter((c) => !!c),
+      ...(m.received ? { received: true } : {})
     })),
   achievements: x.achievements,
   wave: x.wave,

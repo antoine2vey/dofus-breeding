@@ -8,7 +8,7 @@
 //
 // Pure. The deterministic source of truth for the Assistant; the AI orchestrates on top of it.
 
-import { cheptelAccounting } from './cheptel.js'
+import { cheptelAccounting, stillGives } from './cheptel.js'
 import { type ExtractionCandidate, extractionCandidates } from './extraction.js'
 import { type BreedAction, type InvMount, recommend } from './recommend.js'
 import { baseColorsOf, colorsOf, genOf, type Species } from './species.js'
@@ -213,7 +213,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // with the two féconde Emeraude ♂: the Prune ♀ in the étable has to be raised.
   const partnerOf = new Map<string, string[]>()
   for (const c of colorsOf(species))
-    if (c.parents && (plan.demand[c.name] ?? 0) > 0) {
+    if (c.parents && (plan.demand[c.name] ?? 0) > 0 && !plan.reborn.has(c.name)) {
       const [x, y] = c.parents
       ;(partnerOf.get(x) ?? partnerOf.set(x, []).get(x)!).push(y)
       ;(partnerOf.get(y) ?? partnerOf.set(y, []).get(y)!).push(x)
@@ -266,6 +266,36 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       totalFree--
       progress = true
     }
+  }
+
+  // Places still free take received mounts the plan has no use for as parents, for the lower
+  // generations their crosses give: colours not obtained first, the scarcer sex of these picks each
+  // time so that they pair up.
+  const picked = new Set(picks.map((m) => m.id))
+  const spare = mounts
+    .filter(
+      (m) =>
+        m.enclosId === null &&
+        m.status === 'fertile' &&
+        !m.keeper &&
+        !!m.color &&
+        !picked.has(m.id) &&
+        stillGives(acc, m)
+    )
+    .sort((a, b) => Number(obtained.has(a.color)) - Number(obtained.has(b.color)))
+  const spareSex = { M: 0, F: 0 }
+  while (totalFree > 0 && spare.length) {
+    const sex = spareSex.M <= spareSex.F ? 'M' : 'F'
+    const [m] = spare.splice(
+      Math.max(
+        0,
+        spare.findIndex((x) => x.sex === sex)
+      ),
+      1
+    )
+    spareSex[m!.sex]++
+    picks.push(m!)
+    totalFree--
   }
 
   // Place the picks into free enclos slots in order (fill enclos 1, then 2, …).

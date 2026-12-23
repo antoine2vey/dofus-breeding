@@ -13,6 +13,11 @@ export interface StockMount {
   readonly keeper: boolean
   /** When known, the stock is counted per sex: a cross needs one ♂ and one ♀. */
   readonly sex?: 'M' | 'F'
+  /** Came from another player. The game's succès asks for a birth ("Obtenir la naissance de tous
+   *  les Volkornes de dixième génération"), so it never obtains its colour. */
+  readonly received?: boolean
+  /** Its parents' colours. */
+  readonly grandparents?: ReadonlyArray<string>
 }
 
 export interface CheptelInput {
@@ -27,14 +32,15 @@ export interface CheptelInput {
 export interface Cheptel {
   /** Unlocked succès (∩ known colours). */
   readonly done: ReadonlySet<string>
-  /** Colours you OWN (any state) OR have the succès for — the goal/coverage set. */
+  /** Colours you own (any state, received mounts aside) OR have the succès for — the goal set. */
   readonly obtained: ReadonlySet<string>
   /** Non-sterile, non-keeper count per colour — the breeding supply (covers parent-uses), less one
    *  copy of each colour held back by `sexNeed` (it cannot pair, so the plan makes another). */
   readonly usableStock: Readonly<Record<string, number>>
   /** Total held per colour, any state (no succès bump) — for "how many do I own" displays. */
   readonly ownedStock: Readonly<Record<string, number>>
-  /** ownedStock with each done colour bumped to ≥1 — the "own ≥1" sink fed to the plan. */
+  /** ownedStock of the obtained colours, each done one bumped to ≥1 — the "own ≥1" sink fed to
+   *  the plan. */
   readonly sinkStock: Readonly<Record<string, number>>
   /** The deterministic plan for "own ≥1 of every colour ≤ targetGen", given the stock above. */
   readonly plan: Plan
@@ -43,6 +49,24 @@ export interface Cheptel {
   readonly sexNeed: Readonly<Record<string, 'M' | 'F'>>
 }
 
+/** The colours that count towards the goal: unlocked, or held as a mount that was not received. */
+export const obtainedColours = (
+  mounts: ReadonlyArray<Pick<StockMount, 'color' | 'received'>>,
+  done: Iterable<string>
+): Set<string> =>
+  new Set([...mounts.filter((m) => m.color && !m.received).map((m) => m.color), ...done])
+
+/** Can crossing this received mount still give something the plan is after? A cross that misses its
+ *  target gives the colour of a parent or of one of theirs, which is how a herd received from the
+ *  top gets the lower generations. */
+export const stillGives = (
+  acc: Pick<Cheptel, 'obtained' | 'plan'>,
+  m: Pick<StockMount, 'color' | 'received' | 'grandparents'>
+): boolean =>
+  !!m.received &&
+  (!acc.obtained.has(m.color) ||
+    (m.grandparents ?? []).some((c) => !acc.obtained.has(c) || (acc.plan.demand[c] ?? 0) > 0))
+
 /** Derive the full Cheptel from a herd + succès. Pure; the deterministic source the planners share. */
 export function cheptelAccounting(species: Species, input: CheptelInput): Cheptel {
   const byName = byNameOf(species)
@@ -50,16 +74,26 @@ export function cheptelAccounting(species: Species, input: CheptelInput): Chepte
 
   const usableStock: Record<string, number> = {}
   const ownedStock: Record<string, number> = {}
+  // "Obtained" for the GOAL = colours you own OR whose succès is unlocked.
+  const obtained = obtainedColours(input.mounts, done)
+  const unborn = new Map<string, boolean>()
   for (const m of input.mounts) {
     if (!m.color) continue
+    if (!obtained.has(m.color)) unborn.set(m.color, false)
     ownedStock[m.color] = (ownedStock[m.color] ?? 0) + 1
     if (m.status !== 'sterile' && !m.keeper) usableStock[m.color] = (usableStock[m.color] ?? 0) + 1
   }
-  // "Obtained" for the GOAL = colours you own OR whose succès is unlocked.
-  const obtained = new Set<string>([...Object.keys(ownedStock), ...done])
   // The sink ("own ≥1") is satisfied by an owned copy OR an unlocked succès — but NOT supply.
   const sinkStock: Record<string, number> = { ...ownedStock }
   for (const c of done) sinkStock[c] = Math.max(1, sinkStock[c] ?? 0)
+  for (const c of unborn.keys()) delete sinkStock[c]
+  const bySex: Record<string, { M: number; F: number }> = {}
+  for (const m of input.mounts) {
+    if (!m.color || !m.sex || m.status === 'sterile' || m.keeper) continue
+    bySex[m.color] ??= { M: 0, F: 0 }
+    bySex[m.color][m.sex]++
+  }
+  for (const c of unborn.keys()) unborn.set(c, !!bySex[c]?.M && !!bySex[c]?.F)
 
   const policy: Record<number, GenPolicy> = {}
   for (let g = 2; g <= maxGenOf(species); g++)
@@ -71,6 +105,7 @@ export function cheptelAccounting(species: Species, input: CheptelInput): Chepte
       reproducteur: false,
       inventory, // usable stock covers parent-uses
       ownedAny: sinkStock, // owned copy OR unlocked succès satisfies the sink
+      unborn,
       clonage: true, // cloning is always available — steriles recycle into fertile parents
       gender: true
     })
@@ -83,18 +118,13 @@ export function cheptelAccounting(species: Species, input: CheptelInput): Chepte
   // breeds or captures it. Repeated for what that uncovers (the cheaper parent's own recipe may be
   // blocked the same way).
   const sexNeed: Record<string, 'M' | 'F'> = {}
-  const bySex: Record<string, { M: number; F: number }> = {}
-  for (const m of input.mounts) {
-    if (!m.color || !m.sex || m.status === 'sterile' || m.keeper) continue
-    bySex[m.color] ??= { M: 0, F: 0 }
-    bySex[m.color][m.sex]++
-  }
   const supply = { ...usableStock }
   const held = new Set<string>()
   for (let round = 0; round < 12; round++) {
     let changed = false
     for (const c of colorsOf(species)) {
       if (!c.parents || held.has(c.name) || (plan.demand[c.name] ?? 0) <= 0) continue
+      if (plan.reborn.has(c.name)) continue // not from its recipe
       const [x, y] = c.parents
       const sx = bySex[x]
       const sy = bySex[y]

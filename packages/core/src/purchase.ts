@@ -19,6 +19,7 @@
 // that pairs it with its partner. Captures can be taken at any sex, so they are listed by count and
 // the sexes they should have.
 
+import { obtainedColours } from './cheptel.js'
 import { crossOdds } from './odds.js'
 import { byNameOf, colorsOf, type Species } from './species.js'
 
@@ -27,6 +28,7 @@ export interface PurchaseMount {
   readonly sex: 'M' | 'F'
   readonly status: 'sterile' | 'fertile' | 'feconde'
   readonly keeper: boolean
+  readonly received?: boolean
 }
 
 export interface PurchaseInput {
@@ -112,8 +114,8 @@ export function purchasePlan(species: Species, input: PurchaseInput): PurchasePl
   const byName = byNameOf(species)
   const colors = colorsOf(species)
   const done = new Set((input.achievements ?? []).filter((c) => byName.has(c)))
-  const owned = new Set(input.mounts.map((m) => m.color).filter(Boolean))
-  const obtained = (c: string) => done.has(c) || owned.has(c)
+  const have = obtainedColours(input.mounts, done)
+  const obtained = (c: string) => have.has(c)
 
   const gens = [...new Set(colors.map((c) => c.gen))].sort((a, b) => a - b)
   const gen = gens.find((g) => colors.some((c) => c.gen === g && !obtained(c.name))) ?? null

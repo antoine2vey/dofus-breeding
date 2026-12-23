@@ -21,6 +21,7 @@ export interface InvMount {
   readonly status: ReproStatus
   readonly keeper: boolean
   readonly grandparents: readonly string[] // parent colours, for odds genealogy
+  readonly received?: boolean // from another player: see cheptel StockMount
 }
 
 export interface RecommendInput {
@@ -124,13 +125,15 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
   // cloning refreshes a sterile's fertility but never climbs a generation, so the climb itself must
   // still be bred. A goal colour we still lack also gets a coverage bonus (done colours are
   // `obtained` → excluded from coverage, so we don't re-breed an already-achieved terminal colour).
-  const value = (race: string) => {
+  const spine = (race: string) => {
     const pot = POTENTIAL[race] ?? gen(race)
     const short = (plan.consumed[race] ?? 0) > (usableStock[race] ?? 0)
-    let v = pot >= targetGen && short ? 3 ** gen(race) : 0.001
-    if (!obtained.has(race)) v += 1e6
-    return v
+    return pot >= targetGen && short ? 3 ** gen(race) : 0.001
   }
+  const value = (race: string) => spine(race) + (obtained.has(race) ? 0 : 1e6)
+  // What a cross uses up. No coverage bonus: a parent of a colour not obtained was received, and
+  // only a birth obtains it, so two of them are worth crossing for one.
+  const parentsWorth = (m: InvMount, f: InvMount) => Math.max(spine(m.color), spine(f.color))
 
   // A colour still needed as a PARENT (its child's sex matters): the plan consumes more of it than the
   // usable stock holds. Same test as the spine bonus in `value`.
@@ -196,7 +199,8 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       // real recipe yields a child of strictly higher generation — hence higher value — than BOTH
       // parents, so this never drops legitimate progress; it just stops cannibalising a scarce
       // colour to remake an equal/cheaper one.
-      if (maxOutVal <= Math.max(value(m.color), value(f.color))) continue
+      const parentVal = parentsWorth(m, f)
+      if (maxOutVal <= parentVal) continue
       // A cross is only worth a féconde mount's life if its VISÉ colour (the one it's scored for)
       // sits at the TOP of the probability table — never a sub-top longshot the value-bonus
       // inflated (a 3% missing colour while 70% is junk) or a visé that loses to a more probable
@@ -211,7 +215,6 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       // already of a higher generation) leaves the aimed colour in the leftover share: the
       // target-generation odds go to copies of that parent and its cousins instead.
       if (!input.relaxTop && driver.gen !== r.targetGen) continue
-      const parentVal = Math.max(value(m.color), value(f.color))
       const probMax = r.outcomes.reduce((best, o) => (o.prob > best.prob ? o : best))
       const topOutcomes = r.outcomes.filter((o) => o.prob >= probMax.prob)
       if (!input.relaxTop) {

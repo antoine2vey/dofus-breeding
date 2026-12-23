@@ -47,6 +47,7 @@ export interface Ride {
   /** Only when the herd's colours are played (scripts/herd-sim.ts). */
   color?: string
   parents?: ReadonlyArray<string>
+  received?: boolean
 }
 
 export type Command =

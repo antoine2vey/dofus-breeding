@@ -75,8 +75,14 @@ export const makeSettings = (sql: SqlClient.SqlClient) => {
         const byName = byNameOf(species)
         const valid = [...new Set(colors)].filter((c) => byName.has(c))
         yield* sql`DELETE FROM achievement WHERE user_id = ${uid} AND species = ${species} AND color NOT IN ${sql.in(valid)}`
+        // A mount held as received may be a child whose cross is not confirmed yet: with its uuid the
+        // birth is still told on Discord once it is.
         for (const c of valid)
-          yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color) VALUES (${uid}, ${species}, ${c})`
+          yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color, uuid)
+            VALUES (${uid}, ${species}, ${c}, (
+              SELECT game_uuid FROM mount
+              WHERE user_id = ${uid} AND species = ${species} AND color = ${c} AND received > 0
+              ORDER BY id DESC LIMIT 1))`
         return valid
       })
     )

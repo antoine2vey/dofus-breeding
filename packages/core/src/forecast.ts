@@ -12,6 +12,7 @@
 // planner's, and anything done by hand.
 
 import { assistantPlan, type CaptureNeed } from './assistant.js'
+import { obtainedColours } from './cheptel.js'
 import type { FuelKey } from './live.js'
 import { crossOdds } from './odds.js'
 import { ENCLOS_SLOTS, raisingIds, type Wave, type WaveMount, type WaveStats } from './pipeline.js'
@@ -81,7 +82,8 @@ export class HerdPlanner implements Planner {
         status: raisedIn.has(r.id) ? 'fertile' : r.state,
         keeper: false,
         enclosId: raisedIn.get(r.id) ?? null,
-        grandparents: r.parents ?? []
+        grandparents: r.parents ?? [],
+        ...(r.received ? { received: true } : {})
       })),
       enclos: [
         ...v.enclos.map((e) => ({
@@ -179,6 +181,8 @@ export interface ForecastMount {
   readonly stats: WaveStats
   /** The colours of its parents; none for a captured mount. */
   readonly grandparents: ReadonlyArray<string>
+  /** Came from another player: its colour still has to be born. */
+  readonly received?: boolean
 }
 
 export interface ForecastEnclos {
@@ -211,7 +215,7 @@ export const forecastGoal = (
   const goal = colorsOf(herd.species)
     .filter((c) => c.gen <= herd.targetGen)
     .map((c) => c.name)
-  const owned = new Set([...herd.achievements, ...herd.mounts.map((m) => m.color)])
+  const owned = obtainedColours(herd.mounts, herd.achievements)
   return { goal, missing: goal.filter((c) => !owned.has(c)) }
 }
 
@@ -260,7 +264,7 @@ export const forecastGame = (
   })
   const missing = new Set(forecastGoal(herd).missing)
   const unlocked: Array<{ color: string; ms: number }> = []
-  for (const m of herd.mounts) planner.unlocked.add(m.color)
+  for (const c of obtainedColours(herd.mounts, [])) planner.unlocked.add(c)
   const own = (color: string, ms: number) => {
     planner.unlocked.add(color)
     if (missing.delete(color)) unlocked.push({ color, ms })
@@ -282,7 +286,8 @@ export const forecastGame = (
       stored: at,
       since: 0,
       color: m.color,
-      parents: m.grandparents
+      parents: m.grandparents,
+      ...(m.received ? { received: true } : {})
     }
   })
   const rateOf = new Map(herd.enclos.map((e) => [e.id, e.rate]))

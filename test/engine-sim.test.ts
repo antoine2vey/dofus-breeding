@@ -1,9 +1,16 @@
-import { type BridgeRide, type BridgeState, type FuelKey, raisingIds } from '@dd/core'
+import {
+  type BridgeRide,
+  type BridgeState,
+  type FuelKey,
+  raisingIds,
+  SPECIES,
+  type Species
+} from '@dd/core'
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
-import { MULDO_COLOUR_IDS, nameToColourId } from '../packages/protocol/src/colors.js'
+import { colourIdToName, nameToColourId } from '../packages/protocol/src/colors.js'
 import { breedingStatus, startBreeding } from '../src/Breeding.js'
 import { cycleStatus, holdCycle, startCycle } from '../src/Cycle.js'
 import { ingest } from '../src/Engine.js'
@@ -24,6 +31,7 @@ interface Ride {
   uuid: string
   name: string
   sex: 'M' | 'F'
+  species: Species
   colourId: number
   parents: number[]
   at: number // 0 = étable
@@ -42,7 +50,10 @@ class Game {
   rows = new Map<string, number>()
   owners = new Map<number, string>()
   n = 0
-  constructor(readonly pens: number) {
+  constructor(
+    readonly pens: number,
+    readonly species: Species = 'muldo'
+  ) {
     for (let i = 1; i <= pens; i++) this.bars.set(i, [])
   }
   add(over: Partial<Ride>): Ride {
@@ -51,6 +62,7 @@ class Game {
       uuid: `ride-${n}`,
       name: '', // as the game names a newborn: only colour, sex and gauges tell them apart
       sex: 'F',
+      species: this.species,
       colourId: 0,
       parents: [],
       at: 0,
@@ -89,7 +101,7 @@ class Game {
           (r): BridgeRide => ({
             uuid: r.uuid,
             name: r.name,
-            family: `Muldo ${MULDO_COLOUR_IDS[r.colourId]}`,
+            family: `${SPECIES[r.species].label} ${colourIdToName(r.species, r.colourId)}`,
             sex: r.sex,
             level: 100,
             xp: 0,
@@ -180,7 +192,7 @@ const play = (game: Game) =>
     const repo = yield* Repo
     game.tick()
     vi.setSystemTime(Date.now() + TURN)
-    yield* ingest('muldo', game.read(), null)
+    yield* ingest(game.species, game.read(), null)
     // The moves of one paddock and direction are queued together: it is opened once for them.
     const trips = (yield* repo.listCommands('pending'))
       .filter((c) => c.kind === 'move')
@@ -195,7 +207,7 @@ const play = (game: Game) =>
       const pairs = lab ? job.flatMap((c) => [String(c.payload.a), String(c.payload.b)]) : []
       if (lab) {
         // Never a mount still being raised.
-        const raising = raisingIds(yield* repo.getWave('muldo'))
+        const raising = raisingIds(yield* repo.getWave(game.species))
         const uuids = (yield* repo.herd).filter((m) => raising.has(m.id)).map((m) => m.gameUuid)
         expect(uuids.filter((u) => pairs.includes(u ?? ''))).toEqual([])
       }
@@ -210,7 +222,7 @@ const play = (game: Game) =>
       }
     }
     // The companion then posts a quick read. No mount ever loses its row to another one.
-    yield* ingest('muldo', game.read(false), null)
+    yield* ingest(game.species, game.read(false), null)
     for (const m of (yield* repo.herd).filter((x) => x.gameUuid)) {
       const row = game.rows.get(m.gameUuid!) ?? m.id
       expect(`${m.gameUuid} on row ${m.id}`).toBe(`${m.gameUuid} on row ${row}`)
@@ -221,7 +233,7 @@ const play = (game: Game) =>
     }
     for (const pen of game.bars.keys())
       expect(game.rides.filter((r) => r.at === pen).length).toBeLessThanOrEqual(10)
-    return yield* repo.getWave('muldo')
+    return yield* repo.getWave(game.species)
   })
 
 const failed = Effect.gen(function* () {
@@ -438,7 +450,7 @@ it.effect('one wrong sex anywhere in a group of crosses stops the run before it 
       }
       const read = Effect.gen(function* () {
         vi.setSystemTime(Date.now() + 1000)
-        yield* ingest('muldo', game.read(), null)
+        yield* ingest(game.species, game.read(), null)
         for (;;) {
           const job = yield* repo.leaseCommands(10)
           if (!job[0] || job[0].kind === 'breed') return job
@@ -486,5 +498,100 @@ it.effect('one wrong sex anywhere in a group of crosses stops the run before it 
     })
   ).pipe(
     Effect.provide(Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' }))))
+  )
+)
+
+it.effect('a herd received from another player: only a birth here obtains a colour', () =>
+  withStore(
+    'u-received',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const game = new Game(2, 'volkorne')
+      // Muldos the player was raising before, still in an enclos.
+      for (let i = 0; i < 6; i++)
+        game.add({ species: 'muldo', sex: i % 2 ? 'M' : 'F', colourId: doree!, at: 1 })
+      yield* ingest('muldo', game.read(), null)
+
+      const id = (c: string) => nameToColourId('volkorne', c)!
+      const top = 'Améthyste et Ivoire'
+      for (let i = 0; i < 10; i++)
+        game.add({
+          sex: i % 2 ? 'M' : 'F',
+          colourId: id(top),
+          parents: [id('Améthyste'), id('Ivoire')]
+        })
+      yield* play(game)
+      expect(yield* repo.getAchievements('volkorne')).toEqual([])
+      expect((yield* repo.getSpeciesConfig).volkorne.enabled).toBe(true)
+
+      yield* startCycle('volkorne')
+      // The first withdrawals of the muldos are lost: they are asked again.
+      const moves = Effect.map(repo.listCommands('pending'), (cs) =>
+        cs.filter((c) => c.kind === 'move')
+      )
+      for (let i = 0; i < 10 && !(yield* moves).length; i++) {
+        vi.setSystemTime(Date.now() + 5000)
+        yield* ingest('volkorne', game.read(), null)
+        for (const c of yield* repo.listCommands('pending'))
+          if (c.kind === 'focus' || c.kind === 'rename') {
+            game.run(c.kind, JSON.parse(c.payload))
+            yield* repo.ackCommand(c.id, 'done')
+          }
+      }
+      const out = (yield* moves).filter((c) => JSON.parse(c.payload).destination === 0)
+      expect(out).toHaveLength(6)
+      for (const c of yield* moves) yield* repo.ackCommand(c.id, 'failed', 'expired: bridge lost')
+      for (let i = 0; i < 60 && !game.born.length; i++) yield* play(game)
+      expect(game.born.length).toBeGreaterThan(0)
+      yield* play(game)
+      expect(yield* repo.getAchievements('volkorne')).toEqual([top])
+      expect((yield* repo.colorsAnnounced(0, Date.now() + 1)).map((c) => c.color)).toEqual([top])
+      const received = (yield* repo.herd).filter((m) => m.received).map((m) => m.gameUuid)
+      expect(received.length).toBeGreaterThan(0)
+      expect(received.filter((u) => game.born.includes(u!))).toEqual([])
+      expect(game.rides.filter((r) => r.species === 'muldo' && r.at)).toEqual([])
+      expect((yield* failed).filter((f) => !f.endsWith('expired: bridge lost'))).toEqual([])
+    })
+  )
+)
+
+it.effect('a birth whose cross was never confirmed still counts, a mount given then does not', () =>
+  withStore(
+    'u-lost',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const game = new Game(1)
+      const a = game.add({ sex: 'F', colourId: doree!, s: { ...full } })
+      const b = game.add({ sex: 'M', colourId: indigo!, s: { ...full } })
+      const config = yield* repo.getSpeciesConfig
+      yield* repo.setSpeciesConfig({ ...config, muldo: { ...config.muldo, rename: false } })
+      yield* ingest('muldo', game.read(), null)
+      yield* startBreeding('muldo')
+      yield* ingest('muldo', game.read(), null)
+      const cross = (yield* repo.listCommands('pending')).find((c) => c.kind === 'breed')
+      expect(cross).toBeDefined()
+      // The game makes it, the companion never hears of it.
+      const [both, other] = ['Doré et Indigo', 'Doré et Pourpre'].map(
+        (c) => nameToColourId('muldo', c)!
+      )
+      a.fertile = false
+      b.fertile = false
+      const parents = [doree!, indigo!]
+      game.add({ uuid: 'kid', colourId: both!, parents })
+      game.add({
+        uuid: 'given',
+        colourId: other!,
+        parents: [doree!, nameToColourId('muldo', 'Pourpre')!]
+      })
+      yield* repo.ackCommand(cross!.id, 'failed', 'expired: bridge lost')
+      for (let i = 0; i < 3; i++) {
+        vi.setSystemTime(Date.now() + 5000)
+        yield* ingest('muldo', game.read(), null)
+      }
+      expect([...(yield* repo.getAchievements('muldo'))].sort()).toEqual(
+        ['Doré', 'Doré et Indigo', 'Indigo'].sort()
+      )
+      expect((yield* repo.herd).filter((m) => m.received).map((m) => m.gameUuid)).toEqual(['given'])
+    })
   )
 )

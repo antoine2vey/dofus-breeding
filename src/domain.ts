@@ -78,6 +78,8 @@ export interface Mount {
   readonly gameUuid?: string | null
   /** The live agent saw the whole herd several times without it: sold, released or certified. */
   readonly gone?: boolean
+  /** Came from another player: its colour's succès still asks for a birth here. */
+  readonly received?: boolean
   readonly parentA: number | null // mount id of a parent (for genealogy / grandparents)
   readonly parentB: number | null
   // Grandparent colours (= this mount's parents' colours) stored denormalised, so they survive

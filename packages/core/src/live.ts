@@ -10,7 +10,7 @@
 //  - Unmapped bars/gauges are reported, never guessed silently.
 
 import { parseName } from './naming.js'
-import { byNameOf, type Species } from './species.js'
+import { byNameOf, genOf, type Species } from './species.js'
 
 export const MISS_LIMIT = 2
 
@@ -137,6 +137,8 @@ export interface LiveMount {
   readonly xp?: number | null
   /** Full snapshots this mount has been missing from, consecutively. */
   readonly missed: number
+  /** Came from another player (see the insert patch). */
+  readonly received?: boolean
   /** Already reported as "gone?" so we do not re-flag it on every snapshot. */
   readonly gone: boolean
 }
@@ -189,6 +191,9 @@ export type Patch =
       readonly xp?: number
       readonly grandparents: ReadonlyArray<string>
       readonly enclosId: number | null
+      /** Of generation 2 or higher and no child of one of our crosses: bought or given. If the end
+       *  of its cross is only stored later, linkBreedChildren takes this back. */
+      readonly received?: boolean
     }
   | { readonly kind: 'miss'; readonly id: number; readonly missed: number; readonly gone: boolean }
   | {
@@ -493,7 +498,16 @@ export function reconcile(
     if (gaugeGaps.length) unmapped.push(...gaugeGaps.map((gauge) => ({ gauge })))
     const status = statusFrom(m.statusFlag, m.gauges.length > 0, stats, known?.status)
 
-    if (colour && byNameOf(species).has(colour) && !unlocked.has(`${species}:${colour}`)) {
+    // The game's succès asks for a birth. Generation 1 has none: captured is as good.
+    const received = known
+      ? !!known.received && !state.born?.has(m.uuid)
+      : !!colour && genOf(species, colour) > 1 && !state.born?.has(m.uuid)
+    if (
+      colour &&
+      !received &&
+      byNameOf(species).has(colour) &&
+      !unlocked.has(`${species}:${colour}`)
+    ) {
       unlocked.add(`${species}:${colour}`)
       patches.push({ kind: 'unlock-achievement', species, colour, uuid: m.uuid })
     }
@@ -515,7 +529,8 @@ export function reconcile(
         ...(m.level !== undefined ? { level: m.level } : {}),
         ...(m.xp !== undefined ? { xp: m.xp } : {}),
         grandparents,
-        enclosId: enclosId ?? null
+        enclosId: enclosId ?? null,
+        ...(received ? { received: true } : {})
       })
       return
     }

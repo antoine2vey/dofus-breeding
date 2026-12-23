@@ -225,15 +225,22 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
     const repo = yield* Repo
     const uid = yield* requireUserId
     const whole = readIsComplete(state)
+    const known = (yield* repo.herd).some((m) => m.species === species)
 
     const open = yield* openCommands
-    const events = holdIntents(bridgeEvents(state, SPECIES[species].label), intentsOf(open))
+    const intents = intentsOf(open)
+    const events = holdIntents(bridgeEvents(state, SPECIES[species].label), intents)
     const result = yield* reconcileEvents(
       species,
       events,
       BRIDGE_CALIBRATION,
       learnColourIds(species, state)
     )
+    yield* repo.placeOthers(species, state.rides, intents.moving)
+    // The first mounts of a species turn it on in the settings: the page shows only those.
+    const config = yield* repo.getSpeciesConfig
+    if (!known && result.applied.created && !config[species].enabled)
+      yield* repo.setSpeciesConfig({ ...config, [species]: { ...config[species], enabled: true } })
     yield* queueRenames(species, result.deviations, open)
     yield* rememberBridge(species, state)
     yield* observeRides(state.rides)

@@ -62,7 +62,9 @@ export function SuccesTab({
       <p className="plan-note muted" style={{ marginTop: 0 }}>
         Coche les couleurs dont tu as <b>déjà débloqué le succès</b> en jeu. Le moteur ne les
         recomptera plus dans l'objectif — <b>sauf</b> si elles servent de parent pour atteindre une
-        génération supérieure (là, il les reproduira quand même).
+        génération supérieure (là, il les reproduira quand même). Le jeu demande une{' '}
+        <b>naissance</b> : une monture reçue ou achetée ne débloque rien, sa couleur se coche seule
+        quand elle naît chez toi.
       </p>
 
       {byGen.map(([gen, cols]) => {

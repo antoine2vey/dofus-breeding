@@ -200,6 +200,8 @@ export const migrate = (sql: SqlClient.SqlClient) =>
     yield* ensureCol('missed', 'missed INTEGER NOT NULL DEFAULT 0')
     yield* ensureCol('gone', 'gone INTEGER NOT NULL DEFAULT 0')
     yield* ensureCol('synced_at', 'synced_at INTEGER')
+    // From another player: when it was first seen. 0: the player's own, as every row from before.
+    yield* ensureCol('received', 'received INTEGER NOT NULL DEFAULT 0')
     yield* sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_mount_game_uuid ON mount(user_id, game_uuid) WHERE game_uuid IS NOT NULL`
     const enclosLive = yield* sql<{ name: string }>`SELECT name FROM pragma_table_info('enclos')`
     if (!enclosLive.some((c) => c.name === 'fuel_xp'))

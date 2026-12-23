@@ -54,6 +54,7 @@ export interface DragoRow {
   readonly xp: number | null
   readonly missed: number
   readonly gone: number
+  readonly received?: number
   readonly synced_at?: number | null
 }
 
@@ -81,6 +82,7 @@ export const mountFromRow = (r: DragoRow): Mount => ({
   enclosId: r.enclos_id ?? null,
   gameUuid: r.game_uuid ?? null,
   ...((r.gone ?? 0) === 1 ? { gone: true } : {}),
+  ...(r.received ? { received: true } : {}),
   parentA: r.parent_a_id ?? null,
   parentB: r.parent_b_id ?? null,
   grandparents: [r.grand_a, r.grand_b].filter((c): c is string => !!c)
@@ -172,7 +174,8 @@ export const liveMountFromRow = (r: DragoRow): LiveMount => ({
   level: r.level ?? null,
   xp: r.xp ?? null,
   missed: r.missed ?? 0,
-  gone: (r.gone ?? 0) === 1
+  gone: (r.gone ?? 0) === 1,
+  ...(r.received ? { received: true } : {})
 })
 
 /** One in-game tick = 10s (override with TICK_MS). The elapsed-time model quantizes wall-clock

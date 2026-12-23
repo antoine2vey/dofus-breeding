@@ -85,6 +85,8 @@ export const makeHerd = (
     readonly parentA?: number | null
     readonly parentB?: number | null
     readonly grandparents?: ReadonlyArray<string> | undefined
+    /** From another player: does not unlock its colour's succès. */
+    readonly received?: boolean | undefined
   }
 
   const insertDrago = (opts: InsertOpts) =>
@@ -107,16 +109,17 @@ export const makeHerd = (
           : SPECIES[species].label)
       const rows = yield* sql<DragoRow>`
         INSERT INTO mount
-          (user_id, species, enclos_id, name, color, sex, status, fertile, keeper, parent_a_id, parent_b_id, grand_a, grand_b)
+          (user_id, species, enclos_id, name, color, sex, status, fertile, keeper, parent_a_id, parent_b_id, grand_a, grand_b, received)
         VALUES (
           ${uid}, ${species}, ${opts.enclosId ?? null}, ${name}, ${opts.color ?? ''}, ${sex},
           ${status}, ${status === 'sterile' ? 0 : 1}, ${opts.keeper ? 1 : 0},
-          ${opts.parentA ?? null}, ${opts.parentB ?? null}, ${gps[0] ?? null}, ${gps[1] ?? null}
+          ${opts.parentA ?? null}, ${opts.parentB ?? null}, ${gps[0] ?? null}, ${gps[1] ?? null},
+          ${opts.received ? Date.now() : 0}
         ) RETURNING *
       `
       // Registering a mount of a colour means you've obtained it in-game → unlock its succès for
       // this user+species (idempotent) so the planner stops counting it.
-      if (opts.color && byNameOf(species).has(opts.color))
+      if (opts.color && !opts.received && byNameOf(species).has(opts.color))
         yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color) VALUES (${uid}, ${species}, ${opts.color})`
       return mountFromRow(rows[0])
     })

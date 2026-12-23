@@ -212,6 +212,7 @@ describe('a colour born for the first time', () => {
   it('says nothing of the colours owned before this version', async () => {
     await app.read([...owned, child])
     await app.cross({ children: ['kid'] })
+    await app.read([...owned, child])
     await app.stop()
     const db = new Database(file)
     db.exec('ALTER TABLE achievement DROP COLUMN uuid; DROP TABLE discord_outbox')

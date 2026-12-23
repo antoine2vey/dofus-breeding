@@ -10,7 +10,7 @@
 // So a needed colour (Indigo/Ebène on the way to gen 10) shows nothing; a done, fully-bred colour
 // you over-hold shows its spare copies. Reward per mount = its generation, in the species' item.
 
-import type { Cheptel, StockMount } from './cheptel.js'
+import { type Cheptel, type StockMount, stillGives } from './cheptel.js'
 import { genOf, type Species } from './species.js'
 
 export interface ExtractionCandidate {
@@ -34,7 +34,8 @@ export function extractionCandidates(
 ): ExtractionCandidate[] {
   const ownedNonKeeper: Record<string, number> = {}
   for (const m of mounts)
-    if (m.color && !m.keeper) ownedNonKeeper[m.color] = (ownedNonKeeper[m.color] ?? 0) + 1
+    if (m.color && !m.keeper && !stillGives(acc, m))
+      ownedNonKeeper[m.color] = (ownedNonKeeper[m.color] ?? 0) + 1
 
   const out: ExtractionCandidate[] = []
   for (const [color, owned] of Object.entries(ownedNonKeeper)) {

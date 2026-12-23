@@ -2,6 +2,7 @@
 // longer has.
 
 import {
+  type BridgeRide,
   buildName,
   type CloneOutcomeRows,
   type CloneReport,
@@ -221,7 +222,8 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
                 sex: p.sex,
                 status: p.status,
                 enclosId: p.enclosId,
-                grandparents: p.grandparents
+                grandparents: p.grandparents,
+                received: p.received
               })
               yield* sql`UPDATE mount SET
                 game_uuid = ${p.uuid},
@@ -486,6 +488,8 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
         const gb = parents.find((x) => x.id === p.bId)?.color ?? null
         for (const c of children) {
           if (typeof c !== 'string') continue
+          // Read before its cross was confirmed, it was taken for a received one.
+          yield* sql`UPDATE mount SET received = 0 WHERE user_id = ${uid} AND game_uuid = ${c} AND received > 0`
           const done = yield* sql<{ id: number }>`
             UPDATE mount SET parent_a_id = ${p.aId}, parent_b_id = ${p.bId},
               grand_a = COALESCE(grand_a, ${ga}), grand_b = COALESCE(grand_b, ${gb})
@@ -495,7 +499,57 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
           linked += done.length
         }
       }
+      // A cross the game made though its confirmation was lost: both parents are stérile, and a mount
+      // of their two colours was first seen since. Once per pair: the child then has its parents.
+      const lost = yield* sql<{ a: number; b: number; ga: string; gb: string; at: number }>`
+        SELECT a.id AS a, b.id AS b, a.color AS ga, b.color AS gb, c.created_at AS at
+        FROM live_command c
+        JOIN mount a ON a.user_id = c.user_id AND a.id = json_extract(c.payload, '$.aId')
+        JOIN mount b ON b.user_id = c.user_id AND b.id = json_extract(c.payload, '$.bId')
+        WHERE c.user_id = ${uid} AND c.kind = 'breed' AND c.state = 'failed' AND c.created_at >= ${since}
+          AND a.status = 'sterile' AND b.status = 'sterile'
+        ORDER BY c.id`
+      for (const x of lost) {
+        const done = yield* sql<{ id: number }>`
+          UPDATE mount SET parent_a_id = ${x.a}, parent_b_id = ${x.b}, received = 0
+          WHERE id = (
+            SELECT id FROM mount
+            WHERE user_id = ${uid} AND received >= ${x.at} AND parent_a_id IS NULL
+              AND species = (SELECT species FROM mount WHERE id = ${x.a})
+              AND ((grand_a = ${x.ga} AND grand_b = ${x.gb}) OR (grand_a = ${x.gb} AND grand_b = ${x.ga}))
+            ORDER BY id LIMIT 1)
+          AND NOT EXISTS (SELECT 1 FROM mount WHERE parent_a_id = ${x.a} AND parent_b_id = ${x.b})
+          RETURNING id
+        `
+        linked += done.length
+      }
       return linked
+    })
+
+  /** Where a read shows the known mounts of the other species: reconcile only follows the one the
+   *  companion raises. `moving`: uuids with a move still queued, whose place is the one intended. */
+  const placeOthers = (
+    species: Species,
+    rides: ReadonlyArray<BridgeRide>,
+    moving: ReadonlySet<string>
+  ) =>
+    Effect.gen(function* () {
+      const uid = yield* requireUserId
+      const rows = yield* sql<{ id: number; game_uuid: string; enclos_id: number | null }>`
+        SELECT id, game_uuid, enclos_id FROM mount
+        WHERE user_id = ${uid} AND species <> ${species} AND game_uuid IS NOT NULL`
+      if (!rows.length) return
+      const enclos = yield* sql<{ id: number; game_id: string | null }>`
+        SELECT id, game_id FROM enclos WHERE user_id = ${uid}`
+      const idOf = new Map(enclos.map((e) => [Number(e.game_id), e.id]))
+      const at = new Map(rides.map((r) => [r.uuid, r.location]))
+      for (const r of rows) {
+        const place = at.get(r.game_uuid)
+        if (!place || moving.has(r.game_uuid)) continue
+        const to = place.kind === 'stable' ? null : idOf.get(place.index ?? -1)
+        if (to !== undefined && to !== r.enclos_id)
+          yield* sql`UPDATE mount SET enclos_id = ${to} WHERE id = ${r.id}`
+      }
     })
 
   /** The live feed's read history: the latest audit events of a kind. */
@@ -518,6 +572,7 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
     trackClones,
     purgeGone,
     linkBreedChildren,
+    placeOthers,
     recentLiveEvents
   }
 }

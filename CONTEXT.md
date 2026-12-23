@@ -42,12 +42,21 @@ _Avoid_: pen, paddock, pasture.
 An unlocked in-game achievement for a colour. It satisfies the goal (the "own ≥1" sink) so the planner
 stops chasing that colour — but never counts as breeding supply, so a done colour that's a parent of
 the target is still produced.
+The game asks for a birth, so a received mount never unlocks one; generation 1, which cannot be
+born, unlocks when it is first seen.
 _Avoid_: achievement (English), goal, trophy.
+
+**Received mount**:
+A mount of generation 2 or higher that is not a child of one of our crosses: given or bought. It is
+breeding supply like any other, but does not obtain its colour. Its colour is _reborn_ from two
+received mounts of it (♂ and ♀), or bred by its recipe.
+_Avoid_: gifted mount, foreign mount.
 
 **Usable stock / sink / obtained**:
 The three accounting distinctions a cheptel produces. _Usable stock_ = non-stérile, non-keeper mounts
 (the breeding supply that covers parent-uses). _Sink_ = "own ≥1 of this colour" (an owned copy OR an
-unlocked succès). _Obtained_ = colours you own OR have the succès for (the goal/coverage set).
+unlocked succès; not a received mount). _Obtained_ = colours you own, received mounts aside, OR have
+the succès for (the goal/coverage set).
 
 **Clonage**:
 Recycling two same-generation stériles into one refreshed survivor (fertile again, gauges reset); the

@@ -584,7 +584,8 @@ const router4 = router3.pipe(
           color: m.color,
           sex: m.sex,
           status: m.status,
-          keeper: m.keeper
+          keeper: m.keeper,
+          ...(m.received ? { received: true } : {})
         })),
         achievements: yield* repo.getAchievements(species),
         level: PARENT_LEVEL,
