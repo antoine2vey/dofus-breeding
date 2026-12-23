@@ -1,10 +1,12 @@
-// Where the engine stands, one row per user and species: the raising wave, the autopilot, and the
-// breeding and cloning runs. A restart goes on from here.
+// Where the engine stands, one row per user and species: the raising wave, the autopilot, the
+// breeding and cloning runs, and the last forecast. A restart goes on from here.
 
 import type { Species, Wave } from '@dd/core'
 import type { SqlClient } from '@effect/sql'
 import { Effect } from 'effect'
 import { requireUserId } from '../tenant.js'
+
+type RunKind = 'breed' | 'clone' | 'forecast'
 
 export const makeRuns = (sql: SqlClient.SqlClient) => {
   /** The raising pipeline's wave for a species, or null when none was started. */
@@ -34,8 +36,9 @@ export const makeRuns = (sql: SqlClient.SqlClient) => {
         ON CONFLICT (user_id, species) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`
     })
 
-  /** The breeding or cloning run of a species (src/Breeding.ts, src/Cloning.ts), or null. */
-  const getRun = <T>(species: Species, kind: 'breed' | 'clone') =>
+  /** The breeding or cloning run of a species (src/Breeding.ts, src/Cloning.ts) or its forecast
+   *  (src/Forecast.ts), or null. */
+  const getRun = <T>(species: Species, kind: RunKind) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
       const rows = yield* sql<{ state: string }>`
@@ -44,7 +47,7 @@ export const makeRuns = (sql: SqlClient.SqlClient) => {
     })
 
   /** Store a run; writes only what changed (a waiting run says the same thing on every read). */
-  const setRun = (species: Species, kind: 'breed' | 'clone', state: unknown) =>
+  const setRun = (species: Species, kind: RunKind, state: unknown) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
       const json = JSON.stringify(state)

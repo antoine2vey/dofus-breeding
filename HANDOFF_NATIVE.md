@@ -816,3 +816,13 @@ Confirmed in the game the same night: crosses #8477 to #8480 and #8490 landed wi
 `scripts/herd-sim.ts` plays days of the real herd (a copy of `live.db`) with the real planner and odds. 24 seeds, 14 days, 20 points a tick, colours after 14 days against the serenity choice: planner order +2.3 ± 2.1, generation 2 and up first +2.1 ± 1.7. So the order matters little for the colours; what is short after a few days is mounts, not time in the enclos.
 
 The calm change on the same groups of ten, old rule against new, 120 groups each at 20 points a tick, time from the start to amour: ten clones 191 to 183 min, nine clones and a newborn 202 to 195, five and five 227.8 to 227.3. Never slower.
+
+### What the herd will give, and when (2026-12-23)
+
+*Prévision* on the first screen. `packages/core/src/forecast.ts` plays the herd's coming weeks: the planner (`assistantPlan`), the cross odds, and the raising of `pipeline.ts` over the game of `wave-game.ts` and the engine of `wave-engine.ts` (both moved from `test/`; `scripts/herd-sim.ts` now shares the planner of `forecast.ts` and gives the same lines as before, seed for seed). `src/Forecast.ts` plays eight games every 6 h for the species the autopilot raises, 8 ms of play then 24 ms of rest, and stores the summary as a `forecast` row of `pipeline_run`.
+
+- Nothing comes into the herd in a game: no capture, no purchase. So a game ends with every colour, or "dry": the cycle has nothing left to raise, cross or clone, which is where the autopilot stops too. What the planner asks to be captured at that point is part of the answer.
+- On the herd of 2026-12-23 01:43 (167 muldos, 19 colours of 120): all eight games end dry, after 12 to 26 days (the middle one 16), with 32 to 58 colours more (40), and ask for about 67 captures (Doré 23, Pourpre 15, Ebène 13, Indigo 10, Orchidée 6). No game gets near the 120 colours: what is short is mounts, as `herd-sim.ts` had shown.
+- "Nothing to do" from `cycleNext` is not final by itself: for one read, as a wave ends, the planner still counts its mounts as raised and finds no pair. A game is dry once that has lasted 10 minutes of its clock. Checked against games left to run 40 days: seeds 2 and 4 stay idle from the very moment the forecast says (15.71 and 25.84 days).
+- Cost: about 20 s of work a game for that herd, 37 ms for the longest step. While the games play, `/api/live/feed` answers in 30 to 50 ms.
+- Left out, as in `herd-sim.ts`: twins, riders in love, Optimakinas, a bar that runs dry, parents of another level than the planner's. Not modelled yet: the captures and purchases themselves, which is what a date for all the colours would need.

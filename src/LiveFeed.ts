@@ -3,7 +3,8 @@
 //
 //   bridge   the last state the companion posted (kept in memory: the DB stores the facts it
 //            reconciled, not the read itself), plus the history of reads (live_event 'bridge')
-//   engine   autopilot, raising wave (phase, progress, last step), breeding and cloning runs
+//   engine   autopilot, raising wave (phase, progress, last step), breeding and cloning runs,
+//            and the forecast
 //   queue    the latest commands in every state, with timings, errors and results
 //   herd     enclos (bars, focus, occupants) and every mount still in the game
 //   logs     the tails of the companion and backend logs (DD_LIVE_LOG_DIR, set by live-stack.ps1)
@@ -17,6 +18,7 @@ import { listBackups } from './Backup.js'
 import { breedingStatus } from './Breeding.js'
 import { cloningStatus } from './Cloning.js'
 import { cycleStatus } from './Cycle.js'
+import { forecastStatus } from './Forecast.js'
 import { waveStatus } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
@@ -132,6 +134,8 @@ export const liveFeed = (species: Species) =>
       problems: yield* problemsOf(species),
       backup: backups && { last: backups[0]?.at ?? null, count: backups.length },
       cycle: yield* cycleStatus(species),
+      // What the herd as it stands will give, and when.
+      ...(yield* forecastStatus(species)),
       // The naming convention: whether the loop renames mounts, and the colour letters to read them.
       naming: {
         rename: (yield* repo.getSpeciesConfig)[species].rename,

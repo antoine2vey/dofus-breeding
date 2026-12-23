@@ -15,8 +15,8 @@ import {
   waveFrom,
   waveStep
 } from '../packages/core/src/pipeline.js'
-import { WaveEngine } from './wave-engine.js'
-import { DAY, type Ride, rng, simulate } from './wave-game.js'
+import { WaveEngine } from '../packages/core/src/wave-engine.js'
+import { DAY, type Ride, rng, simulate } from '../packages/core/src/wave-game.js'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3600_000

@@ -1,13 +1,14 @@
 // A small model of the game and of the engine around the raising pipeline, to run whole days of it:
-// used by the wave tests and by scripts/wave-sim.ts, which compares two versions of the engine.
+// used by the wave tests, by scripts/wave-sim.ts, which compares two versions of the engine, and by
+// forecast.ts, which plays the herd's coming weeks.
 //
 // The game: a tick every 10 s, every checked bar moves its stat by the bar's rate inside the
 // client's serenity windows, 10 mounts an enclos, one command at a time. The engine sees stats
 // through a survey every 30 s, and its store shows a queued move or bar as done at once, as the real
 // one does. What it leaves out is listed in scripts/wave-sim.ts.
 
-import type { FuelKey } from '../packages/core/src/live.js'
-import type { WaveEnclos, WaveMount, WavePhase, WaveStats } from '../packages/core/src/pipeline.js'
+import type { FuelKey } from './live.js'
+import type { WaveEnclos, WaveMount, WavePhase, WaveStats } from './pipeline.js'
 
 const TICK = 10_000
 const MIN = 60_000
@@ -73,6 +74,8 @@ export interface SimConfig {
   readonly seed: number
   readonly ms: number
   readonly pens?: number
+  /** The ids of the enclos, in place of 1 to `pens`. */
+  readonly penIds?: ReadonlyArray<number>
   readonly herd?: number
   /** The herd to start from, in place of `herd` newborns. */
   readonly start?: ReadonlyArray<Ride>
@@ -119,12 +122,27 @@ const grows = (bar: FuelKey, v: number) =>
         ? v > 0
         : true
 
+/** A game under way: `step` plays the next read and what follows it, false once it is over. */
+export interface Simulation {
+  step(): boolean
+  /** The game's clock. */
+  now(): number
+  result(): SimResult
+}
+
 export function simulate(engine: Engine, cfg: SimConfig): SimResult {
+  const sim = simulation(engine, cfg)
+  while (sim.step());
+  return sim.result()
+}
+
+/** `simulate`, a step at a time: whole weeks of a large herd take minutes. */
+export function simulation(engine: Engine, cfg: SimConfig): Simulation {
   // Independent streams: the same slow enclos and the same herd whatever the engine does.
   const herdR = rng(cfg.seed)
   const slowR = rng(cfg.seed ^ 0x51ed)
   const actR = rng(cfg.seed ^ 0xac71)
-  const pens = Array.from({ length: cfg.pens ?? 5 }, (_, i) => i + 1)
+  const pens = cfg.penIds ? [...cfg.penIds] : Array.from({ length: cfg.pens ?? 5 }, (_, i) => i + 1)
   const serenity = cfg.serenity ?? herdSerenity
   let nextId = 1
   let now = 0
@@ -149,7 +167,11 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
     }
   }
   if (cfg.start) {
-    rides = structuredClone([...cfg.start])
+    rides = cfg.start.map((r) => ({
+      ...r,
+      s: { ...r.s },
+      seen: { stats: { ...r.seen.stats }, at: r.seen.at }
+    }))
     nextId = Math.max(0, ...rides.map((r) => r.id)) + 1
   } else while (rides.length < (cfg.herd ?? 94)) rides.push(born())
   const slowAt: Array<{ enclosId: number; from: number; to: number }> = []
@@ -268,7 +290,8 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
 
   let lastSurvey = Number.NEGATIVE_INFINITY
   let acted = true
-  while (now < cfg.ms && !cfg.until?.({ rides, now })) {
+  const step = (): boolean => {
+    if (now >= cfg.ms || cfg.until?.({ rides, now })) return false
     pass(300)
     if (now - lastSurvey >= 30_000) {
       pass(4000)
@@ -276,7 +299,7 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
       for (const r of rides) r.seen = { stats: { ...r.s }, at: now }
     } else if (!acted) {
       pass(5000) // this read shows nothing the last one did not
-      continue
+      return true
     } else for (const r of rides) if (r.at === null) r.seen = { stats: { ...r.s }, at: now }
     // The store follows the game, but for what is still queued.
     const moving = new Set(open.flatMap((c) => (c.kind === 'move' ? [c.id] : [])))
@@ -314,6 +337,11 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
     }
     acted = ran
     pass(ran ? 1000 : 5000)
+    return true
   }
-  return { rides, endedAt: now, raised, crosses, clonings, moves, fuel, inside, filled }
+  return {
+    step,
+    now: () => now,
+    result: () => ({ rides, endedAt: now, raised, crosses, clonings, moves, fuel, inside, filled })
+  }
 }

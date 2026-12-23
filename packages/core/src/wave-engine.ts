@@ -2,15 +2,9 @@
 // of wave-game.ts: the same decisions (core waveFill, waveStep, cycleNext), a planner reduced to
 // "raise the oldest fertile mounts, cross any two féconde, clone any two stérile".
 
-import { type CycleStep, cycleNext } from '../packages/core/src/cycle.js'
-import type { WaveMount } from '../packages/core/src/pipeline.js'
-import {
-  raisingIds,
-  type Wave,
-  waveFill,
-  waveFrom,
-  waveStep
-} from '../packages/core/src/pipeline.js'
+import { type CycleStep, cycleNext } from './cycle.js'
+import type { WaveMount } from './pipeline.js'
+import { raisingIds, type Wave, waveFill, waveFrom, waveStep } from './pipeline.js'
 import type { Command, Engine, Ride, View } from './wave-game.js'
 
 const oldest = (a: Ride, b: Ride) => a.since - b.since || a.id - b.id

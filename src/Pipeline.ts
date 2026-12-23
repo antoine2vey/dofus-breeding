@@ -401,7 +401,9 @@ export const stuckTargets = (
   return { frozen, frozenPaddocks }
 }
 
-const slowestDrainPhaseWaitsFor = (e: Enclos): number | undefined => {
+/** Points a tick of the slowest of the bars on, the XP bar aside; undefined: none is on, or none
+ *  has fuel. */
+export const slowestDrainPhaseWaitsFor = (e: Enclos): number | undefined => {
   const rates = BARS.filter((b) => b.key !== 'xp' && e.focus.includes(b.key))
     .map((b) => bandRate(e.fuel[b.key]))
     .filter((r) => r > 0)

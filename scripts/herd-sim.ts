@@ -1,5 +1,5 @@
 // Plays the coming days of a real herd: its colours, the real planner, the real cross odds, and the
-// raising of the working tree over the game of test/wave-game.ts. Compares the rules that choose
+// raising of the working tree over the game of packages/core/src/wave-game.ts. Compares the rules that choose
 // which of the planner's mounts go into an enclos that has just finished.
 //
 //   npx tsx scripts/herd-sim.ts --db <copy of live.db> [--days 14] [--seeds 8] [--from 1]
@@ -13,10 +13,11 @@
 // anything done by hand.
 
 import { createRequire } from 'node:module'
-import { assistantPlan } from '../packages/core/src/assistant.js'
-import { crossOdds } from '../packages/core/src/odds.js'
+import { drawChild, HerdPlanner, type HerdPlannerOpts } from '../packages/core/src/forecast.js'
 import {
+  CALM_HIGH,
   CALM_LOW,
+  MATURITE_HIGH,
   phaseLeft,
   raisingIds,
   WARM_AT,
@@ -27,12 +28,11 @@ import {
   type WaveStats
 } from '../packages/core/src/pipeline.js'
 import { genOf, type Species } from '../packages/core/src/species.js'
-import { type Planner, WaveEngine } from '../test/wave-engine.js'
-import { DAY, type Ride, rng, simulate, type View } from '../test/wave-game.js'
+import { WaveEngine } from '../packages/core/src/wave-engine.js'
+import { DAY, type Ride, rng, simulate, type View } from '../packages/core/src/wave-game.js'
 
 const SPECIES: Species = 'muldo'
 const LEVEL = 39
-const SLOTS = 10
 
 const arg = (name: string, or: string) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -112,21 +112,8 @@ const startRides: Ride[] = rows.map((m) => {
 
 const genOfRide = (r: Ride) => genOf(SPECIES, r.color!)
 
-/** What the rule sees when `room` places are free. `wanted`: the planner's mounts, in its order. */
-interface Choice {
-  readonly room: number
-  readonly wanted: ReadonlyArray<WaveMount>
-  readonly gen: (id: number) => number
-  readonly passed: ReadonlySet<number>
-}
-interface Rule {
-  /** Enclos more than are free, to have the planner fill on paper. */
-  readonly ahead: number
-  /** No enclos is filled before all of them have finished, as until 2026-12-22. */
-  readonly together?: boolean
-  /** The mounts that go in; undefined: waveFill's own choice among all of `wanted`. */
-  readonly choose?: (c: Choice) => WaveMount[]
-}
+/** How an enclos that has just finished is filled. */
+type Rule = Pick<HerdPlannerOpts, 'ahead' | 'together' | 'choose'>
 
 const needsBuild = (s: WaveStats) => s.endurance < WAVE_STAT_MAX || s.maturite < WAVE_STAT_MAX
 const needsLove = (s: WaveStats) => s.amour < WAVE_STAT_MAX
@@ -196,93 +183,6 @@ const RULES: Readonly<Record<string, Rule>> = {
   }
 }
 
-class HerdPlanner implements Planner {
-  readonly unlocked = new Set(done)
-  readonly passed = new Set<number>()
-  readonly intended = new Map<string, 'M' | 'F'>()
-  private readonly cache = new Map<
-    string,
-    { sig: string; plan: ReturnType<typeof assistantPlan> }
-  >()
-  constructor(readonly rule: Rule) {}
-
-  private plan(v: View, key: string, raisedIn: ReadonlyMap<number, number>, ahead: number) {
-    const sig =
-      `${ahead};${this.unlocked.size};` +
-      v.rides.map((r) => `${r.id}${r.state[2]}${raisedIn.get(r.id) ?? ''}`).join()
-    const known = this.cache.get(key)
-    if (known?.sig === sig) return known.plan
-    const busy = new Set(raisedIn.values())
-    const plan = assistantPlan(SPECIES, {
-      mounts: v.rides.map((r) => ({
-        id: r.id,
-        name: '',
-        color: r.color!,
-        sex: r.sex,
-        // A mount still raised is no parent yet, even with full gauges (besideWave).
-        status: raisedIn.has(r.id) ? 'fertile' : r.state,
-        keeper: false,
-        enclosId: raisedIn.get(r.id) ?? null,
-        grandparents: r.parents ?? []
-      })),
-      enclos: [
-        ...v.enclos.map((e) => ({
-          id: e.id,
-          name: '',
-          focus: [],
-          count: busy.has(e.id) ? SLOTS : 0
-        })),
-        ...Array.from({ length: ahead }, (_, i) => ({ id: -1 - i, name: '', focus: [], count: 0 }))
-      ],
-      targetGen: 10,
-      level: LEVEL,
-      optimakina: makina,
-      animakina: true,
-      achievements: [...this.unlocked]
-    })
-    this.cache.set(key, { sig, plan })
-    return plan
-  }
-  private raised = new Map<number, number>()
-
-  picks(v: View, wave: Wave | null): WaveMount[] {
-    const raising = (wave?.groups ?? []).filter((g) => g.phase !== 'done')
-    this.raised = new Map(raising.flatMap((g) => g.mountIds.map((id) => [id, g.enclosId] as const)))
-    const free = v.enclos.length - raising.length
-    if (!free || (this.rule.together && raising.length)) return []
-    const plan = this.plan(v, 'raise', this.raised, this.rule.ahead)
-    const byId = new Map(v.mounts.map((m) => [m.id, m]))
-    const rides = new Map(v.rides.map((r) => [r.id, r]))
-    const wanted = plan.nextStep.raise.flatMap((r) => r.mountIds.map((id) => byId.get(id)!))
-    const room = Math.min(free, Math.floor(wanted.length / SLOTS)) * SLOTS
-    if (!this.rule.choose || wanted.length <= room || !room) return wanted
-    return this.rule.choose({
-      room,
-      wanted,
-      gen: (id) => genOfRide(rides.get(id)!),
-      passed: this.passed
-    })
-  }
-  /** What the last filling left aside. */
-  filled(v: View, before: ReadonlySet<number>, wave: Wave) {
-    const now = raisingIds(wave)
-    if (![...now].some((id) => !before.has(id))) return
-    for (const id of now) this.passed.delete(id)
-    const plan = this.cache.get('raise')?.plan
-    for (const id of plan?.nextStep.raise.flatMap((r) => r.mountIds) ?? [])
-      if (!now.has(id) && v.rides.some((r) => r.id === id)) this.passed.add(id)
-  }
-
-  pair(v: View, kind: 'breed' | 'clone'): [Ride, Ride] | null {
-    const plan = this.plan(v, 'lab', this.raised, 0)
-    const pick = plan.nextStep[kind][0]
-    if (!pick) return null
-    if ('sex' in pick && pick.sex) this.intended.set(`${pick.aId}-${pick.bId}`, pick.sex)
-    const byId = new Map(v.rides.map((r) => [r.id, r]))
-    return [byId.get(pick.aId)!, byId.get(pick.bId)!]
-  }
-}
-
 class HerdEngine extends WaveEngine {
   readonly waited: Array<{ gen: number; ms: number }> = []
   /** How long each enclos spent in each phase, group after group. */
@@ -311,7 +211,14 @@ class HerdEngine extends WaveEngine {
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
 
 const run = (name: string, seed: number) => {
-  const planner = new HerdPlanner(RULES[name]!)
+  const planner = new HerdPlanner({
+    species: SPECIES,
+    targetGen: 10,
+    level: LEVEL,
+    optimakina: makina,
+    achievements: done,
+    ...RULES[name]!
+  })
   const engine = new HerdEngine(planner)
   const oddsR = rng(seed ^ 0x0dd5)
   const unlockedAt: Array<{ at: number; gen: number }> = []
@@ -335,19 +242,7 @@ const run = (name: string, seed: number) => {
     crossMs: 4000,
     failures: 0.02,
     child: (a, b, now) => {
-      const { outcomes } = crossOdds(
-        SPECIES,
-        { race: a.color!, grandparents: a.parents ?? [] },
-        { race: b.color!, grandparents: b.parents ?? [] },
-        2 * LEVEL,
-        makina
-      )
-      let x = oddsR()
-      const hit = outcomes.find((o) => {
-        x -= o.prob
-        return x <= 0
-      })
-      const color = (hit ?? outcomes.at(-1)!).race
+      const color = drawChild(SPECIES, LEVEL, makina, a, b, oddsR)
       bornByGen[genOf(SPECIES, color)] = (bornByGen[genOf(SPECIES, color)] ?? 0) + 1
       own(color, now)
       const sex = planner.intended.get(`${a.id}-${b.id}`)

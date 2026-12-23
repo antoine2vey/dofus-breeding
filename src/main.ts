@@ -12,6 +12,7 @@ import { AlertsLive } from './Alerts.js'
 import { BACKUP_EVERY_MS, backup, prepareDatabase } from './Backup.js'
 import { SqlLive } from './Database.js'
 import { Discord } from './Discord.js'
+import { ForecastLive } from './Forecast.js'
 import { authGate, DESKTOP, desktopCors, router } from './Http.js'
 import { Repo } from './Repo.js'
 import { TickerLive } from './Ticker.js'
@@ -64,7 +65,7 @@ const HttpLive = HttpServer.serve(router, (app) =>
   DESKTOP ? desktopCors(authGate(app)) : authGate(app)
 ).pipe(HttpServer.withLogAddress, Layer.provide(ServerLive))
 
-const MainLive = Layer.mergeAll(HttpLive, TickerLive, AlertsLive, BackupsLive).pipe(
+const MainLive = Layer.mergeAll(HttpLive, TickerLive, AlertsLive, BackupsLive, ForecastLive).pipe(
   Layer.provide(DesktopLive),
   Layer.provide(ServicesLive),
   Layer.provide(NodeContext.layer)

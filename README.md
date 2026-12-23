@@ -22,7 +22,9 @@ start it. Then start Dofus and open the breeding window. The app:
 
 Quit it from the tray before installing a new version.
 
-*Accueil* shows the current phase, the time left, what comes next and any problem. *Diagnostic* has
+*Accueil* shows the current phase, the time left, what comes next and any problem, and under
+*Prévision* what the herd as it stands will give: how many colours by which date, and what has to
+be captured or bought after that. *Diagnostic* has
 the logs, the commands sent to the game and the last read. What the automation may do (act in the
 game, refuel, use Optimakinas) is under *Réglages › Automate*.
 
@@ -69,6 +71,9 @@ raise a wave (calm → endurance + maturité → sérénité + → amour)
   game before the next one, and one that keeps failing is set aside for 15 min.
 - Problems (game lost, autopilot stopped, actions that keep failing, extracts missing) show on the
   first screen, and go to Discord if a webhook is set.
+- Every 6 h the engine plays the herd's coming weeks eight times over, with the same planner and
+  the real cross odds, a few milliseconds at a time. Nothing comes into the herd in those games, so
+  they end with every colour owned or, more often, with nothing left to cross.
 
 ## The hosted version
 
@@ -115,6 +120,7 @@ src/                 the engine
   Cycle.ts           the autopilot; Pipeline.ts the wave; Breeding.ts, Cloning.ts the runs
   Repo.ts, repo/     the store (SQLite): schema, herd, queue, live, runs, settings
   LiveFeed.ts        what the page shows; Bus.ts tells it when to look again
+  Forecast.ts        the coming weeks, played in the background
   Alerts.ts, Backup.ts, Discord.ts, Http.ts
 packages/core/       the rules, pure: planning, odds, waves, reconciling (tested on their own)
 packages/protocol/   the game's colour ids

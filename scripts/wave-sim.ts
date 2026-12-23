@@ -1,5 +1,5 @@
 // Compares the raising pipeline of the working tree with the one of an older commit, on the same
-// herds, the same slow enclos and the same game (test/wave-game.ts).
+// herds, the same slow enclos and the same game (packages/core/src/wave-game.ts).
 //
 //   npx tsx scripts/wave-sim.ts [--seeds 8] [--from 1] [--days 4] [--herd 94] [--only <text>]
 //     [--slow 1]   times every 110 min an enclos falls to rate 20, for 30 to 90 min
@@ -15,8 +15,14 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { Runs, WaveEngine } from '../test/wave-engine.js'
-import { DAY, type Engine, type SimResult, simulate, type View } from '../test/wave-game.js'
+import { Runs, WaveEngine } from '../packages/core/src/wave-engine.js'
+import {
+  DAY,
+  type Engine,
+  type SimResult,
+  simulate,
+  type View
+} from '../packages/core/src/wave-game.js'
 
 const OLD = 'e5452b5'
 const arg = (name: string, or: string) => {

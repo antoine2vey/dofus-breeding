@@ -1,4 +1,4 @@
-import type { Species, SpeciesConfig, TripPreview } from '@dd/core'
+import type { Forecast, Species, SpeciesConfig, TripPreview } from '@dd/core'
 import { desktop, isDesktop } from './desktop'
 import type { AppState, Dragodinde, DragoPatch } from './types'
 
@@ -138,6 +138,11 @@ export interface LiveFeed {
     /** Older form of holdSteps: breeding and cloning. */
     hold?: boolean
   } | null
+  /** What the herd as it stands will give, and when: the engine's last games; null before the
+   *  first ones. */
+  forecast: Forecast | null
+  /** New games under way: how many are over. */
+  playing: { done: number; of: number } | null
   /** The naming convention: whether the loop renames mounts, and each base colour's letter. */
   naming?: { rename: boolean; letters: Record<string, string> }
   wave: {

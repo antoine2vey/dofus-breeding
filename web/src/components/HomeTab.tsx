@@ -162,6 +162,89 @@ function EnclosCard({
   )
 }
 
+const LEFT_OUT =
+  'Le troupeau tel qu’il est, joué avec le planificateur et les chances des croisements. Sans capture ni achat, ni jumeaux, ni Optimakinas.'
+
+/** What the herd as it stands will give, and when: the games the engine plays in the background. */
+function Outlook({ feed, now }: { feed: LiveFeed; now: number }) {
+  const { forecast: f, playing } = feed
+  if (!f)
+    return playing ? (
+      <section className="card" title={LEFT_OUT}>
+        <div className="card-label">Prévision</div>
+        <p className="muted">
+          Premier calcul en cours : partie {playing.done + 1} sur {playing.of}.
+        </p>
+      </section>
+    ) : null
+  const day = (ms: number) =>
+    new Date(f.at + ms).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })
+  const between = (a: number, b: number) =>
+    day(a) === day(b) ? `le ${day(a)}` : `entre le ${day(a)} et le ${day(b)}`
+  const owned = f.total - f.missing
+  const everything = f.all === f.games
+  const still = f.unfinished === f.games
+  return (
+    <section className="card" title={LEFT_OUT}>
+      <div className="card-label">Prévision</div>
+      {everything ? (
+        <>
+          <div className="card-value">vers le {day(f.endMs.mid)}</div>
+          <div className="card-sub">
+            <span>
+              Les <b>{f.missing}</b> couleurs qui manquent, {between(f.endMs.low, f.endMs.high)}{' '}
+              selon la chance.
+            </span>
+            {f.last.length > 0 && (
+              <span>Les dernières : {f.last.map((c) => c.color).join(', ')}.</span>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="card-value">
+            {owned + f.gained.mid} / {f.total} couleurs
+          </div>
+          <div className="card-sub">
+            <span>
+              {still ? (
+                <>
+                  dans {Math.round(f.horizonMs / 86_400_000)} jours, et le troupeau a encore de quoi
+                  croiser.
+                </>
+              ) : (
+                <>
+                  vers le <b>{day(f.endMs.mid)}</b> avec le troupeau actuel, puis plus rien à
+                  croiser.
+                </>
+              )}
+            </span>
+            <span>
+              Selon la chance : de {owned + f.gained.low} à {owned + f.gained.high} couleurs
+              {still ? '' : `, ${between(f.endMs.low, f.endMs.high)}`}.
+            </span>
+            {f.captures.length > 0 && (
+              <span>
+                Ensuite, à capturer ou acheter :{' '}
+                {f.captures.map((c) => `${c.color} × ${c.count}`).join(', ')}.
+              </span>
+            )}
+            {f.all > 0 && (
+              <span>
+                Toutes les couleurs dans {f.all} partie{f.all > 1 ? 's' : ''} sur {f.games}.
+              </span>
+            )}
+          </div>
+        </>
+      )}
+      <p className="muted hm-forecast-foot">
+        {f.games} parties jouées sur le troupeau d’il y a {ago(now, f.at)}
+        {playing ? ` · nouveau calcul : ${playing.done} sur ${playing.of}` : ''}
+      </p>
+    </section>
+  )
+}
+
 /** Game, bridge, engine, companion and copies, one line each: green, or why not. */
 function Health({
   feed,
@@ -333,6 +416,7 @@ export function HomeTab({
       </div>
 
       <div className="hm-foot">
+        <Outlook feed={feed} now={now} />
         <Health feed={feed} status={status} now={now} />
         <section className="card">
           <div className="card-label">
