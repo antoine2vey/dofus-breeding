@@ -1,4 +1,4 @@
-import { DEFAULT_FUEL_STEP, FUEL_STEPS } from '@dd/core'
+import { DEFAULT_FUEL_STEPS, type FuelSteps, stepOf } from '@dd/core'
 import { useEffect, useMemo, useState } from 'react'
 import { api, type CycleStep, type FeedBars, type FeedMount, type LiveFeed } from '../api'
 import type { DesktopStatus } from '../desktop'
@@ -96,7 +96,7 @@ function EnclosCard({
   members,
   raising,
   waits,
-  refuelAt,
+  steps,
   now
 }: {
   e: LiveFeed['enclos'][number]
@@ -105,13 +105,14 @@ function EnclosCard({
   raising: LiveFeed['wave']['enclos'][number] | undefined
   /** Free, and to take the next mounts to raise. */
   waits: boolean
-  refuelAt: number
+  steps: FuelSteps
   now: number
 }) {
   const [all, setAll] = useState(false)
   const rows = BARS.map((b) => ({
     ...b,
     value: game?.bars.find((x) => x.kind === b.kind)?.value ?? e.fuel[b.key] ?? 0,
+    refuelAt: stepOf(steps, b.kind).at,
     on: game ? game.checked.includes(b.kind) : e.focus.includes(b.key)
   }))
   const shown = all ? rows : rows.filter((b) => b.on)
@@ -151,8 +152,8 @@ function EnclosCard({
       {shown.map((b) => (
         <div key={b.kind} className={`lv-bar ${b.on ? 'lv-on' : ''}`}>
           <span className="lv-bar-label">{b.label}</span>
-          <Meter value={b.value} max={BAR_MAX} color={b.color} mark={refuelAt} />
-          <span className={`lv-num ${b.on && b.value <= refuelAt ? 'lv-warn' : ''}`}>
+          <Meter value={b.value} max={BAR_MAX} color={b.color} mark={b.refuelAt} />
+          <span className={`lv-num ${b.on && b.value <= b.refuelAt ? 'lv-warn' : ''}`}>
             {b.value.toLocaleString('fr-FR')}
           </span>
         </div>
@@ -325,7 +326,7 @@ export function HomeTab({
             members={e.mountIds.flatMap((id) => byId.get(id) ?? [])}
             raising={raising.get(e.id)}
             waits={raising.size > 0 && !raising.has(e.id) && !!e.gameId && refills(feed)}
-            refuelAt={FUEL_STEPS[status?.options.fuelStep ?? DEFAULT_FUEL_STEP].at}
+            steps={status?.options.fuelSteps ?? DEFAULT_FUEL_STEPS}
             now={now}
           />
         ))}

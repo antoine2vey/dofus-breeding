@@ -29,7 +29,7 @@
 // into game commands, and calls again on the next read.
 
 import type { FuelKey } from './live.js'
-import { FUEL_STEPS } from './refuel.js'
+import { FUEL_STEPS, type FuelStep, type FuelSteps } from './refuel.js'
 
 export const WAVE_STAT_MAX = 20000
 /** 2026-12-21: −100 → −1 (and warm +100 → +1): right on the edges of the windows, no margin. */
@@ -427,11 +427,18 @@ export const PHASE_MS_AT_STEP_3: Readonly<Record<WavePhase, number>> = {
 const STEP_3_DRAIN = FUEL_STEPS[3].rate
 
 /**
- * Part of a breeding cycle each bar is on for. The same at every step: a faster drain shortens all
- * the phases alike. Calm is counted on the serenity− bar, the one mounts at 0 or above need.
+ * Part of a breeding cycle each bar is on for. A phase lasts until the slowest of the bars it waits
+ * for is done; XP goes along with the serenity and amour ones, and delays nothing. Calm is counted
+ * on the serenity− bar, the one mounts at 0 or above need.
  */
-export const CYCLE_SHARE: Readonly<Record<FuelKey, number>> = (() => {
-  const { calm, build, warm, love } = PHASE_MS_AT_STEP_3
+export const cycleShares = (steps: FuelSteps): Readonly<Record<FuelKey, number>> => {
+  const [down, up, endurance, maturite, amour] = steps
+  const usual = (phase: WavePhase, ...waitsFor: ReadonlyArray<FuelStep>) =>
+    PHASE_MS_AT_STEP_3[phase] / Math.min(...waitsFor.map((step) => FUEL_STEPS[step].rate))
+  const calm = usual('calm', down)
+  const build = usual('build', endurance, maturite)
+  const warm = usual('warm', up)
+  const love = usual('love', amour)
   const cycle = calm + build + warm + love
   return {
     serenityMinus: calm / cycle,
@@ -441,7 +448,7 @@ export const CYCLE_SHARE: Readonly<Record<FuelKey, number>> = (() => {
     amour: love / cycle,
     xp: (calm + warm + love) / cycle
   }
-})()
+}
 
 /** How far a group is from the end of its phase, in stat points. */
 export const groupLeft = (group: WaveGroup, mounts: ReadonlyArray<WaveMount>): number => {

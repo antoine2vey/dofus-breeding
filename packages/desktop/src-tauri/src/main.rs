@@ -81,8 +81,8 @@ fn set_options(options: Options, d: State<'_, Desktop>) -> Result<(), String> {
     if !["dragodinde", "muldo", "volkorne"].contains(&options.species.as_str()) {
         return Err(format!("espèce inconnue : {}", options.species));
     }
-    if !VALID_FUEL_STEPS.contains(&options.fuel_step) {
-        return Err(format!("palier de jauge inconnu : {}", options.fuel_step));
+    if let Some(step) = options.fuel_steps.iter().find(|step| !VALID_FUEL_STEPS.contains(*step)) {
+        return Err(format!("palier de jauge inconnu : {step}"));
     }
     let mut c = d.config.lock().unwrap();
     if c.options == options {
@@ -155,7 +155,8 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
             // Given even with the purchases off: a trip they were switched off in still has to end.
             args.extend(["--spending-file".into(), data_dir().join("spending.json").display().to_string()]);
             if o.refuel {
-                args.extend(["--refuel".into(), "--fuel-step".into(), o.fuel_step.to_string()]);
+                let steps = o.fuel_steps.map(|step| step.to_string()).join(",");
+                args.extend(["--refuel".into(), "--fuel-step".into(), steps]);
                 if o.restock {
                     args.extend([
                         "--restock".into(),

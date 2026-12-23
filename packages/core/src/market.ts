@@ -7,11 +7,15 @@
 // (`next`), so read the prices and plan again after each one.
 
 import { FUELS, type Fuel } from './fuel-catalogue.js'
-import { FUEL_STEPS, type FuelStep } from './refuel.js'
+import { type FuelSteps, stepOf } from './refuel.js'
 import { isLot, isPrice, type Purchase } from './spending.js'
 
 const TICKS_PER_HOUR = 360
 const FUEL_BY_ID: ReadonlyMap<number, Fuel> = new Map(FUELS.map((f) => [f.id, f]))
+
+/** Is this the fuel its bar runs on? */
+export const isUsedAt = (steps: FuelSteps) => (fuel: Fuel) =>
+  fuel.step === stepOf(steps, fuel.bar).step
 
 export interface BarNeed {
   /** Bridge bar kind. */
@@ -25,19 +29,21 @@ export interface BarNeed {
  * A bar above the refill level is counted as it will be when its refill comes.
  */
 export function refillNeed(
-  step: FuelStep,
+  steps: FuelSteps,
   paddocks: ReadonlyArray<{
     readonly bars: ReadonlyArray<{ readonly kind: number; readonly value: number }>
   }>,
   stock: ReadonlyMap<number, number>
 ): BarNeed[] {
-  const { at, to } = FUEL_STEPS[step]
   const points = new Map<number, number>()
   const add = (bar: number, n: number) => points.set(bar, (points.get(bar) ?? 0) + n)
-  for (const { kind, value } of paddocks.flatMap((p) => p.bars)) add(kind, to - Math.min(at, value))
-  // Only the fuels of this step: counted on, what is left of another one would hide a need until
+  for (const { kind, value } of paddocks.flatMap((p) => p.bars)) {
+    const { at, to } = stepOf(steps, kind)
+    add(kind, to - Math.min(at, value))
+  }
+  // Only the fuels of the bar's step: counted on, what is left of another one would hide a need until
   // fuel of this step is bought.
-  for (const f of FUELS) if (f.step === step) add(f.bar, -f.add * (stock.get(f.id) ?? 0))
+  for (const f of FUELS.filter(isUsedAt(steps))) add(f.bar, -f.add * (stock.get(f.id) ?? 0))
   return [...points]
     .map(([bar, n]) => ({ bar, points: Math.ceil(n) }))
     .filter((need) => need.points > 0)
@@ -156,7 +162,7 @@ export const DEFAULT_RESTOCK_RULES: RestockRules = {
 }
 
 export interface RestockInput {
-  readonly step: FuelStep
+  readonly steps: FuelSteps
   readonly needs: ReadonlyArray<BarNeed>
   readonly averages: Averages
   /** Offers read at the auction house. An item absent here is unread, an empty list is unsold. */
@@ -359,7 +365,7 @@ export function compareRoutes(
   const rules = { ...DEFAULT_RESTOCK_RULES, ...input.rules }
   const routes: Route[] = []
   const refused: Array<BarRestock['refused'][number]> = []
-  for (const fuel of FUELS.filter((f) => f.bar === bar && f.step === input.step))
+  for (const fuel of FUELS.filter((f) => f.bar === bar && isUsedAt(input.steps)(f)))
     for (const kind of ['buy', 'craft'] as const) {
       const route = (kind === 'buy' ? buyRoute : craftRoute)(fuel, points, input, rules)
       if ('reason' in route) refused.push({ kind, fuelId: fuel.id, why: route })
@@ -403,7 +409,7 @@ export function planRestock(input: RestockInput): RestockPlan {
 
 /** What a supply trip would do, as the companion tells the page. */
 export interface TripPreview {
-  readonly step: FuelStep
+  readonly steps: FuelSteps
   /** Kamas the budget and the reserve still allow. */
   readonly budgetLeft: number
   readonly bars: ReadonlyArray<{
@@ -478,15 +484,15 @@ export interface DailyFuel {
 }
 
 /**
- * What a day at this step costs, from the average prices alone: an order of size to choose a step by.
+ * What a day at these steps costs, from the average prices alone: an order of size to choose by.
  * `planRestock` is what decides a purchase, from the real offers.
  */
 export function estimateFuel({
-  step,
+  steps,
   active,
   averages,
   craft
-}: Pick<RestockInput, 'step' | 'averages' | 'craft'> & {
+}: Pick<RestockInput, 'steps' | 'averages' | 'craft'> & {
   /** Bar kind → number of enclos where it is active; half the day in one enclos = 0.5. */
   readonly active: Readonly<Record<number, number>>
 }): DailyFuel[] {
@@ -503,8 +509,8 @@ export function estimateFuel({
     .filter(([, enclos]) => enclos > 0)
     .map(([key, enclos]) => {
       const bar = Number(key)
-      const points = FUEL_STEPS[step].rate * TICKS_PER_HOUR * 24 * enclos
-      const cheapest = FUELS.filter((f) => f.bar === bar && f.step === step)
+      const points = stepOf(steps, bar).rate * TICKS_PER_HOUR * 24 * enclos
+      const cheapest = FUELS.filter((f) => f.bar === bar && isUsedAt(steps)(f))
         .flatMap(unitsOf)
         .sort((a, b) => a.unit / a.fuel.add - b.unit / b.fuel.add)[0]
       if (!cheapest) return { bar, enclos, points, best: null }

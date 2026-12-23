@@ -3,6 +3,7 @@ import {
   DEFAULT_SPENDING_LIMITS,
   EMPTY_LEDGER,
   estimateFuel,
+  everyBarAt,
   FUELS,
   type FuelStep,
   judgePrice,
@@ -50,7 +51,7 @@ const offers = new Map([
 ])
 const plan = (over: Partial<RestockInput> = {}) =>
   planRestock({
-    step: 2,
+    steps: everyBarAt(2),
     needs: [{ bar: 3, points: 60000 }],
     averages,
     offers,
@@ -69,15 +70,27 @@ describe('refillNeed', () => {
 
   it('wants one refill of every bar of every enclos, more for a bar already lower', () => {
     // 80000 → 140000 at step 2, whatever the bar still holds above 80000.
-    expect(refillNeed(2, [paddock(200000, 80000), paddock(90000, 30000)], new Map())).toEqual([
+    expect(
+      refillNeed(everyBarAt(2), [paddock(200000, 80000), paddock(90000, 30000)], new Map())
+    ).toEqual([
       { bar: 0, points: 120000 },
       { bar: 1, points: 60000 + 110000 }
     ])
   })
 
+  it('goes by the step of each bar', () => {
+    const steps = [2, 2, 2, 2, 2, 3] as const
+    expect(refillNeed(steps, [paddock(0, 0, 0, 200000, 0, 200000)], new Map()).slice(-3)).toEqual([
+      { bar: 3, points: 60000 },
+      { bar: 4, points: 140000 },
+      { bar: 5, points: 40000 }
+    ])
+  })
+
   it('counts what is carried of this step only, and is met once it is bought', () => {
     const one = [{ bars: [{ kind: 3, value: 80000 }] }]
-    const need = (...stock: Array<[number, number]>) => refillNeed(2, one, new Map(stock))
+    const need = (...stock: Array<[number, number]>) =>
+      refillNeed(everyBarAt(2), one, new Map(stock))
     expect(need([GIGA, 2], [33456, 100])).toEqual([{ bar: 3, points: 40000 }])
     expect(need([GIGA, 6], [33456, 100])).toEqual([])
     expect(need([GIGA, 50])).toEqual([])
@@ -157,13 +170,13 @@ describe('planRestock, buying', () => {
   )
 
   it('takes the lot of 10 over the dear singles', () => {
-    const p = plan({ step: 3, needs: need(80000, 1), offers: potions })
+    const p = plan({ steps: everyBarAt(3), needs: need(80000, 1), offers: potions })
     expect(p.next).toEqual({ itemId: GIGA_POTION, lot: 10, price: 68999 })
     expect(p.bars[0]!.route).toMatchObject({ count: 10, cost: 68999 })
   })
 
   it('does not buy 10 when 3 are needed, and says so', () => {
-    const p = plan({ step: 3, needs: need(30000, 1), offers: potions })
+    const p = plan({ steps: everyBarAt(3), needs: need(30000, 1), offers: potions })
     expect(p.next).toBeNull()
     expect(whyNot(p, 'buy', GIGA_POTION)).toMatchObject({ reason: 'lots-too-big', count: 3 })
   })
@@ -422,7 +435,7 @@ describe('whatever the offers', () => {
         }
         const max = spendable(ledger, limits, kamas, now)
         const { next, bars } = planRestock({
-          step,
+          steps: everyBarAt(step),
           needs: need(1 + Math.floor(rnd() * 600_000), bar),
           averages: known,
           offers: read,
@@ -493,14 +506,15 @@ describe('estimateFuel', () => {
 
   it('counts a day of every active bar at the pace of the step', () => {
     const [low, high] = ([1, 2] as const).map(
-      (step) => estimateFuel({ step, active: { 3: 2 }, averages, craft: false })[0]!
+      (step) =>
+        estimateFuel({ steps: everyBarAt(step), active: { 3: 2 }, averages, craft: false })[0]!
     )
     // 10 then 20 points per 10 s, in 2 enclos.
     expect([low!.points, high!.points]).toEqual([172_800, 345_600])
   })
 
   it('takes the cheapest per point: the ingredients when they cost less than the fuel', () => {
-    const [bar] = estimateFuel({ step: 2, active: { 3: 1 }, averages, craft })
+    const [bar] = estimateFuel({ steps: everyBarAt(2), active: { 3: 1 }, averages, craft })
     // 31 + 2947 + 512 for 8000 points, against 5434 ready made or a Gigantesque crafted for 4772.
     expect(bar!.best).toMatchObject({ kind: 'craft', unit: 3490, count: 22, cost: 22 * 3490 })
     expect(bar!.best!.fuel.id).toBe(GRAND)
@@ -509,20 +523,32 @@ describe('estimateFuel', () => {
   it('counts only ready made fuel without craft, a known job level or a high enough one', () => {
     for (const no of [false, { jobLevel: undefined }, { jobLevel: 1 }] as const)
       expect(
-        estimateFuel({ step: 2, active: { 3: 1 }, averages, craft: no })[0]!.best
+        estimateFuel({ steps: everyBarAt(2), active: { 3: 1 }, averages, craft: no })[0]!.best
       ).toMatchObject({ kind: 'buy', unit: 5434, count: 22 })
   })
 
   it('never crafts from an ingredient without a price, and says when nothing has one', () => {
     const noFeather = new Map([...averages].filter(([id]) => id !== 14512 && id !== 8083))
-    const best = estimateFuel({ step: 2, active: { 3: 1 }, averages: noFeather, craft })[0]!.best
+    const best = estimateFuel({
+      steps: everyBarAt(2),
+      active: { 3: 1 },
+      averages: noFeather,
+      craft
+    })[0]!.best
     expect(best?.kind).toBe('buy')
-    expect(estimateFuel({ step: 2, active: { 4: 1 }, averages, craft })).toMatchObject([
-      { bar: 4, enclos: 1, best: null }
-    ])
+    expect(estimateFuel({ steps: everyBarAt(2), active: { 4: 1 }, averages, craft })).toMatchObject(
+      [{ bar: 4, enclos: 1, best: null }]
+    )
+  })
+
+  it('goes by the step of each bar', () => {
+    const steps = [2, 2, 2, 3, 2, 2] as const
+    const rows = estimateFuel({ steps, active: { 3: 1, 4: 1 }, averages, craft: false })
+    expect(rows.map(({ points }) => points)).toEqual([259_200, 172_800])
+    expect(rows[0]!.best!.fuel.step).toBe(3)
   })
 
   it('leaves out the bars active nowhere', () => {
-    expect(estimateFuel({ step: 2, active: { 3: 0 }, averages, craft })).toEqual([])
+    expect(estimateFuel({ steps: everyBarAt(2), active: { 3: 0 }, averages, craft })).toEqual([])
   })
 })

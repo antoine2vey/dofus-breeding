@@ -1,6 +1,7 @@
 import {
   authorise,
   DEFAULT_SPENDING_LIMITS,
+  everyBarAt,
   FUELS,
   type Purchase,
   resume,
@@ -214,7 +215,7 @@ function start(setup: Game = {}) {
   }
   const wanted = Object.entries(setup.needs ?? { 3: 64000 })
   const order: SupplyOrder = {
-    step: 2,
+    steps: everyBarAt(2),
     craft: setup.craft ?? false,
     needs: (carried) =>
       wanted.map(([bar, points]) => ({
@@ -1108,7 +1109,7 @@ describe('the journal', () => {
   it('tells a whole trip: prices, choice, purchases, craft, way home', async () => {
     const { tells } = await journal({ craft: true, needs: { 3: 80000 } })
     tells(
-      'trip (step 2, craft on) begins',
+      'trip (steps 2,2,2,2,2,2, craft on) begins',
       'from the average prices',
       'accounts saved: purchases open, away from',
       'travelling to -16,3',

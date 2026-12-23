@@ -30,7 +30,9 @@ pub struct Options {
     pub automate: bool,
     /// Refill the enclos bars with the extracts carried.
     pub refuel: bool,
-    pub fuel_step: u8,
+    /// The step each bar runs at, in the order of the game's bars: serenity −, serenity +, endurance,
+    /// maturité, amour, XP.
+    pub fuel_steps: [u8; 6],
     /// Leave the enclos to buy fuel when it runs out. Spends kamas, so only the user turns it on.
     pub restock: bool,
     /// Craft the fuel when that is cheaper than buying it.
@@ -51,7 +53,7 @@ impl Default for Options {
             species: "dragodinde".into(),
             automate: false,
             refuel: false,
-            fuel_step: DEFAULT_FUEL_STEP,
+            fuel_steps: [DEFAULT_FUEL_STEP; 6],
             restock: false,
             craft: true,
             daily_budget: 3_000_000,
@@ -90,17 +92,26 @@ fn path() -> PathBuf {
     data_dir().join("config.json")
 }
 
-fn reset_invalid_fuel_step(config: &mut serde_json::Value) {
-    if let Some(step) = config.pointer_mut("/options/fuelStep") {
-        if !step.as_u64().and_then(|n| u8::try_from(n).ok()).is_some_and(|n| VALID_FUEL_STEPS.contains(&n)) {
-            *step = DEFAULT_FUEL_STEP.into();
-        }
-    }
+/// Before 2026-12-23 there was one step for every bar, `fuelStep`. A step that does not exist becomes the
+/// default one.
+fn settle_fuel_steps(config: &mut serde_json::Value) {
+    let Some(options) = config.get_mut("options").and_then(|o| o.as_object_mut()) else { return };
+    let step_of = |v: Option<&serde_json::Value>| {
+        v.and_then(|v| v.as_u64())
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| VALID_FUEL_STEPS.contains(n))
+            .unwrap_or(DEFAULT_FUEL_STEP)
+    };
+    let steps: [u8; 6] = match options.get("fuelSteps") {
+        Some(steps) => std::array::from_fn(|bar| step_of(steps.get(bar))),
+        None => [step_of(options.get("fuelStep")); 6],
+    };
+    options.insert("fuelSteps".into(), steps.to_vec().into());
 }
 
 fn parse(text: &str) -> Option<Config> {
     let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
-    reset_invalid_fuel_step(&mut v);
+    settle_fuel_steps(&mut v);
     serde_json::from_value(v).ok().filter(|c: &Config| c.token.len() >= 32)
 }
 
@@ -137,12 +148,12 @@ mod tests {
         parse(&text).expect("the config is kept")
     }
 
-    fn muldo_at(fuel_step: u8) -> Options {
+    fn muldo_at(fuel_steps: [u8; 6]) -> Options {
         Options {
             species: "muldo".into(),
             automate: true,
             refuel: true,
-            fuel_step,
+            fuel_steps,
             optimakina: true,
             auto_inject: false,
             ..Options::default()
@@ -153,7 +164,7 @@ mod tests {
     fn a_config_from_before_the_fuel_step_runs_at_3_and_keeps_the_rest() {
         let c = with("");
         assert_eq!((c.token.as_str(), c.port), (TOKEN, 4000));
-        assert_eq!(c.options, muldo_at(3));
+        assert_eq!(c.options, muldo_at([3; 6]));
     }
 
     #[test]
@@ -162,10 +173,15 @@ mod tests {
     }
 
     #[test]
-    fn the_saved_fuel_step_is_read_back() {
-        assert_eq!(with(r#","fuelStep":1"#).options, muldo_at(1));
-        let saved = serde_json::to_string(&with(r#","fuelStep":4"#)).unwrap();
-        assert_eq!(parse(&saved).unwrap().options, muldo_at(4));
+    fn the_saved_fuel_steps_are_read_back() {
+        let c = with(r#","fuelSteps":[2,2,2,2,2,3]"#);
+        assert_eq!(c.options, muldo_at([2, 2, 2, 2, 2, 3]));
+        assert_eq!(parse(&serde_json::to_string(&c).unwrap()).unwrap().options, c.options);
+    }
+
+    #[test]
+    fn the_single_step_of_an_older_config_goes_to_every_bar() {
+        assert_eq!(with(r#","fuelStep":2"#).options, muldo_at([2; 6]));
     }
 
     #[test]
@@ -173,7 +189,9 @@ mod tests {
         for bad in ["0", "5", "300", "-1", "2.5", "\"2\"", "null"] {
             let c = with(&format!(r#","fuelStep":{bad}"#));
             assert_eq!(c.token, TOKEN, "{bad}");
-            assert_eq!(c.options, muldo_at(3), "{bad}");
+            assert_eq!(c.options, muldo_at([3; 6]), "{bad}");
         }
+        assert_eq!(with(r#","fuelSteps":[2,9,null,2]"#).options, muldo_at([2, 3, 3, 2, 3, 3]));
+        assert_eq!(with(r#","fuelSteps":"x""#).options, muldo_at([3; 6]));
     }
 }

@@ -115,7 +115,12 @@ it('stops at once when asked while it waits for the game', async () => {
 }, 30_000)
 
 it('refuses to start on a fuel step it cannot read, rather than spend at the default', async () => {
-  for (const more of [['--fuel-step', '5'], ['--fuel-step'], ['--fuel-step=2']]) {
+  for (const more of [
+    ['--fuel-step', '5'],
+    ['--fuel-step', '2,2,2'],
+    ['--fuel-step'],
+    ['--fuel-step=2']
+  ]) {
     const c = start(1, 1, ['--refuel', ...more])
     await c.until(/--fuel-step takes 1, 2, 3 or 4/)
     expect(await c.exited).toBe(1)

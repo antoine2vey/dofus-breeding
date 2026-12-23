@@ -34,6 +34,21 @@ export const DEFAULT_FUEL_STEP: FuelStep = 3
 export const parseFuelStep = (x: unknown): FuelStep | undefined =>
   Object.values(FUEL_STEPS).find((s) => s.step === x || String(s.step) === x)?.step
 
+/** The step of each bar, in the order of the bridge bar kinds. */
+export type FuelSteps = readonly [FuelStep, FuelStep, FuelStep, FuelStep, FuelStep, FuelStep]
+export const everyBarAt = (step: FuelStep): FuelSteps => [step, step, step, step, step, step]
+export const DEFAULT_FUEL_STEPS = everyBarAt(DEFAULT_FUEL_STEP)
+/** `bar`: bridge bar kind. */
+export const stepOf = (steps: FuelSteps, bar: number) => FUEL_STEPS[steps[bar] ?? DEFAULT_FUEL_STEP]
+
+/** A list of six, or "2,2,2,2,2,3"; a lone step is for every bar. */
+export const parseFuelSteps = (x: unknown): FuelSteps | undefined => {
+  const list = typeof x === 'string' ? x.split(',') : Array.isArray(x) ? x : [x]
+  const [a, b, c, d, e, f, ...more] = list.map(parseFuelStep)
+  if (list.length === 1 && !Array.isArray(x)) return a && everyBarAt(a)
+  return a && b && c && d && e && f && more.length === 0 ? [a, b, c, d, e, f] : undefined
+}
+
 /** Bridge bar kind (PaddockGauge enum − 1) an extract's action fills; undefined if not a bar. */
 export const barOfAction = (action: number): number | undefined =>
   action >= 3810 && action <= 3820 && action % 2 === 0 ? (action - 3810) / 2 : undefined
@@ -63,9 +78,8 @@ const capOf = (e: Extract) => (e.cap > 0 ? e.cap : BAR_MAX)
 export function planRefuel(
   bars: ReadonlyArray<{ readonly kind: number; readonly value: number }>,
   stock: ReadonlyArray<Extract>,
-  step: FuelStep = DEFAULT_FUEL_STEP
+  steps: FuelSteps = DEFAULT_FUEL_STEPS
 ): RefuelPlan {
-  const { at, to } = FUEL_STEPS[step]
   const left = new Map(stock.map((e) => [e, e.qty]))
   const caps = [...new Set(stock.map(capOf))].sort((a, b) => a - b)
   const passes = caps.map(() => new Map<number, number>())
@@ -76,6 +90,7 @@ export function planRefuel(
     pass.set(e.id, (pass.get(e.id) ?? 0) + n)
   }
   for (const { kind, value } of bars) {
+    const { at, to } = stepOf(steps, kind)
     if (value > at) continue
     let v = value
     caps.forEach((cap, i) => {

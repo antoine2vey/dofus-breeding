@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authorise, DEFAULT_SPENDING_LIMITS, EMPTY_LEDGER, FUELS } from '@dd/core'
+import { authorise, DEFAULT_SPENDING_LIMITS, EMPTY_LEDGER, everyBarAt, FUELS } from '@dd/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createFileStore,
@@ -141,7 +141,7 @@ const setUp = (state: SupplyState, over: Partial<World> = {}) => {
   }
   const restock = createRestock({
     deps,
-    step: STEP,
+    steps: everyBarAt(STEP),
     craft: true,
     notice: async (key, text, level) => void said.push([key, text, level])
   })
@@ -261,7 +261,7 @@ describe('createRestock', () => {
     const said: string[] = []
     const restock = createRestock({
       deps,
-      step: STEP,
+      steps: everyBarAt(STEP),
       craft: true,
       notice: async (key) => void said.push(key)
     })
@@ -269,7 +269,7 @@ describe('createRestock', () => {
     await restock.recover()
     restock.observe([{ index: 1, bars: [{ kind: LOVE, value: 40_000 }], checked: [LOVE] }])
     const seen = await restock.preview()
-    expect(seen).toMatchObject({ step: STEP, bars: [{ bar: LOVE, points: 100_000 }] })
+    expect(seen).toMatchObject({ steps: everyBarAt(STEP), bars: [{ bar: LOVE, points: 100_000 }] })
     expect(said).toEqual([])
 
     restock.askNow()
@@ -306,7 +306,7 @@ describe('createRestock', () => {
 describe('trialTrip', () => {
   it('crafts 20000 points when that is cheaper, whatever is carried already', async () => {
     const t = sell((id) => lots(fuelOf(id)?.add ?? 100), 500)
-    const out = await trialTrip(t.deps, STEP, LOVE)
+    const out = await trialTrip(t.deps, everyBarAt(STEP), LOVE)
     expect(out).toMatchObject({ kind: 'back', cut: null, missing: [] })
     const made = out.crafted.reduce((n, c) => n + c.count * fuelOf(c.itemId)!.add, 0)
     expect(made).toBe(TRIAL_POINTS)
@@ -316,7 +316,7 @@ describe('trialTrip', () => {
 
   it('never spends more than its own limit, on top of what was spent that day', async () => {
     const t = sell((id) => (fuelOf(id) ? lots(1.4 * fuelOf(id)!.add) : []))
-    const out = await trialTrip(t.deps, STEP, LOVE)
+    const out = await trialTrip(t.deps, everyBarAt(STEP), LOVE)
     expect(out.kind).toBe('back')
     expect(t.spent()).toBeGreaterThan(0)
     expect(t.spent()).toBeLessThanOrEqual(TRIAL_MAX_KAMAS)
@@ -324,7 +324,7 @@ describe('trialTrip', () => {
 
   it('buys nothing at an abnormal price', async () => {
     const t = sell((id) => lots(fuelOf(id) ? 2 * fuelOf(id)!.add : 1000))
-    expect((await trialTrip(t.deps, STEP, LOVE)).kind).toBe('back')
+    expect((await trialTrip(t.deps, everyBarAt(STEP), LOVE)).kind).toBe('back')
     expect(t.orders).toEqual([])
   })
 })

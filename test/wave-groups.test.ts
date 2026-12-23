@@ -1,6 +1,8 @@
+import { everyBarAt } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 import type { FuelKey } from '../packages/core/src/live.js'
 import {
+  cycleShares,
   GROUP_WAIT_MS,
   PHASE_MS_AT_STEP_3,
   raisingIds,
@@ -300,6 +302,21 @@ describe('no deadlock', () => {
     // 111 + 111 min at the least; every mount taken in ends féconde well within 8 h.
     expect(longest).toBeLessThan(8 * HOUR)
     expect(r.raised.length).toBeGreaterThan(Math.min(c.herd, c.pens * 10) * 2)
+  })
+})
+
+describe('cycleShares', () => {
+  it('is the same whatever the step when every bar has it', () => {
+    const { endurance, amour, xp } = cycleShares(everyBarAt(3))
+    expect([endurance, amour, xp].map((n) => Math.round(n * 249))).toEqual([113, 113, 136])
+    expect(cycleShares(everyBarAt(2)).xp).toBeCloseTo(xp)
+  })
+
+  it('waits for the slower bar of a phase, and never for XP', () => {
+    const shares = cycleShares([2, 2, 2, 3, 2, 2])
+    expect(shares).toEqual(cycleShares(everyBarAt(2)))
+    expect(cycleShares([2, 2, 2, 2, 2, 4])).toEqual(shares)
+    expect(cycleShares([2, 2, 2, 2, 4, 2]).amour).toBeLessThan(shares.amour)
   })
 })
 

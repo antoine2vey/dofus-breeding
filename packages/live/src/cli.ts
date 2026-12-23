@@ -15,7 +15,8 @@
 //                                   items. Closed paddocks are seen through --survey.
 //                                   --fuel-step N is the step the bars run at (core FUEL_STEPS):
 //                                   1 = 40000 to 80000, 2 = 80000 to 140000, 3 (default) = 140000 to
-//                                   180000, 4 = 180000 to 200000
+//                                   180000, 4 = 180000 to 200000. Or one for each bar, in the
+//                                   order of BAR_NAMES: 2,2,2,2,2,3
 //   --bridge --execute --refuel --spending-file <file> --restock [--craft] [--daily-budget N]
 //                                   [--kamas-reserve N]  when the fuel runs out, go and buy some at
 //                                   the auction house, or craft it (supply.ts). SPENDS KAMAS. The
@@ -30,16 +31,16 @@
 //                                   Spends items.
 
 import {
-  DEFAULT_FUEL_STEP,
+  DEFAULT_FUEL_STEPS,
   DEFAULT_SPENDING_LIMITS,
-  FUEL_STEPS,
   type FuelKey,
-  type FuelStep,
+  type FuelSteps,
   PRICED_ITEMS,
-  parseFuelStep,
+  parseFuelSteps,
   parseOptimakinaAsk,
   readIsComplete,
   type SpendingLimits,
+  stepOf,
   wrongSex
 } from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
@@ -106,16 +107,17 @@ const refuel = flag('refuel')
 // Optimakinas may be used: on the crosses the backend's ranking leaves a stack for (highest target
 // generation first, core optimakina.ts), else the Animakina.
 const optimakina = flag('optimakina')
-const fuelStepOrExit = (): FuelStep => {
+const fuelStepsOrExit = (): FuelSteps => {
   const at = args.findIndex((a) => a.startsWith('--fuel-step'))
-  if (at < 0) return DEFAULT_FUEL_STEP
-  const step = args[at] === '--fuel-step' ? parseFuelStep(args[at + 1]) : undefined
-  if (step) return step
-  console.error('--fuel-step takes 1, 2, 3 or 4, as in: --fuel-step 3')
+  if (at < 0) return DEFAULT_FUEL_STEPS
+  const steps = args[at] === '--fuel-step' ? parseFuelSteps(args[at + 1]) : undefined
+  if (steps) return steps
+  console.error('--fuel-step takes 1, 2, 3 or 4, or one for each bar: --fuel-step 2,2,2,2,2,3')
   process.exit(1)
 }
-const fuelStep = fuelStepOrExit()
-const { at: refuelAt, to: refuelTo } = FUEL_STEPS[fuelStep]
+const fuelSteps = fuelStepsOrExit()
+/** By bridge bar kind. */
+const BAR_NAMES = ['Sérénité −', 'Sérénité +', 'Endurance', 'Maturité', 'Amour', 'XP']
 const spendingFile = opt('spending-file', '')
 const kamasOrExit = (name: string, fallback: number): number => {
   if (!flag(name)) return fallback
@@ -202,7 +204,7 @@ const runBridge = async () => {
         log,
         stopped: () => false
       },
-      fuelStep,
+      fuelSteps,
       trialBar - 1
     )
     console.log(JSON.stringify(out, null, 2))
@@ -215,9 +217,9 @@ const runBridge = async () => {
         ? ` · executing moves, bars and renames${dryRun ? ' (dry run)' : ''}`
         : ' · read-only') +
       (execute && refuel
-        ? ` · refuelling at step ${fuelStep}: bars ≤ ${refuelAt} to ${refuelTo}`
+        ? ` · refuelling, step of each bar: ${fuelSteps.map((s, bar) => `${BAR_NAMES[bar]} ${s}`).join(', ')}`
         : '') +
-      (restocking ? describeRestock(fuelStep, craftFuel, spendingLimits) : '') +
+      (restocking ? describeRestock(craftFuel, spendingLimits) : '') +
       (execute && optimakina ? ' · Optimakinas on the highest generations first' : '')
   )
   // Whatever is queued was planned before this companion could see the game: expire it, and let
@@ -398,7 +400,7 @@ const runBridge = async () => {
             log: tripLog,
             stopped: () => stopping
           },
-          step: fuelStep,
+          steps: fuelSteps,
           craft: craftFuel,
           notice
         })
@@ -750,7 +752,6 @@ const runBridge = async () => {
   const refuelRest = new Map<number, number>()
   /** Bars each enclos lacks extracts for: they run on at a slower step, or stop. */
   const lacking = new Map<number, string[]>()
-  const BAR_NAMES = ['Sérénité −', 'Sérénité +', 'Endurance', 'Maturité', 'Amour', 'XP']
   const sayLacking = () => {
     const byBar = new Map<string, number[]>()
     for (const [paddock, bars] of [...lacking].sort(([a], [b]) => a - b))
@@ -763,13 +764,15 @@ const runBridge = async () => {
     if (restock?.unfinished()) return undefined
     const seen = [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]
     const low = seen.find(
-      (p) => (refuelRest.get(p.index) ?? 0) <= Date.now() && p.bars.some((b) => b.value <= refuelAt)
+      (p) =>
+        (refuelRest.get(p.index) ?? 0) <= Date.now() &&
+        p.bars.some((b) => b.value <= stepOf(fuelSteps, b.kind).at)
     )
     return low?.index
   }
   const runRefuel = async (paddock: number) => {
     if (!(await alive())) return
-    const out = await refuelPaddock(client, paddock, { step: fuelStep })
+    const out = await refuelPaddock(client, paddock, { steps: fuelSteps })
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
     const outOfFuel =

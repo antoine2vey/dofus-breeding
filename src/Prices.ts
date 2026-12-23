@@ -1,7 +1,7 @@
 // The game's average prices of the fuels and their ingredients, posted by the companion: what the
 // page estimates the cost of the fuel from. In memory: the companion is asked again after a restart.
 
-import type { TripPreview } from '@dd/core'
+import { parseFuelSteps, type TripPreview } from '@dd/core'
 import { Effect } from 'effect'
 import { requireUserId } from './tenant.js'
 
@@ -44,7 +44,9 @@ const isRoute = (x: unknown) =>
     x.lines.every((line) => isObject(line) && areNumbers(line, 'itemId', 'count', 'cost')))
 const isPreview = (x: unknown): x is TripPreview =>
   isObject(x) &&
-  areNumbers(x, 'step', 'budgetLeft') &&
+  areNumbers(x, 'budgetLeft') &&
+  Array.isArray(x.steps) &&
+  parseFuelSteps(x.steps) !== undefined &&
   Array.isArray(x.bars) &&
   x.bars.every((b) => isObject(b) && areNumbers(b, 'bar', 'points') && isRoute(b.route))
 

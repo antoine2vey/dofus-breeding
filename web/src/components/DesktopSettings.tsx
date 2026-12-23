@@ -1,10 +1,10 @@
-import { BAR_MAX, FUEL_STEPS, type FuelStep, parseFuelStep } from '@dd/core'
+import { type FuelSteps, parseFuelSteps, stepOf } from '@dd/core'
 import { Fragment, useState } from 'react'
 import type { LiveFeed } from '../api'
 import { type DesktopOptions, type DesktopStatus, desktop } from '../desktop'
 import type { SpeciesMeta } from '../types'
-import { FuelEstimate } from './FuelEstimate'
-import { lasting } from './liveShared'
+import { dailyFuel, FuelEstimate, usePrices, whole } from './FuelEstimate'
+import { BARS, lasting } from './liveShared'
 
 const SWITCHES: { key: 'automate' | 'refuel' | 'optimakina' | 'autoInject'; label: string }[] = [
   { key: 'automate', label: 'Agir en jeu (sinon : lecture seule)' },
@@ -13,15 +13,70 @@ const SWITCHES: { key: 'automate' | 'refuel' | 'optimakina' | 'autoInject'; labe
   { key: 'autoInject', label: 'Installer le pont dans Dofus dès que le jeu est lancé' }
 ]
 
-const points = (n: number) => n.toLocaleString('fr-FR')
-
-const stepHint = (step: FuelStep): string => {
-  const { at, to, rate } = FUEL_STEPS[step]
-  const extracts =
-    to < BAR_MAX
-      ? `Demande des extraits plafonnés à ${points(to)} au plus. S’il en manque, ceux au plafond plus haut sont utilisés.`
-      : `Demande des extraits sans plafond pour dépasser ${points(at)}.`
-  return `Recharge à ${points(at)}, remplit jusqu’à ${points(to)}. 20 000 points en ${lasting((20_000 / rate) * 10_000)} environ. ${extracts}`
+/** One step for each bar. A change is shown while the slider moves, and saved when it is let go. */
+function GaugeSteps({
+  options,
+  feed,
+  onSave
+}: {
+  options: DesktopOptions
+  feed: LiveFeed | null
+  onSave: (steps: FuelSteps) => void
+}) {
+  const [unsaved, setUnsaved] = useState<FuelSteps | null>(null)
+  const prices = usePrices(false)
+  const steps = unsaved ?? options.fuelSteps
+  const save = () => {
+    setUnsaved(null)
+    if (unsaved && unsaved.join() !== options.fuelSteps.join()) onSave(unsaved)
+  }
+  const rows = feed && prices ? dailyFuel(steps, feed, prices, options).rows : []
+  return (
+    <>
+      <div className="gauge-steps">
+        {BARS.map(({ kind, label }) => {
+          const { step, at, to, rate } = stepOf(steps, kind)
+          const cost = rows.find((r) => r.bar === kind)?.best?.cost
+          return (
+            <Fragment key={kind}>
+              <label htmlFor={`fuel-step-${kind}`}>{label}</label>
+              <input
+                id={`fuel-step-${kind}`}
+                type="range"
+                min={1}
+                max={4}
+                value={step}
+                disabled={!options.refuel || !options.automate}
+                aria-describedby={`fuel-step-${kind}-hint`}
+                onChange={(e) =>
+                  setUnsaved(
+                    parseFuelSteps(steps.map((s, bar) => (bar === kind ? e.target.value : s))) ??
+                      null
+                  )
+                }
+                onPointerUp={save}
+                onKeyUp={save}
+                onBlur={save}
+              />
+              <span id={`fuel-step-${kind}-hint`}>
+                Palier {step}{' '}
+                <span className="hint">
+                  {whole(at)} à {whole(to)} · 20 000 points en {lasting((20_000 / rate) * 10_000)}
+                  {cost !== undefined && ` · ${whole(cost)} kamas par jour`}
+                </span>
+              </span>
+            </Fragment>
+          )
+        })}
+      </div>
+      <div className="hint">
+        Chaque jauge est rechargée au premier nombre, jusqu’au deuxième. Endurance et Maturité
+        tournent ensemble : la plus lente des deux donne la durée. L’XP ne ralentit jamais
+        l’élevage.
+      </div>
+      <FuelEstimate steps={steps} options={options} feed={feed} prices={prices} />
+    </>
+  )
 }
 
 /** A kamas amount, saved when the field is left. */
@@ -60,7 +115,6 @@ export function DesktopSettings({
 }) {
   // Shown at once; the status, read every few seconds, follows.
   const [options, setOptions] = useState(status.options)
-  const [unsavedStep, setUnsavedStep] = useState<FuelStep | null>(null)
   const [error, setError] = useState('')
   const change = (patch: Partial<DesktopOptions>) => {
     const next = { ...options, ...patch }
@@ -73,11 +127,6 @@ export function DesktopSettings({
         setError(String(e))
       })
   }
-  const saveStep = () => {
-    setUnsavedStep(null)
-    if (unsavedStep && unsavedStep !== options.fuelStep) change({ fuelStep: unsavedStep })
-  }
-  const step = unsavedStep ?? options.fuelStep
   return (
     <>
       <h2>Automate</h2>
@@ -104,25 +153,11 @@ export function DesktopSettings({
             </label>
             {s.key === 'refuel' && (
               <div>
-                <label>
-                  Palier des jauges : {step}{' '}
-                  <input
-                    type="range"
-                    min={1}
-                    max={4}
-                    value={step}
-                    disabled={!options.refuel || !options.automate}
-                    aria-describedby="fuel-step-hint"
-                    onChange={(e) => setUnsavedStep(parseFuelStep(e.target.value) ?? null)}
-                    onPointerUp={saveStep}
-                    onKeyUp={saveStep}
-                    onBlur={saveStep}
-                  />
-                </label>
-                <div id="fuel-step-hint" className="hint">
-                  {stepHint(step)}
-                </div>
-                <FuelEstimate step={step} options={options} feed={feed} />
+                <GaugeSteps
+                  options={options}
+                  feed={feed}
+                  onSave={(fuelSteps) => change({ fuelSteps })}
+                />
                 {options.refuel && options.automate && (
                   <>
                     <label>

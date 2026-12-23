@@ -1,4 +1,4 @@
-import { CYCLE_SHARE, type DailyFuel, estimateFuel, type FuelStep } from '@dd/core'
+import { cycleShares, type DailyFuel, estimateFuel, type FuelSteps } from '@dd/core'
 import { useEffect, useState } from 'react'
 import { api, type LiveFeed, type LivePrices } from '../api'
 import type { DesktopOptions } from '../desktop'
@@ -29,20 +29,18 @@ type Restocking = Pick<DesktopOptions, 'restock' | 'craft' | 'dailyBudget'>
 export const craftOf = (prices: LivePrices, options: Restocking | undefined) =>
   options?.restock && !options.craft ? (false as const) : { jobLevel: prices.jobLevel ?? undefined }
 
-/** Bar kind → part of the day an enclos has it on. */
-const SHARES = BARS.map(({ kind, key }) => [kind, CYCLE_SHARE[key]] as const)
-
-/** A day of fuel at this step for the occupied enclos, each going through its breeding cycles. */
+/** A day of fuel at these steps for the occupied enclos, each going through its breeding cycles. */
 export const dailyFuel = (
-  step: FuelStep,
+  steps: FuelSteps,
   feed: LiveFeed,
   prices: LivePrices,
   options: Restocking | undefined
 ): { rows: DailyFuel[]; total: number; unknown: boolean } => {
+  const shares = cycleShares(steps)
   const enclos = feed.enclos.filter((e) => e.mountIds.length > 0).length
   const rows = estimateFuel({
-    step,
-    active: Object.fromEntries(SHARES.map(([kind, share]) => [kind, share * enclos])),
+    steps,
+    active: Object.fromEntries(BARS.map(({ kind, key }) => [kind, shares[key] * enclos])),
     averages: new Map(prices.averages),
     craft: craftOf(prices, options)
   })
@@ -63,25 +61,26 @@ export function OverBudget({ total, options }: { total: number; options: Restock
   )
 }
 
-/** In the settings, next to the step: its cost in one line. The rest is in the Carburant tab. */
+/** In the settings, under the steps: their cost in one line. The rest is in the Carburant tab. */
 export function FuelEstimate({
-  step,
+  steps,
   options,
-  feed
+  feed,
+  prices
 }: {
-  step: FuelStep
+  steps: FuelSteps
   options: Restocking
   feed: LiveFeed | null
+  prices: LivePrices | null
 }) {
-  const prices = usePrices(false)
   if (!feed || !prices) return null
-  const { rows, total, unknown } = dailyFuel(step, feed, prices, options)
+  const { rows, total, unknown } = dailyFuel(steps, feed, prices, options)
   if (rows.length === 0) return null
   return (
     <div>
       Coût estimé : <b>{whole(total)} kamas</b> par jour
       {unknown && ', sans les jauges au prix inconnu'}{' '}
-      <span className="hint">(détail dans l’onglet Carburant)</span>
+      <span className="hint">(comparaison des paliers dans l’onglet Carburant)</span>
       <OverBudget total={total} options={options} />
     </div>
   )

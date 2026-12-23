@@ -4,11 +4,11 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import {
   type BridgeOpenPaddock,
   type Extract,
-  FUEL_STEPS,
   FUELS,
-  type FuelStep,
+  type FuelSteps,
   isLot,
   isPrice,
+  isUsedAt,
   type Purchase,
   refillNeed,
   resume,
@@ -108,12 +108,12 @@ export const NOTICE_KEYS = [TRIP_NOTICE, 'supply-halt', 'supply', 'supply-done']
 
 export interface RestockOptions {
   readonly deps: SupplyDeps
-  readonly step: FuelStep
+  readonly steps: FuelSteps
   readonly craft: boolean
   readonly notice: Notices
 }
 
-export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => {
+export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) => {
   const seen = new Map<number, BridgeOpenPaddock>()
   let wanted = false
   /** The player asked for this trip: it answers even when there is nothing to do. */
@@ -147,7 +147,7 @@ export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => 
 
   const orderNow = (): SupplyOrder => {
     const paddocks = [...seen.values()]
-    return { step, craft, needs: (carried) => refillNeed(step, paddocks, carried) }
+    return { steps, craft, needs: (carried) => refillNeed(steps, paddocks, carried) }
   }
 
   return {
@@ -156,7 +156,7 @@ export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => 
       if (seen.size === 0 || unfinished) return undefined
       const { bars, budgetLeft } = await previewTrip(deps, orderNow())
       return {
-        step,
+        steps,
         budgetLeft,
         bars: bars.map(({ bar, points, route }) => ({
           bar,
@@ -242,9 +242,9 @@ export const TRIAL_POINTS = 20_000
 const TRIAL_MAX_LOT = 10
 
 /** One whole trip for a little fuel, whatever is carried already: prices, choice, purchases, craft. */
-export const trialTrip = async (deps: SupplyDeps, step: FuelStep, bar: number) => {
+export const trialTrip = async (deps: SupplyDeps, steps: FuelSteps, bar: number) => {
   const { world, store, limits, now } = deps
-  const sizes = FUELS.filter((f) => f.bar === bar && f.step === step)
+  const sizes = FUELS.filter((f) => f.bar === bar && isUsedAt(steps)(f))
   const pointsIn = (carried: ReadonlyMap<number, number>) =>
     sizes.reduce((points, f) => points + f.add * (carried.get(f.id) ?? 0), 0)
   const before = pointsIn(await world.carried())
@@ -266,12 +266,12 @@ export const trialTrip = async (deps: SupplyDeps, step: FuelStep, bar: number) =
       }
     },
     {
-      step,
+      steps,
       craft: true,
       needs: (carried) => [{ bar, points: TRIAL_POINTS - (pointsIn(carried) - before) }]
     }
   )
 }
 
-export const describeRestock = (step: FuelStep, craft: boolean, limits: SupplyDeps['limits']) =>
-  ` · restocking step ${FUEL_STEPS[step].step} fuel by itself (${craft ? 'buy or craft' : 'buy only'}, ${limits.perDay} kamas a day at most, ${limits.reserve} kept)`
+export const describeRestock = (craft: boolean, limits: SupplyDeps['limits']) =>
+  ` · restocking fuel by itself (${craft ? 'buy or craft' : 'buy only'}, ${limits.perDay} kamas a day at most, ${limits.reserve} kept)`

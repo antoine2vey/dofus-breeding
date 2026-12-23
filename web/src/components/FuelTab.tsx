@@ -1,15 +1,19 @@
 import {
   type Averages,
-  CYCLE_SHARE,
   canCraft,
+  cycleShares,
   type DailyFuel,
-  DEFAULT_FUEL_STEP,
+  DEFAULT_FUEL_STEPS,
   FUEL_STEPS,
   FUELS,
   type Fuel,
+  type FuelCost,
   type FuelStep,
+  type FuelSteps,
   INGREDIENT_NAMES,
+  parseFuelSteps,
   priceFuel,
+  stepOf,
   type TripPreview
 } from '@dd/core'
 import { Fragment, useState } from 'react'
@@ -24,10 +28,11 @@ const STEP_NAMES: Record<FuelStep, string> = {
   3: 'Potions',
   4: 'Élixirs'
 }
-const STEPS = Object.values(FUEL_STEPS)
+const STEPS = Object.values(FUEL_STEPS).map(({ step }) => step)
+const withStep = (steps: FuelSteps, bar: number, step: FuelStep): FuelSteps =>
+  parseFuelSteps(steps.map((s, kind) => (kind === bar ? step : s))) ?? steps
 /** What a mount needs of each stat: the measure to compare the sizes by. */
 const PER_POINTS = 20_000
-const MS_PER_TICK = 10_000
 const DAY_MS = 24 * 3600_000
 
 /** The fuel of each step: what a day costs, and the average price of everything it can come from. */
@@ -41,10 +46,10 @@ export function FuelTab({
   now: number
 }) {
   const prices = usePrices(true)
+  /** The step whose prices are listed; null = each bar at its own. */
   const [picked, setPicked] = useState<FuelStep | null>(null)
   const options = status?.options
-  const current = options?.fuelStep ?? DEFAULT_FUEL_STEP
-  const step = picked ?? current
+  const steps = options?.fuelSteps ?? DEFAULT_FUEL_STEPS
 
   if (!prices)
     return (
@@ -55,54 +60,53 @@ export function FuelTab({
   const averages: Averages = new Map(prices.averages)
   const craft = craftOf(prices, options)
   const active = activeBars(feed)
-  const { rows, total, unknown } = dailyFuel(step, feed, prices, options)
+  const { rows, total, unknown } = dailyFuel(steps, feed, prices, options)
 
   return (
     <div className="pane fuel">
-      <div className="fuel-steps">
-        {STEPS.map(({ step: s, at, to, rate }) => {
-          const day = dailyFuel(s, feed, prices, options)
-          return (
-            <button
-              type="button"
-              key={s}
-              className={`card ${s === step ? 'on' : ''}`}
-              aria-pressed={s === step}
-              onClick={() => setPicked(s)}
-            >
-              <span className="card-label">
-                Palier {s} · {STEP_NAMES[s]}
-                {s === current && ' · en cours'}
-              </span>
-              <span className="fuel-day">
-                {day.rows.length > 0 ? whole(day.total) : '—'} <small>kamas par jour</small>
-              </span>
-              <span className="muted">
-                {whole(PER_POINTS)} points en {lasting((PER_POINTS / rate) * MS_PER_TICK)} · jauges
-                de {whole(at)} à {whole(to)}
-              </span>
-            </button>
-          )
-        })}
-      </div>
       <OverBudget total={total} options={options} />
       {options && (
         <RestockNow options={options} problems={feed.problems} prices={prices} now={now} />
       )}
 
-      <h3 className="lv-h">Par jour au palier {step}</h3>
+      <h3 className="lv-h">Par jour, au palier de chaque jauge</h3>
       {rows.length > 0 ? (
-        <Daily rows={rows} total={total} unknown={unknown} />
+        <Daily
+          rows={rows}
+          total={total}
+          unknown={unknown}
+          steps={steps}
+          costAt={(bar, step) =>
+            dailyFuel(withStep(steps, bar, step), feed, prices, options).rows.find(
+              (r) => r.bar === bar
+            )?.best
+          }
+        />
       ) : (
         <p className="muted">Aucun enclos occupé en ce moment.</p>
       )}
       <p className="hint">
-        Pour tes enclos occupés, qui enchaînent les cycles d’élevage 24 h sur 24. Prix moyens du
-        jeu, lus il y a {ago(now, prices.at)} : en hôtel de vente ils peuvent être plus hauts.
-        {picked && picked !== current && ' Le palier utilisé se change dans Réglages, Automate.'}
+        En vert : ton réglage, à changer dans Réglages, Automate. Entre parenthèses : le prix de{' '}
+        {whole(PER_POINTS)} points. Un palier plus haut donne ses points plus vite, donc en consomme
+        plus par jour. Pour tes enclos occupés, qui enchaînent les cycles d’élevage 24 h sur 24.
+        Prix moyens du jeu, lus il y a {ago(now, prices.at)} : en hôtel de vente ils peuvent être
+        plus hauts.
       </p>
 
-      <h3 className="lv-h">Tous les prix : {STEP_NAMES[step]}</h3>
+      <h3 className="lv-h">Tous les prix</h3>
+      <div className="fuel-steps">
+        {[null, ...STEPS].map((s) => (
+          <button
+            type="button"
+            key={s ?? 0}
+            className={s === picked ? 'on' : ''}
+            aria-pressed={s === picked}
+            onClick={() => setPicked(s)}
+          >
+            {s ? `Palier ${s} · ${STEP_NAMES[s]}` : 'Mes paliers'}
+          </button>
+        ))}
+      </div>
       <div className="fuel-scroll">
         <table className="fuel-table">
           <thead>
@@ -121,7 +125,9 @@ export function FuelTab({
                 key={bar.kind}
                 bar={bar}
                 enclos={active[bar.kind] ?? 0}
-                fuels={FUELS.filter((f) => f.bar === bar.kind && f.step === step)}
+                fuels={FUELS.filter(
+                  (f) => f.bar === bar.kind && f.step === (picked ?? stepOf(steps, bar.kind).step)
+                )}
                 averages={averages}
                 craft={craft}
               />
@@ -161,7 +167,7 @@ function RestockNow({
   const on = options.automate && options.refuel && options.restock
   const asked = askedAt > 0 && !away && now - askedAt < HEARD_MS
   // Just after a change of step, the companion has not worked out the new one yet.
-  const preview = prices.preview?.step === options.fuelStep ? prices.preview : null
+  const preview = prices.preview?.steps.join() === options.fuelSteps.join() ? prices.preview : null
   const ask = () =>
     api
       .restockNow()
@@ -276,46 +282,71 @@ function Preview({
   )
 }
 
-function Daily({ rows, total, unknown }: { rows: DailyFuel[]; total: number; unknown: boolean }) {
+/** What each bar costs a day at every step, the other bars staying as they are. */
+function Daily({
+  rows,
+  total,
+  unknown,
+  steps,
+  costAt
+}: {
+  rows: DailyFuel[]
+  total: number
+  unknown: boolean
+  steps: FuelSteps
+  costAt: (bar: number, step: FuelStep) => FuelCost | null | undefined
+}) {
+  const shares = cycleShares(steps)
   return (
     <div className="fuel-scroll">
       <table className="fuel-table">
         <thead>
           <tr>
             <th>Jauge</th>
-            <th>Prix pièce</th>
-            <th>Quantité par jour</th>
-            <th>Kamas par jour</th>
-            <th className="fuel-parts">Le moins cher</th>
+            {STEPS.map((s) => (
+              <th key={s}>
+                Palier {s} · {STEP_NAMES[s]}
+              </th>
+            ))}
+            <th className="fuel-parts">Par jour, à ton palier</th>
           </tr>
         </thead>
         <tbody>
-          {BARS.flatMap((b) => {
-            const row = rows.find(({ bar }) => bar === b.kind)
-            return row ? [{ ...row, ...b }] : []
-          }).map(({ bar, key, label, best }) => (
-            <tr key={bar}>
-              <td>
-                {label} <small>{lasting(CYCLE_SHARE[key] * DAY_MS)} par enclos</small>
-              </td>
-              <td>{best ? whole(best.unit) : '?'}</td>
-              <td>{best ? whole(best.count) : '?'}</td>
-              <td>{best ? whole(best.cost) : '?'}</td>
-              <td className="fuel-parts">
-                {best ? (
-                  <>
-                    {best.fuel.name}{' '}
-                    <small>{best.kind === 'craft' ? 'à fabriquer' : 'à acheter'}</small>
-                  </>
-                ) : (
-                  'prix moyen inconnu'
-                )}
-              </td>
-            </tr>
-          ))}
+          {rows.map(({ bar, best }) => {
+            const known = BARS.find((b) => b.kind === bar)
+            return (
+              <tr key={bar}>
+                <td>
+                  {known?.label ?? bar}{' '}
+                  {known && <small>{lasting(shares[known.key] * DAY_MS)} par enclos</small>}
+                </td>
+                {STEPS.map((s) => {
+                  const cost = costAt(bar, s)
+                  return (
+                    <td key={s} className={s === stepOf(steps, bar).step ? 'fuel-best' : ''}>
+                      {cost ? whole(cost.cost) : '?'}{' '}
+                      {cost && <small>({whole((cost.unit / cost.fuel.add) * PER_POINTS)})</small>}
+                    </td>
+                  )
+                })}
+                <td className="fuel-parts">
+                  {best ? (
+                    <>
+                      {whole(best.count)} × {best.fuel.name}{' '}
+                      <small>{best.kind === 'craft' ? 'à fabriquer' : 'à acheter'}</small>
+                    </>
+                  ) : (
+                    'prix moyen inconnu'
+                  )}
+                </td>
+              </tr>
+            )
+          })}
           <tr className="fuel-total">
-            <td colSpan={3}>Total{unknown && ', sans les jauges au prix inconnu'}</td>
-            <td>{whole(total)}</td>
+            <td colSpan={5}>
+              Total à tes paliers{unknown && ', sans les jauges au prix inconnu'} : {whole(total)}{' '}
+              kamas par jour
+            </td>
             <td className="fuel-parts" />
           </tr>
         </tbody>

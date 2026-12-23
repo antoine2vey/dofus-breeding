@@ -21,8 +21,9 @@ import {
   EMPTY_LEDGER,
   FUELS,
   type Fuel,
-  type FuelStep,
+  type FuelSteps,
   type Halt,
+  isUsedAt,
   judgePrice,
   type Ledger,
   type Offer,
@@ -104,7 +105,7 @@ export interface SupplyDeps {
 }
 
 export interface SupplyOrder {
-  readonly step: FuelStep
+  readonly steps: FuelSteps
   readonly craft: boolean
   /** What the bars still need given what is carried, see `refillNeed`. */
   readonly needs: (carried: ReadonlyMap<number, number>) => ReadonlyArray<BarNeed>
@@ -602,7 +603,7 @@ type Prices = Pick<RestockInput, 'averages'> & { readonly jobLevel: number | und
 /** One outing: decides per bar, from the real prices as they are read, and buys. */
 const planOuting = (
   { world, limits, now, log, stopped }: SupplyDeps,
-  { step, craft, needs }: SupplyOrder,
+  { steps, craft, needs }: SupplyOrder,
   { averages, jobLevel }: Prices,
   session: Session
 ) => {
@@ -619,7 +620,7 @@ const planOuting = (
   let unanswered = 0
   let purchases = 0
 
-  const sizesOf = (bar: number) => FUELS.filter((f) => f.bar === bar && f.step === step)
+  const sizesOf = (bar: number) => FUELS.filter((f) => f.bar === bar && isUsedAt(steps)(f))
   /** An ingredient without an average can never be judged, so its recipe is never made. */
   const craftableSizes = (bar: number) =>
     craft && jobLevel !== undefined
@@ -654,7 +655,7 @@ const planOuting = (
 
     const planBar = (need: BarNeed, over: Partial<RestockInput>): BarRestock => {
       const plan = planRestock({
-        step,
+        steps,
         needs: [need],
         averages,
         offers,
@@ -804,7 +805,7 @@ const planOuting = (
         `supply: bar ${bar}, ${points} points, ${when}: ${route ? routeText(route) : 'nothing acceptable'}`
       )
       if (!planned) continue
-      const input = { step, averages, offers, craft: craft && { jobLevel }, ...planned }
+      const input = { steps, averages, offers, craft: craft && { jobLevel }, ...planned }
       const { routes, refused } = compareRoutes({ bar, points }, input)
       for (const line of optionsText(routes, refused)) log(`supply:   ${line}`)
     }
@@ -1030,7 +1031,7 @@ export async function previewTrip(
 
 /** One trip. Never throws, and never returns without having tried to bring the character home. */
 export const supply = (deps: SupplyDeps, order: SupplyOrder) =>
-  traced(`trip (step ${order.step}, craft ${order.craft ? 'on' : 'off'})`, deps, (d) =>
+  traced(`trip (steps ${order.steps.join()}, craft ${order.craft ? 'on' : 'off'})`, deps, (d) =>
     supplyTrip(d, order)
   )
 

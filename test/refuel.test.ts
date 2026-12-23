@@ -1,4 +1,11 @@
-import { barOfAction, type Extract, parseFuelStep, planRefuel } from '@dd/core'
+import {
+  barOfAction,
+  type Extract,
+  everyBarAt,
+  parseFuelStep,
+  parseFuelSteps,
+  planRefuel
+} from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
 // A slice of the real inventory read on 2026-12-15 (bar 0 = Slapper, 4 = DragoButt, 5 = Feeder).
@@ -81,11 +88,11 @@ describe('planRefuel at another fuel step', () => {
 
   it('step 2 leaves a bar above 80000 alone', () => {
     for (const value of [140000, 100000, 80001])
-      expect(planRefuel([{ kind: 0, value }], all, 2).passes).toEqual([])
+      expect(planRefuel([{ kind: 0, value }], all, everyBarAt(2)).passes).toEqual([])
   })
 
   it('step 2 fills a bar at 80000 to 140000 with the 140k-capped items only', () => {
-    const plan = planRefuel([{ kind: 0, value: 80000 }], all, 2)
+    const plan = planRefuel([{ kind: 0, value: 80000 }], all, everyBarAt(2))
     expect(plan.passes).toEqual([
       [
         { id: 33399, qty: 5 },
@@ -97,25 +104,51 @@ describe('planRefuel at another fuel step', () => {
   })
 
   it('step 1 fills a bar at 40000 to 80000 with the 80k-capped items only', () => {
-    expect(planRefuel([{ kind: 0, value: 40001 }], all, 1).passes).toEqual([])
-    const plan = planRefuel([{ kind: 0, value: 40000 }], all, 1)
+    expect(planRefuel([{ kind: 0, value: 40001 }], all, everyBarAt(1)).passes).toEqual([])
+    const plan = planRefuel([{ kind: 0, value: 40000 }], all, everyBarAt(1))
     expect(plan.passes).toEqual([[{ id: 33336, qty: 5 }]])
     expect(plan.expect[0]).toBe(80000)
     expect(plan.short).toEqual({})
   })
 
   it('step 4 fills a bar at 180000 to 200000 with uncapped items', () => {
-    const plan = planRefuel([{ kind: 0, value: 180000 }], all, 4)
+    const plan = planRefuel([{ kind: 0, value: 180000 }], all, everyBarAt(4))
     expect(plan.passes).toEqual([[{ id: 33500, qty: 4 }]])
     expect(plan.expect[0]).toBe(200000)
     expect(plan.short).toEqual({})
   })
 
   it('step 4 reports the bar short when there is no uncapped item', () => {
-    const plan = planRefuel([{ kind: 4, value: 176000 }], all, 4)
+    const plan = planRefuel([{ kind: 4, value: 176000 }], all, everyBarAt(4))
     expect(plan.passes).toEqual([[{ id: 33412, qty: 2 }]])
     expect(plan.expect[4]).toBe(180000)
     expect(plan.short[4]).toBe(20000)
+  })
+})
+
+describe('planRefuel with a step for each bar', () => {
+  it('refills each bar at its own level, up to its own target', () => {
+    const steps = parseFuelSteps('1,2,2,2,2,3')!
+    const bars = [
+      { kind: 0, value: 70000 }, // above 40000: left alone, though step 2 would fill it
+      { kind: 5, value: 140000 }
+    ]
+    const plan = planRefuel(bars, stock, steps)
+    expect(plan.passes).toEqual([[{ id: 33503, qty: 4 }]])
+    expect(plan.expect).toEqual({ 5: 180000 })
+  })
+})
+
+describe('parseFuelSteps', () => {
+  it('takes one step for every bar, or six', () => {
+    expect(parseFuelSteps('2')).toEqual([2, 2, 2, 2, 2, 2])
+    expect(parseFuelSteps('2,2,2,2,2,3')).toEqual([2, 2, 2, 2, 2, 3])
+    expect(parseFuelSteps([1, 2, 3, 4, 1, 2])).toEqual([1, 2, 3, 4, 1, 2])
+  })
+
+  it('refuses anything else', () => {
+    for (const bad of ['', '5', '2,2,2', '2,2,2,2,2,5', '2,2,2,2,2,2,2', [2], [], null, undefined])
+      expect(parseFuelSteps(bad)).toBeUndefined()
   })
 })
 

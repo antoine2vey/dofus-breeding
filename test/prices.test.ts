@@ -29,7 +29,7 @@ describe('average prices posted by the companion', () => {
       lines: [{ itemId: 593, count: 2, cost: 62 }]
     }
     const preview = {
-      step: 2,
+      steps: [2, 2, 2, 2, 2, 3],
       budgetLeft: 1000,
       bars: [
         { bar: 3, points: 20000, route },

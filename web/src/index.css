@@ -1037,30 +1037,25 @@ button.lv-enclos {
   display: grid;
   gap: 8px;
 }
-.fuel-steps {
+.gauge-steps {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  gap: 10px;
-  margin-bottom: 10px;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 8px 14px;
 }
-.fuel-steps .card {
-  display: grid;
-  gap: 4px;
+.fuel-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fuel-steps button {
+  background: var(--panel);
+  border: 1px solid var(--line);
   color: var(--text);
   font-weight: 400;
-  font-size: 12px;
-  text-align: left;
 }
-.fuel-steps .card.on {
+.fuel-steps button.on {
   border-color: var(--accent);
-}
-.fuel-day {
-  font-size: 22px;
-  font-weight: 800;
-}
-.fuel-day small {
-  font-size: 12px;
-  font-weight: 400;
 }
 .fuel-now {
   display: grid;
