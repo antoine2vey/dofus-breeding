@@ -151,6 +151,16 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
       `
     })
 
+  /** The crosses and clonings the game confirmed in [from, to), all species. */
+  const labDoneBetween = (from: number, to: number) =>
+    Effect.gen(function* () {
+      const uid = yield* requireUserId
+      return yield* sql<{ kind: string; result: string | null }>`
+        SELECT kind, result FROM live_command
+        WHERE user_id = ${uid} AND kind IN ('breed', 'clone') AND state = 'done'
+          AND acked_at >= ${from} AND acked_at < ${to}`
+    })
+
   /** The live feed's queue view: the latest commands in any state, with timings and results. */
   const recentCommands = (limit: number) =>
     Effect.gen(function* () {
@@ -196,6 +206,7 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
     expireOpenCommands,
     breedCommandsSince,
     cloneCommandsSince,
+    labDoneBetween,
     recentCommands,
     listCommands
   }

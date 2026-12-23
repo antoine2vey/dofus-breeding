@@ -24,6 +24,7 @@ import {
 } from '@dd/core'
 import { Effect } from 'effect'
 import { type Mount, PARENT_LEVEL } from './domain.js'
+import { queueRound } from './News.js'
 import { seenAt } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
@@ -276,6 +277,7 @@ export const runBreeding = (
     for (const c of last) {
       const wrong = c.result ? wrongSex(JSON.parse(c.result)) : undefined
       if (!wrong) continue
+      yield* queueRound(species, run.startedAt, q.recent)
       const why = `animakina : ${wrong.asked} demandé, ${wrong.got} obtenu — l'interrupteur du sexe est mal lu, arrêt`
       yield* save({ ...run, on: false, bred, skip: [...skip], message: why, halted: why })
       yield* Effect.logError(
@@ -334,6 +336,8 @@ export const runBreeding = (
       const why = choice.passed.length
         ? ` (${choice.passed.length} écarté(s) : ${choice.passed[0]!.why})`
         : ''
+      // Before the run is stored as over: cut in between, the next read ends it again.
+      yield* queueRound(species, run.startedAt, q.recent)
       yield* save({
         ...run,
         on: false,

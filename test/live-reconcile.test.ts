@@ -206,7 +206,12 @@ describe('reconcile — facts', () => {
   it('unlocks a succès on first sight of a colour, once', () => {
     const first = reconcile(state(), 'dragodinde', snap([observed()]), 1, idToName)
     expect(first.patches.filter((p) => p.kind === 'unlock-achievement')).toEqual([
-      { kind: 'unlock-achievement', species: 'dragodinde', colour: 'Amande et Dorée' }
+      {
+        kind: 'unlock-achievement',
+        species: 'dragodinde',
+        colour: 'Amande et Dorée',
+        uuid: observed().uuid
+      }
     ])
     const again = reconcile(
       state({ achievements: [{ species: 'dragodinde', colour: 'Amande et Dorée' }] }),

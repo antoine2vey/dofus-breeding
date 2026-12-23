@@ -28,6 +28,7 @@ import { publish } from './Bus.js'
 import { cloningStatus, runCloning } from './Cloning.js'
 import { cycleStatus, overlaps, runCycle } from './Cycle.js'
 import { rememberBridge } from './LiveFeed.js'
+import { queueNewColors } from './News.js'
 import { besideWave, observeRides, refillWave, runWave } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
@@ -240,6 +241,7 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
     // Children get their parents, and a cloning its kept row (normally done at the ack; again here
     // in case that failed), before anything plans on them.
     yield* repo.linkBreedChildren(Date.now() - DAY_MS)
+    yield* guard('new colours', queueNewColors(species))
     yield* guard('clone tracking', repo.trackClones(Date.now() - DAY_MS))
 
     // Moves and bar changes the game has not confirmed yet, of any age: a command stuck in the queue

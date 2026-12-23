@@ -122,8 +122,8 @@ it.effect('applyLivePatches: fuel re-anchors the enclos and succès unlock once'
           focus: ['amour'],
           observedAt: 1234
         },
-        { kind: 'unlock-achievement', species: 'dragodinde', colour: 'Ivoire' },
-        { kind: 'unlock-achievement', species: 'dragodinde', colour: 'Ivoire' }
+        { kind: 'unlock-achievement', species: 'dragodinde', colour: 'Ivoire', uuid: 'u-ivoire' },
+        { kind: 'unlock-achievement', species: 'dragodinde', colour: 'Ivoire', uuid: 'u-ivoire' }
       ])
       const enclos = (yield* repo.all).find((e) => e.id === enclosId)!
       expect(enclos.fuel.amour).toBe(5)

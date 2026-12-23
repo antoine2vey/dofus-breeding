@@ -278,7 +278,7 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
               applied++
               break
             case 'unlock-achievement':
-              yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color) VALUES (${uid}, ${p.species}, ${p.colour})`
+              yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color, uuid) VALUES (${uid}, ${p.species}, ${p.colour}, ${p.uuid})`
               applied++
               break
             case 'enclos-seen': {

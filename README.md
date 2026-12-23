@@ -70,7 +70,9 @@ raise a wave (calm → endurance + maturité → sérénité + → amour)
 - Every decision is made on what the last read showed. A move or a bar change is confirmed in the
   game before the next one, and one that keeps failing is set aside for 15 min.
 - Problems (game lost, autopilot stopped, actions that keep failing, extracts missing) show on the
-  first screen, and go to Discord if a webhook is set.
+  first screen, and go to Discord if a webhook is set. So do a colour born for the first time, the
+  end of a round of births, and a recap of the last 24 h at 9:00. Each message is sent once, app
+  restarts included (`discord_outbox`).
 - Every 6 h the engine plays the herd's coming weeks eight times over, with the same planner and
   the real cross odds, a few milliseconds at a time. Nothing comes into the herd in those games, so
   they end with every colour owned or, more often, with nothing left to cross.
@@ -121,6 +123,7 @@ src/                 the engine
   Repo.ts, repo/     the store (SQLite): schema, herd, queue, live, runs, settings
   LiveFeed.ts        what the page shows; Bus.ts tells it when to look again
   Forecast.ts        the coming weeks, played in the background
+  News.ts            the good news for Discord; Outbox.ts sends each message once
   Alerts.ts, Backup.ts, Discord.ts, Http.ts
 packages/core/       the rules, pure: planning, odds, waves, reconciling (tested on their own)
 packages/protocol/   the game's colour ids

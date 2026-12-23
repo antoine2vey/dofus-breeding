@@ -10,6 +10,7 @@ import { Duration, Effect, Layer, Schedule } from 'effect'
 import { cycleStatus } from './Cycle.js'
 import { guard, stuckNow } from './Engine.js'
 import { lastReadAt } from './LiveFeed.js'
+import { queueRecap } from './News.js'
 import { loseUnsettled, sendQueued } from './Outbox.js'
 import { Repo } from './Repo.js'
 import type { Announced } from './repo/outbox.js'
@@ -163,8 +164,10 @@ const announceProblems = (now: number) =>
 export const alertsPass = (now: number) =>
   Effect.gen(function* () {
     const repo = yield* Repo
-    for (const uid of yield* repo.liveUsers)
+    for (const uid of yield* repo.liveUsers) {
       yield* guard('alert check', withUser(uid, announceProblems(now)))
+      yield* guard('daily recap', withUser(uid, queueRecap(now)))
+    }
     yield* guard('discord sending', sendQueued(now))
   })
 

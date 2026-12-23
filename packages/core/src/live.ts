@@ -199,7 +199,13 @@ export type Patch =
       readonly observedAt: number
     }
   | { readonly kind: 'enclos-seen'; readonly index: number; readonly enabled: boolean }
-  | { readonly kind: 'unlock-achievement'; readonly species: Species; readonly colour: string }
+  | {
+      readonly kind: 'unlock-achievement'
+      readonly species: Species
+      readonly colour: string
+      /** The first mount seen of it. */
+      readonly uuid: string
+    }
   | { readonly kind: 'done-move'; readonly id: number }
   /** The game now reports this known mount under another uuid (see reconcile): re-anchor it. */
   | { readonly kind: 'relink'; readonly id: number; readonly uuid: string }
@@ -489,7 +495,7 @@ export function reconcile(
 
     if (colour && byNameOf(species).has(colour) && !unlocked.has(`${species}:${colour}`)) {
       unlocked.add(`${species}:${colour}`)
-      patches.push({ kind: 'unlock-achievement', species, colour })
+      patches.push({ kind: 'unlock-achievement', species, colour, uuid: m.uuid })
     }
 
     if (!known) {

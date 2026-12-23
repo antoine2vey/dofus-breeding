@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -19,6 +19,7 @@ const UID = 'u-once'
 const URL_ = 'http://127.0.0.1:9/hook'
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+/** Local time, before the recap of the day. */
 const MORNING = new Date(2026, 11, 23, 7, 0).getTime()
 
 const shown: string[] = []
@@ -53,6 +54,7 @@ const boot = async (file: string, http: Layer.Layer<HttpClient.HttpClient>, alon
   vi.resetModules()
   // One after the other: loaded together, modules that import each other wait for each other.
   const alerts = await import('../src/Alerts.js')
+  const breeding = await import('../src/Breeding.js')
   const cycle = await import('../src/Cycle.js')
   const discord = await import('../src/Discord.js')
   const engine = await import('../src/Engine.js')
@@ -71,6 +73,7 @@ const boot = async (file: string, http: Layer.Layer<HttpClient.HttpClient>, alon
   if (!alone) await run(outbox.loseUnsettled)
   return {
     ...alerts,
+    ...breeding,
     ...cycle,
     services,
     store,
@@ -78,11 +81,19 @@ const boot = async (file: string, http: Layer.Layer<HttpClient.HttpClient>, alon
     pass: () => run(alerts.alertsPass(Date.now())),
     read: (rides: BridgeRide[], species: Species = 'muldo') =>
       run(engine.ingest(species, herdOf(rides), null)),
+    /** The game did this cross: `children` as the companion reports them. */
+    cross: async (result: object, species: Species = 'muldo') => {
+      const payload = { a: 'x', b: 'y', aId: 901, bId: 902, intended: 'Doré et Indigo' }
+      await run(store.enqueueCommands(species, [{ kind: 'breed', payload }]))
+      const [cmd] = await run(store.leaseCommands(1))
+      await run(store.ackCommand(cmd!.id, 'done', undefined, result))
+    },
     stop: () => runtime.dispose()
   }
 }
 type App = Awaited<ReturnType<typeof boot>>
 
+const full = [0, 1, 2].map((kind) => ({ kind, value: 20_000 }))
 const ride = (uuid: string, color: string, sex: 'M' | 'F', over: Partial<BridgeRide> = {}) =>
   ({
     uuid,
@@ -128,6 +139,11 @@ beforeEach(async () => {
   hook = new Webhook()
   app = await boot(file, hook.layer)
   await app.run(app.store.setWebhook(URL_))
+  // No renames in the queue beside the crosses.
+  const config = await app.run(app.store.getSpeciesConfig)
+  await app.run(
+    app.store.setSpeciesConfig({ ...config, muldo: { ...config.muldo, rename: false } })
+  )
   for (const species of ['muldo', 'dragodinde', 'volkorne'] as const) {
     await app.run(app.startCycle(species))
     await app.run(app.stopCycle(species))
@@ -136,10 +152,230 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.stop()
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 
 const owned = [ride('old-1', 'Doré', 'F'), ride('old-2', 'Indigo', 'M')]
+const FIRST = '🐦 🏆 Nouvelle couleur : **Doré et Indigo** ♀ (génération 2) · 3/120'
+
+describe('a colour born for the first time', () => {
+  const child = ride('kid', 'Doré et Indigo', 'F')
+
+  it('is told once, the child read before the cross is confirmed', async () => {
+    await app.read(owned)
+    await app.read([...owned, child])
+    await app.pass()
+    expect(hook.bodies).toEqual([])
+    await app.cross({ children: ['kid'] })
+    await app.read([...owned, child])
+    await app.pass()
+    expect(hook.bodies).toEqual([FIRST])
+
+    await restart()
+    await app.read([...owned, child])
+    await app.pass()
+    expect(hook.bodies).toEqual([FIRST])
+  })
+
+  it('is told once, the cross confirmed first and the app restarted in between', async () => {
+    await app.read(owned)
+    await app.cross({ children: ['kid'] })
+    await restart()
+    await app.read([...owned, child])
+    await restart()
+    await app.read([...owned, child])
+    await app.pass()
+    await app.pass()
+    expect(hook.bodies).toEqual([FIRST])
+  })
+
+  it('is not told for a mount that was captured, nor for a colour already owned', async () => {
+    await app.read([...owned, ride('wild', 'Pourpre', 'M')])
+    await app.cross({ children: ['kid'] })
+    await app.read([...owned, ride('wild', 'Pourpre', 'M'), ride('kid', 'Doré', 'F')])
+    await app.pass()
+    expect(hook.bodies).toEqual([])
+  })
+
+  it('counts twins of two new colours one after the other', async () => {
+    await app.read(owned)
+    await app.cross({ children: ['kid', 'twin'] })
+    await app.read([...owned, child, ride('twin', 'Pourpre', 'M')])
+    await app.pass()
+    expect(hook.bodies).toEqual([
+      FIRST,
+      '🐦 🏆 Nouvelle couleur : **Pourpre** ♂ (génération 1) · 4/120'
+    ])
+  })
+
+  it('says nothing of the colours owned before this version', async () => {
+    await app.read([...owned, child])
+    await app.cross({ children: ['kid'] })
+    await app.stop()
+    const db = new Database(file)
+    db.exec('ALTER TABLE achievement DROP COLUMN uuid; DROP TABLE discord_outbox')
+    db.close()
+    app = await boot(file, hook.layer)
+    await app.read([...owned, child])
+    await app.pass()
+    expect(hook.bodies).toEqual([])
+  })
+
+  it('is still told when the succès are ticked by hand before the cross is confirmed', async () => {
+    await app.read([...owned, child])
+    await app.run(app.store.setAchievements('muldo', ['Doré', 'Indigo', 'Doré et Indigo']))
+    await app.cross({ children: ['kid'] })
+    await app.read([...owned, child])
+    await app.pass()
+    expect(hook.bodies).toEqual([FIRST])
+  })
+})
+
+describe('a finished round of births', () => {
+  const ready = (sterile: boolean) =>
+    [ride('mum', 'Doré', 'F'), ride('dad', 'Indigo', 'M')].map((r) => ({
+      ...r,
+      level: 100,
+      gauges: sterile ? r.gauges : full,
+      fertile: !sterile
+    }))
+  /** Reads the herd until the run queues its cross, then confirms it with these children. */
+  const breed = async (result: object) => {
+    await app.read(ready(false))
+    await app.run(app.startBreeding('muldo'))
+    later(1000)
+    await app.read(ready(false))
+    const cmds = await app.run(app.store.leaseCommands(10))
+    expect(cmds.map((c) => c.kind)).toEqual(['breed'])
+    later(1000)
+    await app.run(app.store.ackCommand(cmds[0]!.id, 'done', undefined, result))
+    return cmds[0]!.payload
+  }
+  const born = [ride('kid', 'Doré et Indigo', 'F'), ride('twin', 'Doré', 'M')]
+  const rounds = () => hook.bodies.filter((b) => b.includes('🍼'))
+  const ROUND = [
+    '🐦 🍼 Accouplements terminés : 2 naissances, 1 de la couleur visée',
+    '• 1 × Doré et Indigo',
+    '• 1 × Doré'
+  ].join('\n')
+
+  it('is told once, twins counted, even cut just before the run is stored as over', async () => {
+    expect((await breed({ children: ['kid', 'twin'] })).intended).toBe('Doré et Indigo')
+    await app.cross({ children: ['other'] }, 'volkorne') // none of this run's
+    const running = (await app.run(app.breedingStatus('muldo')))!
+    later(1000)
+    await app.read([...ready(true), ...born])
+    expect(await app.run(app.breedingStatus('muldo'))).toMatchObject({ on: false, bred: 1 })
+    await app.pass()
+    await app.run(app.store.setRun('muldo', 'breed', running))
+    await restart()
+    await app.read([...ready(true), ...born])
+    expect(await app.run(app.breedingStatus('muldo'))).toMatchObject({ on: false, bred: 1 })
+    await app.pass()
+    await restart()
+    await app.read([...ready(true), ...born])
+    await app.pass()
+    expect(rounds()).toEqual([ROUND])
+  })
+
+  it('is told when the run halts, a child not read yet included', async () => {
+    const wrong = { children: ['kid'], asked: 'M', makina: { sex: 'M' }, sexes: ['F'] }
+    await breed(wrong)
+    later(1000)
+    await app.read(ready(true))
+    expect((await app.run(app.breedingStatus('muldo')))?.halted).toMatch(/animakina/)
+    await app.pass()
+    expect(rounds()).toEqual([
+      '🐦 🍼 Accouplements terminés : 1 naissance, aucune de la couleur visée\n• 1 × couleur pas encore lue'
+    ])
+  })
+
+  it('says nothing of a run stopped by hand, nor of one without a birth', async () => {
+    await breed({ children: ['kid', 'twin'] })
+    await app.run(app.stopBreeding('muldo'))
+    later(1000)
+    await app.read([...ready(true), ...born])
+    await app.run(app.startBreeding('muldo'))
+    later(1000)
+    await app.read([...ready(true), ...born])
+    expect((await app.run(app.breedingStatus('muldo')))?.on).toBe(false)
+    await app.pass()
+    expect(rounds()).toEqual([])
+  })
+})
+
+describe('the daily recap', () => {
+  const at = (day: number, hour: number, minute = 0) =>
+    vi.setSystemTime(new Date(2026, 11, day, hour, minute))
+  const NOTHING = '☀️ Récap des dernières 24 h : rien de nouveau'
+
+  it('goes at 9:00 local, once a day, whatever restarts', async () => {
+    const spending = join(dir, 'spending.json')
+    const yesterday = new Date(2026, 11, 22, 9, 0).getTime()
+    const spent = [
+      { at: yesterday - 1, kamas: 5_000_000 },
+      { at: yesterday, kamas: 1_200_000 },
+      { at: MORNING, kamas: 34_567 }
+    ]
+    writeFileSync(spending, JSON.stringify({ ledger: { nextId: 4, spent } }))
+    vi.stubEnv('SPENDING_FILE', spending)
+    await app.read(owned)
+    await app.cross({ children: ['kid', 'twin'] })
+    await app.cross({ children: ['third'] })
+    await app.run(
+      app.store.enqueueCommands('volkorne', [{ kind: 'clone', payload: { a: 'c', b: 'd' } }])
+    )
+    const [clone] = await app.run(app.store.leaseCommands(1))
+    await app.run(app.store.ackCommand(clone!.id, 'done', undefined, { listed: ['c'] }))
+    await app.read([...owned, ride('kid', 'Doré et Indigo', 'F'), ride('twin', 'Pourpre', 'M')])
+    const recaps = () => hook.bodies.filter((b) => b.includes('☀️'))
+
+    at(23, 8, 59)
+    await app.pass()
+    expect(recaps()).toEqual([])
+    at(23, 9)
+    await app.pass()
+    const first = [
+      '☀️ Récap des dernières 24 h',
+      '• 3 naissances',
+      '• 1 clonage',
+      '• 2 nouvelles couleurs : 🐦 Doré et Indigo, 🐦 Pourpre',
+      '• 1 234 567 kamas dépensés'
+    ].join('\n')
+    expect(recaps()).toEqual([first])
+    await app.pass()
+    await restart()
+    at(23, 22)
+    await app.pass()
+    expect(recaps()).toEqual([first])
+
+    at(24, 8, 59)
+    await app.pass()
+    expect(recaps()).toEqual([first])
+    at(24, 11)
+    await restart()
+    await app.pass()
+    expect(recaps()).toEqual([first, NOTHING])
+  })
+
+  it('leaves the kamas out when the accounts cannot be read', async () => {
+    await app.cross({ children: ['kid'] })
+    for (const [day, text] of [
+      [23, null],
+      [24, 'not json'],
+      [25, '{}']
+    ] as const) {
+      const spending = join(dir, `spending-${day}.json`)
+      if (text) writeFileSync(spending, text)
+      vi.stubEnv('SPENDING_FILE', spending)
+      at(day, 9)
+      await app.pass()
+    }
+    expect(hook.bodies).toEqual(['☀️ Récap des dernières 24 h\n• 1 naissance', NOTHING, NOTHING])
+  })
+})
+
 describe('what the companion says', () => {
   const TRIP = 'Ravitaillement en carburant en cours'
 
@@ -260,13 +496,14 @@ describe('the sender', () => {
   it('keeps messages until there is a webhook, 24 h at most', async () => {
     await app.run(app.store.setWebhook(''))
     vi.setSystemTime(new Date(2026, 11, 23, 9, 0))
+    await app.pass() // the recap
     await say('vieux')
     later(23 * HOUR)
     await say('récent')
     later(HOUR + 1)
     await app.run(app.store.setWebhook(URL_))
     await app.pass()
-    expect(hook.bodies).toEqual(['ℹ️ récent'])
+    expect(hook.bodies).toEqual(['ℹ️ récent', '☀️ Récap des dernières 24 h : rien de nouveau'])
   })
 
   describe('over a real connection', () => {
@@ -357,4 +594,19 @@ describe('the sender', () => {
     )
     expect(hook.bodies).toEqual(['ℹ️ coupé', 'ℹ️ muet', 'ℹ️ suivant'])
   })
+})
+
+it('covers 9:00 to 9:00 on every day of the year, clock changes included', async () => {
+  const { recapWindow } = await import('../src/News.js')
+  for (let day = 1; day <= 365; day++) {
+    const w = recapWindow(new Date(2026, 0, day, 9, 0).getTime())!
+    const [from, to] = [new Date(w.from), new Date(w.to)]
+    expect([from.getHours(), to.getHours(), to.getDate()]).toEqual([
+      9,
+      9,
+      new Date(2026, 0, day).getDate()
+    ])
+    expect(new Date(2026, 0, day - 1, 9, 0).getTime()).toBe(w.from)
+    expect(recapWindow(new Date(2026, 0, day, 8, 59, 59).getTime())).toBeNull()
+  }
 })

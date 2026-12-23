@@ -74,9 +74,9 @@ export const makeSettings = (sql: SqlClient.SqlClient) => {
         const uid = yield* requireUserId
         const byName = byNameOf(species)
         const valid = [...new Set(colors)].filter((c) => byName.has(c))
-        yield* sql`DELETE FROM achievement WHERE user_id = ${uid} AND species = ${species}`
+        yield* sql`DELETE FROM achievement WHERE user_id = ${uid} AND species = ${species} AND color NOT IN ${sql.in(valid)}`
         for (const c of valid)
-          yield* sql`INSERT INTO achievement (user_id, species, color) VALUES (${uid}, ${species}, ${c})`
+          yield* sql`INSERT OR IGNORE INTO achievement (user_id, species, color) VALUES (${uid}, ${species}, ${c})`
         return valid
       })
     )

@@ -159,6 +159,8 @@ export const migrate = (sql: SqlClient.SqlClient) =>
       yield* sql`INSERT INTO achievement (user_id, species, color) SELECT user_id, 'dragodinde', color FROM achievement_old2`
       yield* sql`DROP TABLE achievement_old2`
     }
+    // The first mount seen of the colour (game uuid): says if it was born here. NULL: from before.
+    if (!achHas.has('uuid')) yield* sql`ALTER TABLE achievement ADD COLUMN uuid TEXT`
 
     // ── Multi-user: every cheptel table carries the owning user (a Better Auth user id). Pre-existing
     //    rows get user_id = NULL (orphans); the seed owner claims them on first login. ──

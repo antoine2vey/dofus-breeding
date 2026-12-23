@@ -140,6 +140,7 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
                     ("DATABASE_FILE".into(), data_dir().join("live.db").display().to_string()),
                     ("BACKUP_DIR".into(), data_dir().join("backups").display().to_string()),
                     ("DD_LIVE_LOG_DIR".into(), log_dir.clone()),
+                    ("SPENDING_FILE".into(), data_dir().join("spending.json").display().to_string()),
                 ],
             }
         })
