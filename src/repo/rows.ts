@@ -111,40 +111,12 @@ export interface DragoPatch {
   readonly grandparents?: ReadonlyArray<string>
 }
 
-/** One mount to bulk-import (decoded from an in-game name, with fertility from the screen). The
- *  species is supplied once to importMounts (import is species-scoped), not per row. */
-export interface ImportRow {
-  readonly name?: string
-  readonly color: string
-  readonly sex: Sex
-  readonly status?: ReproStatus
-  readonly keeper?: boolean
-  readonly grandparents?: ReadonlyArray<string>
-}
-
 export interface SeedInput {
   readonly species?: Species
   readonly color?: string
   readonly sex?: Sex
   readonly status?: ReproStatus
   readonly name?: string
-}
-
-/** Record one breeding: a baby of `color`/`sex` (born to the stable) whose parents are sterilised.
- *  The baby's species is derived from the parents (same-species only). */
-export interface CrossInput {
-  readonly parentAId: number
-  readonly parentBId: number
-  readonly color: string
-  readonly sex: Sex
-  readonly name?: string
-}
-
-/** Record one clonage: two same-generation steriles go in, ONE survives. The survivor (chosen by
- *  the user) is refreshed to fertile keeping its own sex/colour/lineage; the other is consumed. */
-export interface CloneInput {
-  readonly survivorId: number // the mount that comes back (refreshed to fertile)
-  readonly consumedId: number // the mount destroyed by the clonage
 }
 
 export interface CompletedItem {

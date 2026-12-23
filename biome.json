@@ -14,7 +14,6 @@
       "scripts/**",
       "web/src/**",
       "web/vite.config.ts",
-      "!test/fixtures",
       "!packages/bridge",
       "!packages/desktop/src-tauri"
     ]

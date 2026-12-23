@@ -73,7 +73,7 @@ it.effect(
         yield* repo.moveDrago(linked.id, bound.id)
         yield* repo.moveDrago(local.id, bound.id)
         if (unbound) yield* repo.moveDrago(linked.id, unbound.id)
-        yield* repo.moveMany([linked.id], null)
+        yield* repo.moveDrago(linked.id, null)
 
         const queued = (yield* repo.listCommands('pending')).map((c) => JSON.parse(c.payload))
         expect(queued).toContainEqual({ uuid: 'game-uuid', destination: 1, from: 0 })

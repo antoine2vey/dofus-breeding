@@ -129,18 +129,6 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
       yield* sql`UPDATE mount SET game_uuid = ${uuid}, missed = 0, gone = 0, synced_at = ${Date.now()} WHERE id = ${id} AND user_id = ${uid}`
     })
 
-  const unlinkMountUuid = (id: number) =>
-    Effect.gen(function* () {
-      const uid = yield* requireUserId
-      yield* sql`UPDATE mount SET game_uuid = NULL WHERE id = ${id} AND user_id = ${uid}`
-    })
-
-  const setEnclosGameId = (id: number, gameId: string | null) =>
-    Effect.gen(function* () {
-      const uid = yield* requireUserId
-      yield* sql`UPDATE enclos SET game_id = ${gameId} WHERE id = ${id} AND user_id = ${uid}`
-    })
-
   const createEnclosForGameId = (gameId: string) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
@@ -525,8 +513,6 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
     recordLiveEvents,
     liveStateFor,
     linkMountUuid,
-    unlinkMountUuid,
-    setEnclosGameId,
     createEnclosForGameId,
     applyLivePatches,
     trackClones,

@@ -6,13 +6,10 @@ import { Effect, Option } from 'effect'
 import {
   advanceEnclos,
   clamp,
-  DEFAULT_FOCUS,
   type Enclos,
-  emptyFuel,
   FUEL_KEYS,
   FUEL_MAX,
   MAX_DRAGODINDES,
-  MAX_ENCLOS,
   MAX_STABLE,
   type Mount,
   type ReproStatus,
@@ -25,21 +22,17 @@ import {
 import { requireUserId } from '../tenant.js'
 import type { Queue } from './queue.js'
 import {
-  type CloneInput,
   type CompletedItem,
-  type CrossInput,
   changed,
   type DragoPatch,
   type DragoRow,
   type EnclosPatch,
   type EnclosRow,
   fuelFromRow,
-  type ImportRow,
   mountFromRow,
   type SeedInput,
   type SweepGroup,
   sanitizeFocus,
-  statusFromRow,
   TICK_MS,
   withDoneState
 } from './rows.js'
@@ -190,14 +183,6 @@ export const makeHerd = (
   /** The mounts still in the game: every planner reads these, never the ones marked gone. */
   const herd = Effect.map(allMounts, (ms) => ms.filter((m) => !m.gone))
 
-  const countEnclos = Effect.gen(function* () {
-    const uid = yield* requireUserId
-    const rows = yield* sql<{
-      n: number
-    }>`SELECT COUNT(*) AS n FROM enclos WHERE user_id = ${uid}`
-    return rows[0]?.n ?? 0
-  })
-
   const countDragos = (enclosId: number) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
@@ -215,32 +200,14 @@ export const makeHerd = (
     return rows[0]?.n ?? 0
   })
 
+  /** The first enclos of a user who has none (`all` makes it). */
   const createEnclos = Effect.gen(function* () {
     const uid = yield* requireUserId
-    if ((yield* countEnclos) >= MAX_ENCLOS) return Option.none<Enclos>()
     const rows = yield* sql<{ id: number }>`
       INSERT INTO enclos (name, user_id, ticked_at) VALUES (${'Enclosure'}, ${uid}, ${Date.now()}) RETURNING id
     `
-    const id = rows[0].id
-    yield* sql`UPDATE enclos SET name = ${`Enclosure ${id}`} WHERE id = ${id}`
-    return Option.some<Enclos>({
-      id,
-      name: `Enclosure ${id}`,
-      fuel: emptyFuel(),
-      focus: DEFAULT_FOCUS,
-      mounts: [] // starts empty
-    })
+    yield* sql`UPDATE enclos SET name = ${`Enclosure ${rows[0].id}`} WHERE id = ${rows[0].id}`
   })
-
-  const removeEnclos = (id: number) =>
-    Effect.gen(function* () {
-      const uid = yield* requireUserId
-      if ((yield* countEnclos) <= 1) return false
-      // Mounts inside go back to the stable (not destroyed) — they're your collection.
-      yield* sql`UPDATE mount SET enclos_id = NULL WHERE enclos_id = ${id} AND user_id = ${uid}`
-      yield* sql`DELETE FROM enclos WHERE id = ${id} AND user_id = ${uid}`
-      return true
-    })
 
   const patchEnclos = (id: number, body: EnclosPatch) =>
     Effect.gen(function* () {
@@ -329,138 +296,11 @@ export const makeHerd = (
       return Option.some(created)
     })
 
-  /** Record a real breeding: baby born into the stable; both parents become sterile AND are
-   * auto-evicted from any enclos back to the stable. Same-species only. */
-  const recordCross = (input: CrossInput) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        const uid = yield* requireUserId
-        const parents = yield* sql<DragoRow>`
-          SELECT * FROM mount WHERE id IN (${input.parentAId}, ${input.parentBId}) AND user_id = ${uid}
-        `
-        const a = parents.find((p) => p.id === input.parentAId)
-        const b = parents.find((p) => p.id === input.parentBId)
-        if (!a || !b) return Option.none<Mount>()
-        // Only FÉCONDE mounts can breed; refuse anything else. Keepers are trophies — never breed.
-        if (statusFromRow(a) !== 'feconde' || statusFromRow(b) !== 'feconde')
-          return Option.none<Mount>()
-        if (a.keeper === 1 || b.keeper === 1) return Option.none<Mount>()
-        // Same-species only — you cannot cross a dragodinde with a muldo/volkorne.
-        const species = normalizeSpecies(a.species)
-        if (species !== normalizeSpecies(b.species)) return Option.none<Mount>()
-        if ((yield* countStable) >= MAX_STABLE) return Option.none<Mount>()
-        const baby = yield* insertDrago({
-          species,
-          name: input.name, // auto-named from colour + sex + grandparents (parents' colours)
-          color: input.color,
-          sex: input.sex,
-          status: 'fertile', // a newborn isn't féconde yet — its gauges must be raised first
-          parentA: input.parentAId,
-          parentB: input.parentBId,
-          grandparents: [a.color, b.color].filter((c) => !!c)
-        })
-        yield* sql`UPDATE mount SET status = 'sterile', fertile = 0, enclos_id = NULL
-                   WHERE id IN (${input.parentAId}, ${input.parentBId}) AND user_id = ${uid}`
-        return Option.some(baby)
-      })
-    )
-
-  /** Record a clonage: two same-generation steriles go in, ONE survives. Same-species only. */
-  const recordClone = (input: CloneInput) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        if (input.survivorId === input.consumedId) return Option.none<Mount>()
-        const uid = yield* requireUserId
-        const rows = yield* sql<DragoRow>`
-          SELECT * FROM mount WHERE id IN (${input.survivorId}, ${input.consumedId}) AND user_id = ${uid}
-        `
-        const survivor = rows.find((p) => p.id === input.survivorId)
-        const consumed = rows.find((p) => p.id === input.consumedId)
-        if (!survivor || !consumed) return Option.none<Mount>()
-        // Both must be STÉRILE, never keepers, SAME species, and of the SAME generation.
-        if (statusFromRow(survivor) !== 'sterile' || statusFromRow(consumed) !== 'sterile')
-          return Option.none<Mount>()
-        if (survivor.keeper === 1 || consumed.keeper === 1) return Option.none<Mount>()
-        const species = normalizeSpecies(survivor.species)
-        if (species !== normalizeSpecies(consumed.species)) return Option.none<Mount>()
-        const byName = byNameOf(species)
-        const genOf = (c: string | null) => (c ? (byName.get(c)?.gen ?? 0) : 0)
-        const gen = genOf(survivor.color)
-        if (gen === 0 || gen !== genOf(consumed.color)) return Option.none<Mount>()
-        // Consume the other; refresh the survivor in place (fertile again, gauges to 0).
-        yield* sql`DELETE FROM mount WHERE id = ${input.consumedId} AND user_id = ${uid}`
-        yield* sql`
-          UPDATE mount
-          SET status = 'fertile', fertile = 1, notified = 0,
-              stat_endurance = 0, stat_maturite = 0, stat_amour = 0, stat_serenity = 0
-          WHERE id = ${input.survivorId} AND user_id = ${uid}
-        `
-        const after =
-          yield* sql<DragoRow>`SELECT * FROM mount WHERE id = ${input.survivorId} AND user_id = ${uid}`
-        return Option.some(mountFromRow(after[0]))
-      })
-    )
-
-  /** Bulk-insert mounts of ONE species (import is species-scoped). enclosId null → straight into
-   * the stable; a valid enclos id fills that enclos to its 10-cap then spills into the stable. */
-  const importMounts = (
-    mounts: ReadonlyArray<ImportRow>,
-    enclosId: number | null,
-    species: Species
-  ) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        const uid = yield* requireUserId
-        let target = enclosId
-        if (target !== null) {
-          const exists = yield* sql<{
-            id: number
-          }>`SELECT id FROM enclos WHERE id = ${target} AND user_id = ${uid}`
-          if (!exists[0]) target = null // unknown/foreign enclos → fall back to the stable
-        }
-        let inEnclos = target !== null ? yield* countDragos(target) : 0
-        let inStable = yield* countStable
-        const created: Mount[] = []
-        let toEnclos = 0
-        let skipped = 0
-        for (const r of mounts) {
-          let place: number | null
-          if (target !== null && inEnclos < MAX_DRAGODINDES) {
-            place = target
-            inEnclos++
-            toEnclos++
-          } else if (inStable < MAX_STABLE) {
-            place = null
-            inStable++
-          } else {
-            skipped++
-            continue
-          }
-          const d = yield* insertDrago({
-            species,
-            enclosId: place,
-            name: r.name, // undefined (e.g. AI-recorded capture) -> convention name
-            color: r.color,
-            sex: r.sex,
-            status: r.status,
-            keeper: r.keeper,
-            grandparents: r.grandparents
-          })
-          created.push(d)
-        }
-        return { created, skipped, toEnclos }
-      })
-    )
-
-  /** Move a mount to an enclos (validated against its 10-cap) or back to the stable (enclosId
-   * null). Returns None if the mount/enclos is missing or the target enclos is full. */
-  /** A move made in the app on a game-linked mount becomes a game move for the companion: étable =
-   *  destination 0, a bound enclos = its game index. Unbound enclos or unlinked mounts stay
-   *  app-only. Only `moveDrago`/`moveMany` call this — reconcile writes locations directly, so a
-   *  move the game reported never echoes back as a command. */
   /** App moves → game moves, for linked mounts. `from` is the enclos each mount left (null =
    *  étable); it rides along as the game paddock (0 = étable) so the companion can open that
-   *  paddock to find a mount it cannot see. Unbound enclos on either side: app-only. */
+   *  paddock to find a mount it cannot see. Unbound enclos on either side, or an unlinked mount:
+   *  app-only. Only `moveDrago` calls this — reconcile writes locations directly, so a move the
+   *  game reported never echoes back as a command. */
   const queueGameMoves = (
     moves: ReadonlyArray<{ readonly id: number; readonly from: number | null }>,
     enclosId: number | null
@@ -493,6 +333,8 @@ export const makeHerd = (
       }
     })
 
+  /** Move a mount to an enclos (validated against its 10-cap) or back to the stable (enclosId
+   * null). Returns None if the mount/enclos is missing or the target enclos is full. */
   const moveDrago = (id: number, enclosId: number | null) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -515,17 +357,6 @@ export const makeHerd = (
         return Option.some(mountFromRow(after[0]))
       })
     )
-
-  const removeDrago = (id: number) =>
-    Effect.gen(function* () {
-      const uid = yield* requireUserId
-      const rows = yield* sql<{
-        id: number
-      }>`SELECT id FROM mount WHERE id = ${id} AND user_id = ${uid}`
-      if (!rows[0]) return false
-      yield* sql`DELETE FROM mount WHERE id = ${id} AND user_id = ${uid}`
-      return true
-    })
 
   const patchDrago = (id: number, body: DragoPatch) =>
     Effect.gen(function* () {
@@ -587,73 +418,6 @@ export const makeHerd = (
         ])
       return Option.some(next)
     })
-
-  /** Move many mounts to an enclos (filling to its 10-cap in the given order) or to the stable. */
-  const moveMany = (ids: ReadonlyArray<number>, enclosId: number | null) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        const uid = yield* requireUserId
-        const movedIds: number[] = []
-        const moves: Array<{ id: number; from: number | null }> = []
-        let skipped = 0
-        if (enclosId === null) {
-          for (const id of ids) {
-            const cur = yield* sql<{
-              id: number
-              enclos_id: number | null
-            }>`SELECT id, enclos_id FROM mount WHERE id = ${id} AND user_id = ${uid}`
-            if (!cur[0]) continue
-            yield* sql`UPDATE mount SET enclos_id = NULL WHERE id = ${id} AND user_id = ${uid}`
-            movedIds.push(id)
-            if (cur[0].enclos_id !== null) moves.push({ id, from: cur[0].enclos_id })
-          }
-          yield* queueGameMoves(moves, null)
-          return { movedIds, skipped }
-        }
-        const exists = yield* sql<{
-          id: number
-        }>`SELECT id FROM enclos WHERE id = ${enclosId} AND user_id = ${uid}`
-        if (!exists[0]) return { movedIds, skipped: ids.length }
-        let count = yield* countDragos(enclosId)
-        for (const id of ids) {
-          const cur = yield* sql<{
-            enclos_id: number | null
-          }>`SELECT enclos_id FROM mount WHERE id = ${id} AND user_id = ${uid}`
-          if (!cur[0]) continue // gone or not yours
-          if (cur[0].enclos_id === enclosId) continue // already there — no-op
-          if (count >= MAX_DRAGODINDES) {
-            skipped++
-            continue
-          }
-          yield* sql`UPDATE mount SET enclos_id = ${enclosId} WHERE id = ${id} AND user_id = ${uid}`
-          count++
-          movedIds.push(id)
-          moves.push({ id, from: cur[0].enclos_id ?? null })
-        }
-        yield* queueGameMoves(moves, enclosId)
-        return { movedIds, skipped }
-      })
-    )
-
-  /** Apply one patch (status / keeper / …) to many mounts; returns how many were updated. */
-  const patchMany = (ids: ReadonlyArray<number>, patch: DragoPatch) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        let n = 0
-        for (const id of ids) if (Option.isSome(yield* patchDrago(id, patch))) n++
-        return n
-      })
-    )
-
-  /** Delete many mounts; returns how many were removed. */
-  const removeMany = (ids: ReadonlyArray<number>) =>
-    sql.withTransaction(
-      Effect.gen(function* () {
-        let n = 0
-        for (const id of ids) if (yield* removeDrago(id)) n++
-        return n
-      })
-    )
 
   /** The notification sweep (system actor): advance every enclos by the elapsed ticks, PERSIST the
    *  change + bump ticked_at, and collect the rising-edge completions grouped by owning user. */
@@ -720,19 +484,10 @@ export const makeHerd = (
     stable,
     allMounts,
     herd,
-    createEnclos,
-    removeEnclos,
     patchEnclos,
     addDrago,
-    recordCross,
-    recordClone,
-    importMounts,
     moveDrago,
-    removeDrago,
     patchDrago,
-    moveMany,
-    patchMany,
-    removeMany,
     sweep,
     levels
   }

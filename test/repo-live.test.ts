@@ -275,9 +275,14 @@ it.effect('a newborn the game reports adopts the birth recorded in the app, line
       const mum = Option.getOrThrow(
         yield* repo.addDrago({ color: 'Indigo', sex: 'F', status: 'feconde' })
       )
-      const recorded = Option.getOrThrow(
-        yield* repo.recordCross({ parentAId: dad.id, parentBId: mum.id, color: 'Indigo', sex: 'M' })
-      )
+      const recorded = yield* repo.insertDrago({
+        species: 'dragodinde',
+        color: 'Indigo',
+        sex: 'M',
+        parentA: dad.id,
+        parentB: mum.id,
+        grandparents: ['Pourpre', 'Indigo']
+      })
       const before = (yield* repo.allMounts).length
       const res = yield* repo.applyLivePatches('dragodinde', [
         {

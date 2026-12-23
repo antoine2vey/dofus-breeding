@@ -8,55 +8,45 @@ Read §1–§2 before writing anything, then §3 onward for state.
 
 ## 1. What this is (be straight about it)
 
-Three calls are enough to let the engine rename a mount, move it between the stable and an enclosure,
-and tick a gauge — by invoking the client's own methods, never by emulating packets and never through
-a second session.
+The app raises, breeds and clones mounts by itself. It reads the herd in the running client, decides
+the next step, and carries it out by invoking the client's own methods — never by emulating packets
+and never through a second session.
 
 The risk worth stating: Dofus is shared, its breeding feeds a player economy, and reaching into a live
 client carries real account risk.
 
-What it does not do: **move, fight, follow a routine.** Only menu-level actions, at human pace, and
-only when the engine decides. The app does not play.
+What it does in the game: moves between the stable and the enclos, bars, renames, crosses, clonings,
+refuels, and, when switched on, supply trips to the auction house and the workshop (it travels for
+those, and spends kamas within the limits set). What it does not do: **fight, capture, follow a
+routine.** Nothing happens unless the engine decided it.
 
-Two layers, and it is fair to treat them separately:
-
-| layer | what it is | who carries it out |
-|---|---|---|
-| **manual loop** (works today) | planner says "rename this to `x`", "move this into enclosure 2", "feed Love" | the player |
-| **calls layer** (proven, deferrable) | the same steps invoked through the client's methods | code |
-
-With the calls layer the app carries out those three steps itself; without it, it is still a complete
-assistant that tells you what to click. Say that much and no more.
+Nobody acts in the game by hand, not even to test (§8): a step that needs a click is a step to
+automate.
 
 Naming for the pieces, as a convention only:
 
-- **companion** — the local helper process.
-- **bridge / module** — the in-process DLL and its local RPC door.
+- **companion** — the local helper process (`packages/live`).
+- **bridge / module** — the in-process DLL and its local RPC door (`packages/bridge`).
 - **call** — invoking one of the client's own methods.
-- **relay** — the packet-level fallback.
-
-Until the calls layer is hooked in, describe the project as *"a breeding planner with a local bridge
-that reads state; the actions themselves are clicks the player still makes."*
+- **engine** — the backend that stores the reads and decides (`src/`).
 
 ---
 
 ## 2. What is already true (so nobody oversells or undersells)
 
-Built and tested: the planner, the reconciliation from live state, the HTTP backend, the UI, a
-protocol package that decodes the game's own messages, and a companion that drives the game through the bridge
-(the replay/proxy transport was removed 2026-12-15).
+Built, tested and running against the game since 2026-12-22 as the desktop app: the planner, the
+reconciliation from live state, the engine, the page, and the companion that drives the game through
+the bridge.
 
-Proven by hand against the client (not yet wired into the app):
+Wired through the bridge, each verified in the client's own lists before the next: reads (herd,
+enclos, bars, fuel), moves, bars, renames, crosses in the mating tab (Animakina, Optimakina),
+clonings, refuels, the keep-alive, restocking. `HANDOFF_NATIVE.md` §4b onward has each of them.
 
-- moving a mount: `ffy.bdva [rideId, paddockId]` in, `ffy.bdva [rideId, 0]` back out;
-- renaming a mount: `RideRenameUi Init <name>` then `Validate`, on the open dialog.
+Gone: the manual UI and the packet transport (2026-12-15), then the packet decoders, their captures
+and the relay scripts (2026-12-23). `@dd/protocol` now only holds the game's colour ids.
 
-Wired (read-only, 2026-12-14): the companion reads the herd and the open enclosure from the bridge
-(`dd-live --bridge`) and the app ingests it (`POST /api/live/bridge`): mounts, stérile flag, gauges,
-location, enclos tabs, fuel and checked bars. Details in `HANDOFF_NATIVE.md` §4b.
-
-Not done: nothing in the app *calls* the client; the rename dialog has to be opened by a person;
-gauges/feeding have no call yet; the planner's checklist is functional but terse.
+§4 to §6 and §9 below were written on 2026-12-14, before the calls were wired. They are kept for the
+facts in them, not as a plan.
 
 ---
 
@@ -145,7 +135,7 @@ This is the part that matters even if the calls layer is never used, and it is a
    status). A sterile mount holds 20 000 gauges forever, so any gauge-derived promotion is a bug:
    find every such place and make the flag authoritative. Cover it with a test that a flagged mount
    with full gauges stays sterile through a tick and a projection.
-2. **[started]** `expectations.ts` has `ChecklistStep`/`ChecklistGroup` and `feedPlan` (a pen's
+2. **[removed 2026-12-23 with `expectations.ts`]** `expectations.ts` has `ChecklistStep`/`ChecklistGroup` and `feedPlan` (a pen's
    neediest stats, two checked at a time, fuel needed = largest deficit); `expectationsFor` does not
    build the groups yet and the UI is untouched. Also fixed: `KIND_OF` had endurance on bar 2 —
    checkers now read bar kinds from the calibration. **[obsolete: the Assistant tab was removed 2026-12-15, everything is automated]** Sharpen the "to do in game" list (fed by

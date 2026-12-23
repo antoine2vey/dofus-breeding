@@ -1,7 +1,7 @@
 // Live reconciliation: observations from the game → patches for the app. Pure (no IO, no Effect), so
 // the whole "game is truth for facts, app is truth for intent" contract is unit-testable.
 //
-// Rules enforced here (see LIVE_SYNC_PLAN_V2 §2):
+// Rules enforced here:
 //  - Identity is the game UUID only. A name is never used to merge two rows (duplicates exist).
 //  - Observed facts overwrite: name, sex, colour, grandparents, level, xp, stats, status, existence.
 //  - App-only intent is preserved: keeper, plan, settings, parent ids, aliases.

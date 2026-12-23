@@ -117,7 +117,7 @@ src/                 the engine
   LiveFeed.ts        what the page shows; Bus.ts tells it when to look again
   Alerts.ts, Backup.ts, Discord.ts, Http.ts
 packages/core/       the rules, pure: planning, odds, waves, reconciling (tested on their own)
-packages/protocol/   game identifiers and frames
+packages/protocol/   the game's colour ids
 packages/live/       the companion: reads the game and carries out the queue
 packages/bridge/     Rust: the DLL inside the game, its injector, a command-line host
 packages/desktop/    Rust + Tauri: window, tray, supervision, injection

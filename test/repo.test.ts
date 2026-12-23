@@ -64,11 +64,10 @@ it.effect("isolation: each user sees only their own cheptel and cannot touch ano
       })
     )
 
-    // User A cannot read, mutate, move, or delete user B's mount.
+    // User A cannot mutate or move user B's mount.
     yield* withUser(
       'user-A',
       Effect.gen(function* () {
-        expect(yield* repo.removeDrago(bMountId)).toBe(false)
         expect(Option.isNone(yield* repo.patchDrago(bMountId, { keeper: true }))).toBe(true)
         expect(Option.isNone(yield* repo.moveDrago(bMountId, a.enclosId))).toBe(true)
       })
@@ -123,15 +122,13 @@ it.effect('an enclos holds at most MAX mounts (the 11th move is refused)', () =>
   )
 )
 
-it.effect('new mounts land in the stable; can be removed', () =>
+it.effect('new mounts land in the stable', () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
-      const d = Option.getOrThrow(yield* repo.addDrago())
+      Option.getOrThrow(yield* repo.addDrago())
       expect((yield* repo.stable).length).toBe(1)
       expect((yield* repo.all)[0].mounts.length).toBe(0) // not in any enclos
-      expect(yield* repo.removeDrago(d.id)).toBe(true)
-      expect((yield* repo.stable).length).toBe(0)
     })
   )
 )
@@ -145,20 +142,6 @@ it.effect("registering a coloured mount auto-marks its succès (idempotent; '' i
       yield* repo.addDrago({ color: 'Pourpre', sex: 'M' }) // same colour again
       yield* repo.addDrago() // uncoloured -> no achievement
       expect(yield* repo.getAchievements('dragodinde')).toEqual(['Pourpre']) // idempotent, no junk
-    })
-  )
-)
-
-it.effect('removing an enclos returns its mounts to the stable (not deleted)', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const first = (yield* repo.all)[0].id
-      const e2 = Option.getOrThrow(yield* repo.createEnclos)
-      yield* addInEnclos(e2.id)
-      expect(yield* repo.removeEnclos(e2.id)).toBe(true)
-      expect((yield* repo.stable).length).toBe(1) // mount survived, back in the stable
-      expect((yield* repo.all).some((e) => e.id === first)).toBe(true)
     })
   )
 )
@@ -254,83 +237,6 @@ it.effect('changing enclos focus re-arms a dragodinde that no longer qualifies',
       yield* repo.patchEnclos(e.id, { focus: ['amour', 'maturite'] })
       const after = (yield* repo.all)[0].mounts[0]
       expect(after.notified).toBe(false)
-    })
-  )
-)
-
-it.effect(
-  'clonage: the chosen survivor is refreshed to fertile (gauges reset), the other consumed',
-  () =>
-    provide(
-      Effect.gen(function* () {
-        const repo = yield* Repo
-        // Two same-generation steriles of DIFFERENT colours (Amande + Dorée are both gen 1).
-        const { created } = yield* repo.importMounts(
-          [
-            { color: 'Amande', sex: 'M', status: 'sterile' },
-            { color: 'Dorée', sex: 'F', status: 'sterile' }
-          ],
-          null,
-          'dragodinde'
-        )
-        const [survivor, consumed] = created
-        // Dirty the survivor's gauges so we can prove the reset.
-        yield* repo.patchDrago(survivor.id, { stats: { amour: 12345, endurance: 6789 } })
-
-        const out = Option.getOrThrow(
-          yield* repo.recordClone({ survivorId: survivor.id, consumedId: consumed.id })
-        )
-        expect(out.id).toBe(survivor.id) // the survivor is the existing animal, not a new one
-        expect(out.status).toBe('fertile') // refreshed
-        expect(out.color).toBe('Amande') // keeps its own colour…
-        expect(out.sex).toBe('M') // …and sex…
-        expect(out.stats).toEqual({ endurance: 0, maturite: 0, amour: 0, serenity: 0 }) // …gauges reset
-
-        const stable = yield* repo.stable
-        expect(stable.length).toBe(1) // net -1: the consumed mount is gone
-        expect(stable.some((d) => d.id === consumed.id)).toBe(false)
-      })
-    )
-)
-
-it.effect('clonage refuses a different-generation pair (and leaves both intact)', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const { created } = yield* repo.importMounts(
-        [
-          { color: 'Amande', sex: 'M', status: 'sterile' }, // gen 1
-          { color: 'Ebène', sex: 'F', status: 'sterile' } // gen 3
-        ],
-        null,
-        'dragodinde'
-      )
-      const [a, b] = created
-      expect(Option.isNone(yield* repo.recordClone({ survivorId: a.id, consumedId: b.id }))).toBe(
-        true
-      )
-      expect((yield* repo.stable).length).toBe(2) // both still there
-    })
-  )
-)
-
-it.effect('clonage refuses when a mount is not sterile', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const { created } = yield* repo.importMounts(
-        [
-          { color: 'Amande', sex: 'M', status: 'sterile' },
-          { color: 'Dorée', sex: 'F', status: 'fertile' } // not sterile
-        ],
-        null,
-        'dragodinde'
-      )
-      const [a, b] = created
-      expect(Option.isNone(yield* repo.recordClone({ survivorId: a.id, consumedId: b.id }))).toBe(
-        true
-      )
-      expect((yield* repo.stable).length).toBe(2)
     })
   )
 )

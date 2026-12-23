@@ -1,5 +1,5 @@
-// Colour id → name, per species. The ids are `RidesData.id`, the same id space as protocol field 11
-// and the bridge's ride colour id. Source: the client's own data, not a guess:
+// Colour id → name, per species. The ids are `RidesData.id`, the same id space as the bridge's ride
+// colour id. Source: the client's own data, not a guess:
 // `StreamingAssets/Content/Data/data_assets_ridesdataroot.asset.bundle` (308 RidesData records:
 // id, name i18n id, …) joined with `Content/I18n/fr.bin` (read 2026-12-17, client Unity 6000.3.16f1).
 // The 16 dragodinde ids verified earlier against live captures all agree with it.

@@ -35,12 +35,13 @@ reads state and calls a few client methods, nothing more.
 | | A — packet relay | B — native module |
 |---|---|---|
 | What | WinDivert/pydivert retargets the game socket to a local listener, relays bytes, writes crafted frames | Rust DLL injected into the client, exposes JSON-RPC on `127.0.0.1:47777` |
-| State | **paused** (kept, works, fragile) | **active**, preferred |
+| State | **removed** (2026-12-23) | **active**, the only one |
 | Proven | 6 crafted moves accepted, then an in/out demo | transfer call accepted, entry registered server-side |
 | Weakness | dies with the client, revives need a relog, eats packets when it dies | needs re-inject after every client launch |
 
-Relay code is in `scripts/live-re/proxy.py` + `run-proxy.ps1`. The client's login server changes on
-every connection (plain IPs, no hostname), which is why a hosts entry never worked.
+The relay code (`scripts/live-re`) was removed on 2026-12-23; it is in the git history before that
+date. The client's login server changes on every connection (plain IPs, no hostname), which is why a
+hosts entry never worked.
 
 The native module lives in this repo as `@dd/bridge`, at `packages/bridge` (Rust, `host/` + `plugin/`).
 
@@ -613,6 +614,13 @@ Then the web app became one page: the live feed, the herd table folded below it 
 and the succès in a popup (🏆 in the header). Enclos, Étable, Planificateur, Probabilités, Nommage
 and the LiveBar pill are gone. The header's settings button for the agent token is « 🔌 Agent ».
 
+2026-12-23, what that had left behind: the store methods of those routes (`recordCross`,
+`recordClone`, `importMounts`, `removeDrago`, `removeEnclos`, `moveMany`, `patchMany`, `removeMany`,
+`unlinkMountUuid`, `setEnclosGameId`), core `expectations.ts` and `sim.ts` (`scripts/herd-sim.ts`
+plays the real herd instead), and the plans of the read-only design (`LIVE_SYNC_*`,
+`LIVE_CAPTURE_TODO`, `MULTISPECIES_PLAN`). `addDrago` and `linkMountUuid` stay: the tests seed with
+them.
+
 ### 4n. Purchase planner (2026-12-16)
 
 `packages/core/src/purchase.ts` (`purchasePlan`), `GET /api/purchase`, header 🛒 Acheter popup.
@@ -687,12 +695,12 @@ Tested against a small fake game only (`test/fake-game.ts`), not yet live.
 
 ## 5. What the app already does (do not re-derive)
 
-- `packages/protocol` — framing, wire, envelope, structural fingerprints, decoders for snapshot /
-  tick / fuel / enclos grid / move; encoders for rename, bar check/uncheck, mount move
-  (in and out), enclos roster. 36 fixture tests, all byte-equal to real captures.
+- `packages/protocol` — the colour ids of every species. Its framing, decoders and encoders, their
+  fixtures and the raw captures were removed on 2026-12-23 (nothing had used them since the packet
+  transport went); §6 keeps what they taught.
 - `packages/core` — `reconcile` (game is truth for facts, engine keeps intent, flag-based status,
-  succès auto-unlock, parent inference on births, gone-after-2-snapshots) and `expectations`
-  (completion predicates, TTL, destructive flags). 22 tests.
+  succès auto-unlock, parent inference on births, gone-after-2-snapshots). `expectations` (the
+  manual checklist) was removed on 2026-12-23.
 - Backend — `mount.game_uuid`, `enclos.game_id`, hashed agent token, observation ingest with
   bridge ingest, reconciliation, command queue, live status. Web — live pill, live feed page,
   read-only Enclos/Étable (only the keeper flag is editable), naming, settings.
@@ -727,7 +735,7 @@ Tested against a small fake game only (`test/fake-game.ts`), not yet live.
    in the app (the XP bar is shown now), and buy/craft alerts when a tier runs short.
 2. **Status semantics**: done — the flag is authoritative end to end (`test/sterile.test.ts`).
 3. **Breeding / births** arrive as new rides in the read (parents included); nothing to call.
-4. Keep the relay in working order as the fallback (it dies with the client).
+4. ~~Keep the relay in working order as the fallback~~ — removed 2026-12-23.
 
 ## 8. Open questions
 

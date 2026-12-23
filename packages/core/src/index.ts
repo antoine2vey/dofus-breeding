@@ -1,4 +1,4 @@
-// @dd/core — shared pure breeding engine (data + odds + sim + naming + recommender).
+// @dd/core — shared pure breeding engine (data + odds + naming + recommender).
 // Imported by both the Effect backend and the React frontend.
 
 export * from './arbiter.js'
@@ -9,7 +9,6 @@ export * from './cheptel.js'
 export * from './cloning.js'
 export * from './colors.js'
 export * from './cycle.js'
-export * from './expectations.js'
 export * from './extraction.js'
 export * from './fuel-catalogue.js'
 export * from './live.js'
@@ -24,6 +23,5 @@ export * from './purge.js'
 export * from './recommend.js'
 export * from './refuel.js'
 export * from './sex.js'
-export * from './sim.js'
 export * from './species.js'
 export * from './spending.js'

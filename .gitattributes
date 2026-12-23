@@ -1,2 +1,0 @@
-# Captured fixtures are raw bytes: never convert line endings.
-test/fixtures/** -text
