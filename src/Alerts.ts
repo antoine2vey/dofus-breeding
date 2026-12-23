@@ -1,6 +1,6 @@
 // What is wrong right now, for the app's first screen and for Discord: the game lost, the autopilot
 // stopped on a problem, actions that keep failing, and what the companion reports by itself (extracts
-// missing, the keep-alive unavailable). Each problem is sent to Discord once when it shows up.
+// missing, the keep-alive unavailable, purchases). Each problem is sent to Discord once when it shows up.
 
 import { SPECIES, SPECIES_LIST, type Species } from '@dd/core'
 import { Duration, Effect, Layer, Schedule } from 'effect'
@@ -25,15 +25,25 @@ const EVERY_MS = 30_000
 
 const startedAt = Date.now()
 /** What the companion said, by user, until it says it is over. */
-const notices = new Map<string, Map<string, string>>()
+interface Notice extends Pick<Problem, 'level' | 'text'> {
+  readonly at: number
+}
+const notices = new Map<string, Map<string, Notice>>()
+
+/** The companion is away buying fuel: the breeding window is closed, so nothing is read. */
+const TRIP = 'supply-trip'
+/** Longer than any trip: past this, one still said to be under way hides nothing. */
+const TRIP_MAX_MS = 45 * 60_000
+export const readsPaused = (trip: { readonly at: number } | undefined, now: number): boolean =>
+  trip !== undefined && now - trip.at < TRIP_MAX_MS
 
 /** `text` null: over. */
-export const setNotice = (key: string, text: string | null) =>
+export const setNotice = (key: string, text: string | null, level: Problem['level'] = 'problem') =>
   Effect.gen(function* () {
     const uid = yield* requireUserId
-    const mine = notices.get(uid) ?? new Map<string, string>()
+    const mine = notices.get(uid) ?? new Map<string, Notice>()
     notices.set(uid, mine)
-    if (text) mine.set(key, text)
+    if (text) mine.set(key, { text, level, at: Date.now() })
     else mine.delete(key)
   })
 
@@ -44,7 +54,7 @@ export const problemsOf = (species: Species) =>
     const out: Problem[] = []
     if (cycle?.on) {
       const silent = Date.now() - Math.max(lastReadAt(uid, species) ?? startedAt, startedAt)
-      if (silent > SILENT_MS)
+      if (silent > SILENT_MS && !readsPaused(notices.get(uid)?.get(TRIP), Date.now()))
         out.push({
           key: 'game',
           level: 'problem',
@@ -70,7 +80,7 @@ export const problemsOf = (species: Species) =>
         level: 'info',
         text: `Pilote auto ${cycle.message}`
       })
-    for (const [key, text] of notices.get(uid) ?? []) out.push({ key, level: 'problem', text })
+    for (const [key, { level, text }] of notices.get(uid) ?? []) out.push({ key, level, text })
     return out
   })
 

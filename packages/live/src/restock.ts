@@ -1,0 +1,255 @@
+// When the supply trip runs, for how much fuel, and where its accounts are kept.
+
+import { readFile, rename, writeFile } from 'node:fs/promises'
+import {
+  type BarNeed,
+  type BridgeOpenPaddock,
+  type Extract,
+  FUEL_STEPS,
+  FUELS,
+  type FuelStep,
+  isLot,
+  isPrice,
+  type Purchase,
+  planRefuel,
+  resume,
+  stockNeed
+} from '@dd/core'
+import {
+  EMPTY_SUPPLY,
+  recover,
+  type SupplyDeps,
+  type SupplyOutcome,
+  type SupplyState,
+  supply,
+  supplyText
+} from './supply.js'
+
+/** Each trip stops every enclos for minutes: bring back enough for this long. */
+export const RESTOCK_HOURS = 12
+
+type Json = Record<string, unknown>
+const isObject = (x: unknown): x is Json => typeof x === 'object' && x !== null && !Array.isArray(x)
+const isCount = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
+const isTime = (x: unknown) => isCount(x)
+const isPending = (x: unknown) =>
+  isObject(x) &&
+  isCount(x.id) &&
+  isCount(x.itemId) &&
+  isLot(x.lot as number) &&
+  isPrice(x.price as number) &&
+  isTime(x.at) &&
+  isCount(x.kamas)
+const isLedgerState = (x: unknown) => {
+  if (!isObject(x)) return false
+  if (x.kind === 'open') return true
+  if (x.kind === 'pending') return isPending(x.purchase)
+  return (
+    x.kind === 'halted' &&
+    isObject(x.halt) &&
+    x.halt.reason === 'kamas-mismatch' &&
+    isPending(x.halt.purchase) &&
+    isCount(x.halt.kamasAfter) &&
+    isTime(x.halt.at)
+  )
+}
+
+/** Throws on anything unexpected: accounts we cannot read must stop the purchases, not reset them. */
+export const parseSupply = (text: string): SupplyState => {
+  const x: unknown = JSON.parse(text)
+  const ledger = isObject(x) ? x.ledger : undefined
+  const away = isObject(x) ? x.away : undefined
+  const ok =
+    isObject(x) &&
+    isCount(x.heldBefore) &&
+    isObject(ledger) &&
+    isCount(ledger.nextId) &&
+    Array.isArray(ledger.spent) &&
+    ledger.spent.every((s) => isObject(s) && isTime(s.at) && isCount(s.kamas)) &&
+    isLedgerState(ledger.state) &&
+    (away === null ||
+      (isObject(away) &&
+        isTime(away.since) &&
+        isObject(away.home) &&
+        Number.isSafeInteger(away.home.x) &&
+        Number.isSafeInteger(away.home.y)))
+  if (!ok) throw new Error('fichier des dépenses illisible')
+  return x as unknown as SupplyState
+}
+
+export const createFileStore = (file: string): SupplyDeps['store'] => ({
+  async load() {
+    let text: string
+    try {
+      text = await readFile(file, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return EMPTY_SUPPLY
+      throw err
+    }
+    return parseSupply(text)
+  },
+  async save(state) {
+    // A cut while writing must leave the old accounts whole.
+    await writeFile(`${file}.tmp`, JSON.stringify(state), { flush: true })
+    await rename(`${file}.tmp`, file)
+  }
+})
+
+/** The fuels among what is carried, as the refuel planner takes them. */
+export const fuelsOf = (carried: ReadonlyMap<number, number>): Extract[] =>
+  FUELS.flatMap(({ id, bar, add, cap }) => {
+    const qty = carried.get(id) ?? 0
+    return qty > 0 ? [{ id, bar, add, cap, qty }] : []
+  })
+
+export const needsOf = (
+  paddocks: ReadonlyArray<BridgeOpenPaddock>,
+  step: FuelStep,
+  carried: ReadonlyMap<number, number>
+): BarNeed[] => {
+  const stock = fuelsOf(carried)
+  const active: Record<number, number> = {}
+  for (const bar of paddocks.flatMap((p) => p.checked)) active[bar] = (active[bar] ?? 0) + 1
+  return stockNeed({
+    step,
+    hours: RESTOCK_HOURS,
+    active,
+    refuels: paddocks.map((p) => planRefuel(p.bars, stock, step)),
+    stock
+  })
+}
+
+export type Notices = (key: string, text: string | null, level?: 'info') => Promise<void>
+
+/** The backend knows this key: no game read is expected while it is up. */
+export const TRIP_NOTICE = 'supply-trip'
+export const NOTICE_KEYS = [TRIP_NOTICE, 'supply-halt', 'supply', 'supply-done'] as const
+
+export interface RestockOptions {
+  readonly deps: SupplyDeps
+  readonly step: FuelStep
+  readonly craft: boolean
+  readonly notice: Notices
+}
+
+export const createRestock = ({ deps, step, craft, notice }: RestockOptions) => {
+  const seen = new Map<number, BridgeOpenPaddock>()
+  let wanted = false
+  let restUntil = 0
+  /** Something of an earlier run may be under way: nothing else in game before it is ended. */
+  let unfinished = true
+
+  const say = async (out: SupplyOutcome) => {
+    const text = supplyText(out)
+    const alarming = out.kind === 'stranded' || out.cut?.reason === 'halted'
+    const gained = out.bought.length + out.crafted.length > 0
+    const key = alarming
+      ? 'supply-halt'
+      : gained && !out.cut && out.missing.length === 0
+        ? 'supply-done'
+        : 'supply'
+    await notice(TRIP_NOTICE, null)
+    for (const k of ['supply-halt', 'supply', 'supply-done']) if (k !== key) await notice(k, null)
+    await notice(key, text, key === 'supply-done' ? 'info' : undefined)
+    if (text) deps.log(`supply: ${text}`)
+  }
+  const run = async (what: () => Promise<SupplyOutcome>): Promise<SupplyOutcome> => {
+    await notice(TRIP_NOTICE, 'Ravitaillement en carburant en cours', 'info')
+    const out = await what()
+    unfinished = out.kind === 'stranded'
+    restUntil = deps.now() + out.restMs
+    await say(out)
+    return out
+  }
+
+  return {
+    /** Bars as last read; the trip buys for all the paddocks. */
+    observe: (paddocks: ReadonlyArray<BridgeOpenPaddock>) => {
+      for (const p of paddocks) seen.set(p.index, p)
+    },
+    want: () => {
+      wanted = true
+    },
+    /** The inventory panel listed no fuel: is there really none left? */
+    outOfFuel: async () => {
+      const carried = await deps.world.carried()
+      return carried.size > 0 && fuelsOf(carried).length === 0
+    },
+    /** The game restarted: a trip may have been cut. */
+    reset: () => {
+      unfinished = true
+      restUntil = 0
+    },
+    recoverDue: () => unfinished && deps.now() >= restUntil,
+    unfinished: () => unfinished,
+    /** Nothing under way = nothing said and nothing done. */
+    recover: async (): Promise<void> => {
+      const state = await deps.store.load().catch(() => undefined)
+      const { away, ledger } = state ?? { away: null, ledger: undefined }
+      if (!away && ledger?.state.kind !== 'pending') {
+        unfinished = false
+        return
+      }
+      await run(() => recover(deps))
+    },
+    due: () => wanted && !unfinished && seen.size > 0 && deps.now() >= restUntil,
+    trip: async (): Promise<SupplyOutcome> => {
+      const paddocks = [...seen.values()]
+      const out = await run(() =>
+        supply(deps, { step, craft, needs: (carried) => needsOf(paddocks, step, carried) })
+      )
+      wanted = out.cut !== null || out.missing.length > 0
+      return out
+    }
+  }
+}
+export type Restock = ReturnType<typeof createRestock>
+
+/** Run while the purchases are switched off: switching them back on is the user's word that the halt
+ *  was looked into. */
+export const liftHalt = async (store: SupplyDeps['store']) => {
+  const state = await store.load()
+  if (state.ledger.state.kind === 'halted')
+    await store.save({ ...state, ledger: resume(state.ledger) })
+}
+
+/** A trial never spends more than this in all, whatever the user's own limits. */
+export const TRIAL_MAX_KAMAS = 20_000
+export const TRIAL_POINTS = 20_000
+const TRIAL_MAX_LOT = 10
+
+/** One whole trip for a little fuel, whatever is carried already: prices, choice, purchases, craft. */
+export const trialTrip = async (deps: SupplyDeps, step: FuelStep, bar: number) => {
+  const { world, store, limits, log, now } = deps
+  const sizes = FUELS.filter((f) => f.bar === bar && f.step === step)
+  const pointsIn = (carried: ReadonlyMap<number, number>) =>
+    sizes.reduce((points, f) => points + f.add * (carried.get(f.id) ?? 0), 0)
+  const before = pointsIn(await world.carried())
+  const spentToday = (await store.load()).ledger.spent
+    .filter(({ at }) => now() - at < 24 * 3600_000)
+    .reduce((kamas, s) => kamas + s.kamas, 0)
+  const buy = async (purchase: Purchase) => {
+    if (purchase.lot > TRIAL_MAX_LOT) throw new Error(`lot of ${purchase.lot} refused`)
+    log(`trial: buying ${JSON.stringify(purchase)}`)
+    await world.buy(purchase)
+  }
+  return supply(
+    {
+      ...deps,
+      world: { ...world, buy },
+      limits: {
+        perPurchase: Math.min(limits.perPurchase, TRIAL_MAX_KAMAS),
+        perDay: Math.min(limits.perDay, spentToday + TRIAL_MAX_KAMAS),
+        reserve: limits.reserve
+      }
+    },
+    {
+      step,
+      craft: true,
+      needs: (carried) => [{ bar, points: TRIAL_POINTS - (pointsIn(carried) - before) }]
+    }
+  )
+}
+
+export const describeRestock = (step: FuelStep, craft: boolean, limits: SupplyDeps['limits']) =>
+  ` · restocking step ${FUEL_STEPS[step].step} fuel by itself (${craft ? 'buy or craft' : 'buy only'}, ${limits.perDay} kamas a day at most, ${limits.reserve} kept)`

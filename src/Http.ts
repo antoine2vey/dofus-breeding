@@ -526,10 +526,14 @@ const router4 = router3.pipe(
   HttpRouter.post(
     '/api/live/notice',
     Effect.gen(function* () {
-      const body = (yield* readBody) as { key?: unknown; text?: unknown }
+      const body = (yield* readBody) as { key?: unknown; text?: unknown; level?: unknown }
       if (typeof body.key !== 'string' || !/^[a-z-]{1,40}$/.test(body.key))
         return HttpServerResponse.unsafeJson({ error: 'key required' }, { status: 400 })
-      yield* setNotice(body.key, typeof body.text === 'string' ? body.text.slice(0, 400) : null)
+      yield* setNotice(
+        body.key,
+        typeof body.text === 'string' ? body.text.slice(0, 400) : null,
+        body.level === 'info' ? 'info' : 'problem'
+      )
       return HttpServerResponse.unsafeJson({ ok: true })
     }).pipe(publishAfter)
   ),

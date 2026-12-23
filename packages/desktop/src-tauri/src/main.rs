@@ -152,8 +152,22 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
             ["--bridge", "--every", "5000", "--species", &o.species].iter().map(|s| s.to_string()).collect();
         if o.automate {
             args.extend(["--execute", "--survey", "60000", "--bar-survey", "60000"].map(String::from));
+            // Given even with the purchases off: a trip they were switched off in still has to end.
+            args.extend(["--spending-file".into(), data_dir().join("spending.json").display().to_string()]);
             if o.refuel {
                 args.extend(["--refuel".into(), "--fuel-step".into(), o.fuel_step.to_string()]);
+                if o.restock {
+                    args.extend([
+                        "--restock".into(),
+                        "--daily-budget".into(),
+                        o.daily_budget.to_string(),
+                        "--kamas-reserve".into(),
+                        o.kamas_reserve.to_string(),
+                    ]);
+                    if o.craft {
+                        args.push("--craft".into());
+                    }
+                }
             }
             if o.optimakina {
                 args.push("--optimakina".into());

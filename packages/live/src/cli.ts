@@ -16,6 +16,13 @@
 //                                   --fuel-step N is the step the bars run at (core FUEL_STEPS):
 //                                   1 = 40000 to 80000, 2 = 80000 to 140000, 3 (default) = 140000 to
 //                                   180000, 4 = 180000 to 200000
+//   --bridge --execute --refuel --spending-file <file> --restock [--craft] [--daily-budget N]
+//                                   [--kamas-reserve N]  when the fuel runs out, go and buy some at
+//                                   the auction house, or craft it (supply.ts). SPENDS KAMAS. The
+//                                   file holds the accounts, and what a cut trip left to finish
+//   --bridge --restock-trial maturite --spending-file <file> [--fuel-step N]  one whole trip for
+//                                   20000 points of one bar. SPENDS KAMAS (20000 at most). Stop the
+//                                   companion first
 //   --bridge --execute --optimakina  put an Optimakina (+20% target generation) on the crosses the
 //                                   backend ranks high enough for the stock (highest target
 //                                   generation first; every cross when the backend does not say) while
@@ -24,16 +31,19 @@
 
 import {
   DEFAULT_FUEL_STEP,
+  DEFAULT_SPENDING_LIMITS,
   FUEL_STEPS,
   type FuelKey,
   type FuelStep,
   parseFuelStep,
   parseOptimakinaAsk,
   readIsComplete,
+  type SpendingLimits,
   wrongSex
 } from '@dd/core'
 import { createBackend, type LeasedCommand } from './backend.js'
 import {
+  type BridgeClient,
   breedPairs,
   type Child,
   CLICK_RAMP,
@@ -57,6 +67,16 @@ import {
 } from './bridge.js'
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
+import { createWorld } from './market.js'
+import {
+  createFileStore,
+  createRestock,
+  describeRestock,
+  liftHalt,
+  NOTICE_KEYS,
+  trialTrip
+} from './restock.js'
+import { supplyText, type World } from './supply.js'
 
 const args = process.argv.slice(2)
 const opt = (name: string, fallback: string): string => {
@@ -94,12 +114,38 @@ const fuelStepOrExit = (): FuelStep => {
 }
 const fuelStep = fuelStepOrExit()
 const { at: refuelAt, to: refuelTo } = FUEL_STEPS[fuelStep]
+const spendingFile = opt('spending-file', '')
+const kamasOrExit = (name: string, fallback: number): number => {
+  if (!flag(name)) return fallback
+  const n = Number(opt(name, 'NaN'))
+  if (Number.isSafeInteger(n) && n >= 0) return n
+  console.error(`--${name} takes a whole number of kamas`)
+  process.exit(1)
+}
+const spendingLimits: SpendingLimits = {
+  ...DEFAULT_SPENDING_LIMITS,
+  perDay: kamasOrExit('daily-budget', DEFAULT_SPENDING_LIMITS.perDay),
+  reserve: kamasOrExit('kamas-reserve', DEFAULT_SPENDING_LIMITS.reserve)
+}
+const restocking = flag('restock')
+const craftFuel = flag('craft')
+if (restocking && !(execute && refuel && spendingFile)) {
+  console.error('--restock needs --execute, --refuel and --spending-file <file>')
+  process.exit(1)
+}
 // Keep the mating or cloning tab open from one pair to the next (bridge.ts, LabOptions.keepTab). Off
 // until tried live: whether the client keeps the stable list up to date behind the tab is not known.
 const keepLabTab = process.env.DD_KEEP_LAB_TAB === '1'
 const injectWith = opt('inject', process.env.DD_BRIDGE_HOST ?? '')
 
-if (!token && !(bridgeMode && printOnly)) {
+const trialBar = Object.entries(GAUGE_OF).find(([key]) => key === opt('restock-trial', ''))?.[1]
+if (flag('restock-trial') && !(trialBar && spendingFile)) {
+  console.error(`--restock-trial takes ${Object.keys(GAUGE_OF).join(', ')}, and --spending-file`)
+  process.exit(1)
+}
+const oneShot = printOnly || trialBar !== undefined
+
+if (!token && !(bridgeMode && oneShot)) {
   console.error('DD_LIVE_TOKEN is required')
   process.exit(1)
 }
@@ -129,7 +175,7 @@ const runBridge = async () => {
   // never takes the sync down.
   for (let warned = false; ; ) {
     if (await bridgeUp()) break
-    if (printOnly)
+    if (oneShot)
       throw new Error('bridge not answering on 127.0.0.1:47777 — inject it (dofus-host.exe inject)')
     if (!warned)
       console.error('bridge not answering on 127.0.0.1:47777 — waiting for an injected game')
@@ -141,6 +187,26 @@ const runBridge = async () => {
     console.log(JSON.stringify(await readBridgeState(client), null, 2))
     return
   }
+  if (trialBar !== undefined) {
+    const log = (line: string) => console.log(`${new Date().toLocaleTimeString()} ${line}`)
+    const awake = createKeepAlive(() => client, log)
+    const out = await trialTrip(
+      {
+        world: createWorld(client, { alive: () => awake.ping() }),
+        store: createFileStore(spendingFile),
+        limits: spendingLimits,
+        sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+        now: Date.now,
+        log,
+        stopped: () => false
+      },
+      fuelStep,
+      trialBar - 1
+    )
+    console.log(JSON.stringify(out, null, 2))
+    console.log(supplyText(out) ?? 'rien à dire')
+    return
+  }
   console.log(
     `bridge → ${backendUrl} every ${everyMs} ms (${species})` +
       (execute
@@ -149,6 +215,7 @@ const runBridge = async () => {
       (execute && refuel
         ? ` · refuelling at step ${fuelStep}: bars ≤ ${refuelAt} to ${refuelTo}`
         : '') +
+      (restocking ? describeRestock(fuelStep, craftFuel, spendingLimits) : '') +
       (execute && optimakina ? ' · Optimakinas on the highest generations first' : '')
   )
   // Whatever is queued was planned before this companion could see the game: expire it, and let
@@ -211,11 +278,12 @@ const runBridge = async () => {
   const said = new Map<string, string | null>([
     // A companion before this one may have left these up.
     ['keep-alive', ''],
-    ['extracts', '']
+    ['extracts', ''],
+    ...NOTICE_KEYS.map((key) => [key, ''] as const)
   ])
-  const notice = async (key: string, text: string | null) => {
+  const notice = async (key: string, text: string | null, level?: 'info') => {
     if ((said.get(key) ?? null) === text) return
-    await backend.notice(key, text).then(
+    await backend.notice(key, text, level).then(
       () => said.set(key, text),
       (err: Error) => console.error(`notice failed: ${err.message}`)
     )
@@ -280,6 +348,31 @@ const runBridge = async () => {
     }
     return ok
   }
+
+  const store = createFileStore(spendingFile)
+  let world: { readonly of: BridgeClient; readonly is: World } | undefined
+  const restock =
+    spendingFile && execute && !dryRun
+      ? createRestock({
+          deps: {
+            get world() {
+              if (world?.of !== client) world = { of: client, is: createWorld(client, { alive }) }
+              return world.is
+            },
+            store,
+            limits: spendingLimits,
+            sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+            now: Date.now,
+            log: (line) => console.log(line),
+            stopped: () => stopping
+          },
+          step: fuelStep,
+          craft: craftFuel,
+          notice
+        })
+      : undefined
+  if (restock && !restocking)
+    await liftHalt(store).catch((err: Error) => console.error(`spending file: ${err.message}`))
 
   type Ran = 'idle' | 'done' | 'failed'
   const JOB_MAX = 10
@@ -550,7 +643,7 @@ const runBridge = async () => {
 
   /** Run the next queued job. 'idle': nothing to run, or one still waits for a read. */
   const act = async (): Promise<Ran> => {
-    if (!execute || inFlight || keep?.dead) return 'idle'
+    if (!execute || inFlight || keep?.dead || restock?.unfinished()) return 'idle'
     const cmds = await backend.lease(JOB_MAX)
     if (!cmds.length) return 'idle'
     if (!(await alive())) {
@@ -596,7 +689,14 @@ const runBridge = async () => {
     if (lastOpen !== undefined && open !== lastOpen && Date.now() - lastCall > 15_000)
       lastPlayerSwitch = Date.now()
     lastOpen = open
-    return execute && !dryRun && !inFlight && !keep?.dead && Date.now() - lastPlayerSwitch >= 30_000
+    return (
+      execute &&
+      !dryRun &&
+      !inFlight &&
+      !keep?.dead &&
+      !restock?.unfinished() &&
+      Date.now() - lastPlayerSwitch >= 30_000
+    )
   }
   // While the backend runs a raising wave, every paddock is read every 30 s: the engine decides
   // on observed stats only, so the enclos must stay close to real time.
@@ -628,6 +728,7 @@ const runBridge = async () => {
   }
   const refuelDue = (state: ReadState): number | undefined => {
     if (!execute || !refuel || dryRun || inFlight || keep?.dead) return undefined
+    if (restock?.unfinished()) return undefined
     const seen = [...(state.surveyed ?? []), ...(state.openPaddock ? [state.openPaddock] : [])]
     const low = seen.find(
       (p) => (refuelRest.get(p.index) ?? 0) <= Date.now() && p.bars.some((b) => b.value <= refuelAt)
@@ -639,6 +740,9 @@ const runBridge = async () => {
     const out = await refuelPaddock(client, paddock, { step: fuelStep })
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
+    const outOfFuel =
+      restocking && !!out.unreadable && !!(await restock?.outOfFuel().catch(() => false))
+    if (shortBars.length || outOfFuel) restock?.want()
     if (out.ok) {
       if (shortBars.length)
         lacking.set(
@@ -666,6 +770,12 @@ const runBridge = async () => {
     )
   }
 
+  const runTrip = async () => {
+    const out = await restock!.trip()
+    lastCall = Date.now()
+    if (out.bought.length || out.crafted.length) refuelRest.clear()
+  }
+
   // One line per read made 5 MB of log a day: say it when it changes, and every 10 min.
   let lastReadLine = ''
   let lastReadLogged = 0
@@ -688,12 +798,18 @@ const runBridge = async () => {
         lastKeep = 0
         keepWarned = false
         await notice('keep-alive', null)
+        restock?.reset()
         refuelRest.clear() // attempts made on the old process prove nothing about this one
         inFlight = null
         bridgeLost = false
         if (execute) expireFor = 'bridge lost and back'
       }
       if (!(await queueIsFresh())) return 1000
+      // Before any read: the breeding window is closed when a trip was cut.
+      if (restock?.recoverDue() && !stopping) {
+        await restock.recover()
+        lastCall = Date.now()
+      }
       let state = await readBridgeState(client)
       const readMs = Date.now() - begun
       if (lastTickError) console.log('bridge reads back')
@@ -721,6 +837,10 @@ const runBridge = async () => {
           console.log(`  survey: ${out.state.surveyed?.length ?? 0} other paddocks read`)
         } else console.warn(`  survey abandoned: ${out.error}`)
       }
+      restock?.observe([
+        ...(state.surveyed ?? []),
+        ...(state.openPaddock ? [state.openPaddock] : [])
+      ])
       const res = await backend.bridge(species, state)
       if (!!res.pipeline !== waveRunning) {
         waveRunning = !!res.pipeline
@@ -747,6 +867,16 @@ const runBridge = async () => {
         : await drain()
       const low = refuelDue(state)
       if (low !== undefined && !stopping) await runRefuel(low)
+      else if (
+        restocking &&
+        calm &&
+        !ran &&
+        !inFlight &&
+        !keep?.dead &&
+        !stopping &&
+        restock?.due()
+      )
+        await runTrip()
       // Something waits on what the game shows next (an action to confirm, a run to go on, a queue
       // just emptied): read again soon.
       if (inFlight || ran || (execute && res.soon)) return 1000

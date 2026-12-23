@@ -22,6 +22,30 @@ const stepHint = (step: FuelStep): string => {
   return `Recharge à ${points(at)}, remplit jusqu’à ${points(to)}. 20 000 points en ${lasting((20_000 / rate) * 10_000)} environ. ${extracts}`
 }
 
+/** A kamas amount, saved when the field is left. */
+function Kamas(props: { label: string; value: number; onSave: (n: number) => void }) {
+  const [text, setText] = useState(String(props.value))
+  const save = () => {
+    const n = Number(text)
+    if (text.trim() && Number.isSafeInteger(n) && n >= 0) {
+      if (n !== props.value) props.onSave(n)
+    } else setText(String(props.value))
+  }
+  return (
+    <label>
+      {props.label}{' '}
+      <input
+        type="number"
+        min={0}
+        step={100_000}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={save}
+      />
+    </label>
+  )
+}
+
 /** What the companion does in the game. A change restarts it once it has ended its current action. */
 export function DesktopSettings({
   status,
@@ -94,6 +118,44 @@ export function DesktopSettings({
                 <div id="fuel-step-hint" className="hint">
                   {stepHint(step)}
                 </div>
+                {options.refuel && options.automate && (
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={options.restock}
+                        onChange={(e) => change({ restock: e.target.checked })}
+                      />{' '}
+                      Racheter du carburant quand il en manque (dépense des kamas)
+                    </label>
+                    {options.restock && (
+                      <>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={options.craft}
+                            onChange={(e) => change({ craft: e.target.checked })}
+                          />{' '}
+                          Fabriquer quand c’est moins cher qu’acheter
+                        </label>
+                        <Kamas
+                          label="Budget par 24 h"
+                          value={options.dailyBudget}
+                          onSave={(dailyBudget) => change({ dailyBudget })}
+                        />
+                        <Kamas
+                          label="Kamas à toujours garder"
+                          value={options.kamasReserve}
+                          onSave={(kamasReserve) => change({ kamasReserve })}
+                        />
+                        <div className="hint">
+                          Le personnage quitte l’enclos, va aux hôtels de vente puis revient. Un
+                          prix très au-dessus du prix moyen est refusé.
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </Fragment>

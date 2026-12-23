@@ -18,6 +18,10 @@ export interface DesktopOptions {
   automate: boolean
   refuel: boolean
   fuelStep: FuelStep
+  restock: boolean
+  craft: boolean
+  dailyBudget: number
+  kamasReserve: number
   optimakina: boolean
   autoInject: boolean
 }

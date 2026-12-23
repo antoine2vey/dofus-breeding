@@ -10,7 +10,7 @@ export interface Backend {
   expire(reason: string): Promise<number>
   status(): Promise<unknown>
   /** Tell the player about a problem only the companion sees; null: it is over. */
-  notice(key: string, text: string | null): Promise<void>
+  notice(key: string, text: string | null, level?: 'info'): Promise<void>
   /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read. */
   bridge(
     species: string,
@@ -96,8 +96,8 @@ export const createBackend = (base: string, token: string): Backend => {
     async status() {
       return (await call('/api/live/status')).json()
     },
-    async notice(key, text) {
-      await call('/api/live/notice', { method: 'POST', body: JSON.stringify({ key, text }) })
+    async notice(key, text, level) {
+      await call('/api/live/notice', { method: 'POST', body: JSON.stringify({ key, text, level }) })
     },
     async bridge(species, state) {
       const res = await call('/api/live/bridge', {

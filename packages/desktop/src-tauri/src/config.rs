@@ -31,6 +31,14 @@ pub struct Options {
     /// Refill the enclos bars with the extracts carried.
     pub refuel: bool,
     pub fuel_step: u8,
+    /// Leave the enclos to buy fuel when it runs out. Spends kamas, so only the user turns it on.
+    pub restock: bool,
+    /// Craft the fuel when that is cheaper than buying it.
+    pub craft: bool,
+    /// Kamas a restock may spend in 24 hours.
+    pub daily_budget: u64,
+    /// Kamas a restock always leaves in the purse.
+    pub kamas_reserve: u64,
     /// Spend Optimakinas on the highest target generations.
     pub optimakina: bool,
     /// Load the bridge into the game by itself whenever it is missing.
@@ -44,6 +52,10 @@ impl Default for Options {
             automate: false,
             refuel: false,
             fuel_step: DEFAULT_FUEL_STEP,
+            restock: false,
+            craft: true,
+            daily_budget: 3_000_000,
+            kamas_reserve: 5_000_000,
             optimakina: false,
             auto_inject: true,
         }
@@ -133,6 +145,7 @@ mod tests {
             fuel_step,
             optimakina: true,
             auto_inject: false,
+            ..Options::default()
         }
     }
 
@@ -141,6 +154,11 @@ mod tests {
         let c = with("");
         assert_eq!((c.token.as_str(), c.port), (TOKEN, 4000));
         assert_eq!(c.options, muldo_at(3));
+    }
+
+    #[test]
+    fn a_config_from_before_the_restock_never_spends() {
+        assert!(!with("").options.restock);
     }
 
     #[test]
