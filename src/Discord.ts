@@ -1,5 +1,5 @@
 import { SPECIES } from '@dd/core'
-import { HttpClient, HttpClientRequest } from '@effect/platform'
+import { HttpClient, type HttpClientError, HttpClientRequest } from '@effect/platform'
 import { Config, Effect } from 'effect'
 import { BARS, type FocusKey } from './domain.js'
 import { type CompletedItem, Repo } from './Repo.js'
@@ -13,6 +13,24 @@ export interface DiscordEmbed {
 export interface SendResult {
   readonly ok: boolean
   readonly reason?: string
+  /** Not ok, but it may have arrived all the same: sending it again could show it twice. */
+  readonly unsure?: true
+}
+
+/** Longer than Windows takes to give up on a connection (21 s): that one certainly sent nothing. */
+const SEND_MS = 30_000
+
+/** The name was not found or no connection was made: nothing left this PC. */
+const neverConnected = (cause: unknown): boolean => {
+  if (cause instanceof AggregateError) return cause.errors.every(neverConnected)
+  const at = (cause as NodeJS.ErrnoException | undefined)?.syscall
+  return at === 'connect' || at === 'getaddrinfo'
+}
+const mayHaveArrived = (err: { readonly _tag: string }): boolean => {
+  if (err._tag === 'HttpBodyError') return false
+  if (err._tag !== 'RequestError') return true
+  const { reason, cause } = err as HttpClientError.RequestError
+  return reason === 'Transport' && !neverConnected(cause)
 }
 
 const labelFor = (key: FocusKey): string => BARS.find((b) => b.key === key)?.label ?? key
@@ -41,17 +59,20 @@ export class Discord extends Effect.Service<Discord>()('app/Discord', {
           yield* Effect.logWarning('No Discord webhook configured — skipping notification.')
           return { ok: false, reason: 'no-webhook' } satisfies SendResult
         }
+        if (!/^https?:/.test(url)) return { ok: false, reason: 'invalid-url' } satisfies SendResult
         const req = yield* HttpClientRequest.post(url).pipe(
           HttpClientRequest.bodyJson({ content, embeds })
         )
-        const res = yield* client.execute(req)
+        const res = yield* client.execute(req).pipe(Effect.timeout(SEND_MS))
         if (res.status >= 200 && res.status < 300) return { ok: true } satisfies SendResult
         return { ok: false, reason: `http-${res.status}` } satisfies SendResult
       }).pipe(
         Effect.catchAll((err) =>
-          Effect.as(Effect.logError(`Discord webhook failed: ${String(err)}`), {
+          // The address is a secret, and the page shows the log.
+          Effect.as(Effect.logError(`Discord webhook failed: ${String(err).replace(url, '…')}`), {
             ok: false,
-            reason: 'request-failed'
+            reason: 'request-failed',
+            ...(mayHaveArrived(err) ? { unsure: true } : {})
           } satisfies SendResult)
         )
       )

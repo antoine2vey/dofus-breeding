@@ -268,6 +268,20 @@ export const migrate = (sql: SqlClient.SqlClient) =>
       if (!cols.some((c) => c.name === 'result'))
         yield* sql`ALTER TABLE live_command ADD COLUMN result TEXT`
     }
+    // Messages for Discord, one row per event: queued → sending → sent | lost | expired.
+    yield* sql`
+    CREATE TABLE IF NOT EXISTS discord_outbox (
+      user_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      content TEXT NOT NULL,
+      state TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      settled_at INTEGER,
+      PRIMARY KEY (user_id, key)
+    )
+  `
+    // The problems already said on Discord (src/Alerts.ts).
+    yield* sql`CREATE TABLE IF NOT EXISTS alert_state (user_id TEXT PRIMARY KEY NOT NULL, state TEXT NOT NULL)`
     yield* sql`
     CREATE TABLE IF NOT EXISTS live_drift (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

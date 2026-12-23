@@ -53,7 +53,7 @@ export const stuckNow = (uid: string, species: Species): ReadonlyArray<string> =
 type Command = Effect.Effect.Success<ReturnType<Repo['listCommands']>>[number]
 
 /** Log a failed part and go on. */
-const guard = <A, E, R>(what: string, self: Effect.Effect<A, E, R>) =>
+export const guard = <A, E, R>(what: string, self: Effect.Effect<A, E, R>) =>
   self.pipe(
     Effect.catchAllCause((cause) => Effect.as(Effect.logError(`${what} failed`, cause), null))
   )

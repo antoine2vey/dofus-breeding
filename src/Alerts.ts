@@ -1,14 +1,18 @@
 // What is wrong right now, for the app's first screen and for Discord: the game lost, the autopilot
 // stopped on a problem, actions that keep failing, and what the companion reports by itself (extracts
-// missing, the keep-alive unavailable, purchases). Each problem is sent to Discord once when it shows up.
+// missing, the keep-alive unavailable, purchases). A problem lasts: it is said once when it shows up.
+// What the companion only informs of is an event, said each time. AlertsLive also sends whatever is
+// queued.
 
+import { randomUUID } from 'node:crypto'
 import { SPECIES, SPECIES_LIST, type Species } from '@dd/core'
 import { Duration, Effect, Layer, Schedule } from 'effect'
 import { cycleStatus } from './Cycle.js'
-import { Discord } from './Discord.js'
-import { stuckNow } from './Engine.js'
+import { guard, stuckNow } from './Engine.js'
 import { lastReadAt } from './LiveFeed.js'
+import { loseUnsettled, sendQueued } from './Outbox.js'
 import { Repo } from './Repo.js'
+import type { Announced } from './repo/outbox.js'
 import { requireUserId, withUser } from './tenant.js'
 
 export interface Problem {
@@ -22,6 +26,10 @@ const SILENT_MS = 3 * 60_000
 /** The same problem coming back is not sent again within this long. */
 const REPEAT_MS = 6 * 3600_000
 const EVERY_MS = 30_000
+/** After a start, the time for a problem that lasts to show again: until then none is over. */
+const SETTLE_MS = 5 * 60_000
+
+const ICON = { problem: '⚠️', info: 'ℹ️' } as const
 
 const startedAt = Date.now()
 /** What the companion said, by user, until it says it is over. */
@@ -37,24 +45,31 @@ const TRIP_MAX_MS = 45 * 60_000
 export const readsPaused = (trip: { readonly at: number } | undefined, now: number): boolean =>
   trip !== undefined && now - trip.at < TRIP_MAX_MS
 
-/** `text` null: over. */
+/** `text` null: over. An 'info' is queued for Discord here: by the next pass it may be gone. */
 export const setNotice = (key: string, text: string | null, level: Problem['level'] = 'problem') =>
   Effect.gen(function* () {
     const uid = yield* requireUserId
     const mine = notices.get(uid) ?? new Map<string, Notice>()
     notices.set(uid, mine)
+    const was = mine.get(key)
+    if (text && level === 'info' && was?.text !== text)
+      yield* (yield* Repo).queueMessage(`notice:${key}:${randomUUID()}`, `${ICON.info} ${text}`)
     if (text) mine.set(key, { text, level, at: Date.now() })
     else mine.delete(key)
   })
 
-export const problemsOf = (species: Species) =>
+const noticesOf = (uid: string): Problem[] =>
+  [...(notices.get(uid) ?? [])].map(([key, { level, text }]) => ({ key, level, text }))
+
+/** The engine's own, for one species. */
+const problemsIn = (species: Species, now: number) =>
   Effect.gen(function* () {
     const uid = yield* requireUserId
     const cycle = yield* cycleStatus(species)
     const out: Problem[] = []
     if (cycle?.on) {
-      const silent = Date.now() - Math.max(lastReadAt(uid, species) ?? startedAt, startedAt)
-      if (silent > SILENT_MS && !readsPaused(notices.get(uid)?.get(TRIP), Date.now()))
+      const silent = now - Math.max(lastReadAt(uid, species) ?? startedAt, startedAt)
+      if (silent > SILENT_MS && !readsPaused(notices.get(uid)?.get(TRIP), now))
         out.push({
           key: 'game',
           level: 'problem',
@@ -80,18 +95,26 @@ export const problemsOf = (species: Species) =>
         level: 'info',
         text: `Pilote auto ${cycle.message}`
       })
-    for (const [key, { level, text }] of notices.get(uid) ?? []) out.push({ key, level, text })
     return out
   })
 
-/** The problems to announce now, given when each was last announced. Updates `sent`. */
+/** What the page shows for a species: its own problems, and all the companion says. */
+export const problemsOf = (species: Species) =>
+  Effect.gen(function* () {
+    const uid = yield* requireUserId
+    return [...(yield* problemsIn(species, Date.now())), ...noticesOf(uid)]
+  })
+
+/** The problems to announce now, given when each was last announced. Updates `sent`. Not `settled`
+ *  (just started): one not seen may still be there. */
 export const toAnnounce = (
   problems: ReadonlyArray<Problem>,
   sent: Map<string, { at: number; active: boolean }>,
-  now: number
+  now: number,
+  settled = true
 ): { readonly fresh: Problem[]; readonly over: string[] } => {
   const keys = new Set(problems.map((p) => p.key))
-  const over = [...sent].filter(([k, s]) => s.active && !keys.has(k)).map(([k]) => k)
+  const over = settled ? [...sent].filter(([k, s]) => s.active && !keys.has(k)).map(([k]) => k) : []
   for (const k of over) sent.set(k, { ...sent.get(k)!, active: false })
   const fresh = problems.filter((p) => {
     const s = sent.get(p.key)
@@ -104,31 +127,54 @@ export const toAnnounce = (
   return { fresh, over }
 }
 
-export const AlertsLive = Layer.scopedDiscard(
+/** Queue what is new among the current user's problems, and remember it as said. */
+const announceProblems = (now: number) =>
   Effect.gen(function* () {
     const repo = yield* Repo
-    const discord = yield* Discord
-    const sentBy = new Map<string, Map<string, { at: number; active: boolean }>>()
+    const uid = yield* requireUserId
+    const before = yield* repo.announced
+    const settled = now - startedAt >= SETTLE_MS
+    const after: Record<string, Announced[string]> = {}
+    const messages: Array<{ key: string; content: string }> = []
+    const say = (scope: string, icon: string, problems: ReadonlyArray<Problem>) => {
+      const sent = new Map(before[scope] ?? [])
+      const { fresh, over } = toAnnounce(problems, sent, now, settled)
+      if (sent.size) after[scope] = [...sent]
+      const lines = [
+        ...fresh.map((p) => `${ICON[p.level]} ${p.text}`),
+        ...(over.includes('game') ? ['✅ Le jeu répond de nouveau'] : [])
+      ]
+      if (lines.length)
+        messages.push({ key: `alert:${scope}:${now}`, content: `${icon}${lines.join('\n')}` })
+    }
+    say(
+      'companion',
+      '',
+      noticesOf(uid).filter((p) => p.level === 'problem')
+    )
+    for (const species of SPECIES_LIST)
+      say(species, `${SPECIES[species].icon} `, yield* problemsIn(species, now))
+    if (!messages.length && JSON.stringify(after) === JSON.stringify(before)) return
+    yield* repo.announce(after, messages, now)
+    for (const m of messages) yield* Effect.logInfo(`${m.key}: ${m.content}`)
+  })
 
-    const check = Effect.gen(function* () {
-      for (const uid of yield* repo.liveUsers)
-        for (const species of SPECIES_LIST) {
-          const problems = yield* withUser(uid, problemsOf(species))
-          const key = `${uid}:${species}`
-          const sent = sentBy.get(key) ?? new Map()
-          sentBy.set(key, sent)
-          const { fresh, over } = toAnnounce(problems, sent, Date.now())
-          const lines = [
-            ...fresh.map((p) => `${p.level === 'problem' ? '⚠️' : 'ℹ️'} ${p.text}`),
-            ...(over.includes('game') ? ['✅ Le jeu répond de nouveau'] : [])
-          ]
-          if (!lines.length) continue
-          yield* Effect.logInfo(`alert ${species}: ${lines.join(' · ')}`)
-          const url = yield* repo.webhookFor(uid)
-          if (url) yield* discord.post(url, `${SPECIES[species].icon} ${lines.join('\n')}`)
-        }
-    }).pipe(Effect.catchAllCause((cause) => Effect.logError('alert check failed', cause)))
+/** One pass: queue what is new, then send what waits. */
+export const alertsPass = (now: number) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    for (const uid of yield* repo.liveUsers)
+      yield* guard('alert check', withUser(uid, announceProblems(now)))
+    yield* guard('discord sending', sendQueued(now))
+  })
 
-    yield* Effect.forkScoped(Effect.repeat(check, Schedule.spaced(Duration.millis(EVERY_MS))))
+export const AlertsLive = Layer.scopedDiscard(
+  Effect.gen(function* () {
+    yield* guard('discord outbox', loseUnsettled)
+    const pass = guard(
+      'alerts',
+      Effect.suspend(() => alertsPass(Date.now()))
+    )
+    yield* Effect.forkScoped(Effect.repeat(pass, Schedule.spaced(Duration.millis(EVERY_MS))))
   })
 )
