@@ -93,7 +93,8 @@ export const queueNewColors = (species: Species) =>
       )
   })
 
-/** A breeding run that ended by itself, `crosses` the commands queued during it. */
+/** A breeding run that ended by itself, `crosses` the commands queued during it. Never fails: the run
+ *  is stored as over after this, and would go on for good. */
 export const queueRound = (species: Species, startedAt: number, crosses: ReadonlyArray<Cross>) =>
   Effect.gen(function* () {
     const repo = yield* Repo
@@ -109,7 +110,7 @@ export const queueRound = (species: Species, startedAt: number, crosses: Readonl
       })
     if (births.length)
       yield* repo.queueMessage(`round:${species}:${startedAt}`, roundText(species, births))
-  })
+  }).pipe(Effect.catchAllCause((cause) => Effect.logError('round message failed', cause)))
 
 const RECAP_HOUR = 9
 

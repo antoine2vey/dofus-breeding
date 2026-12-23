@@ -291,6 +291,16 @@ describe('a finished round of births', () => {
     ])
   })
 
+  it('ends the run even when its message cannot be stored', async () => {
+    await breed({ children: ['kid', 'twin'] })
+    const db = new Database(file)
+    db.exec('DROP TABLE discord_outbox')
+    db.close()
+    later(1000)
+    await app.read([...ready(true), ...born])
+    expect(await app.run(app.breedingStatus('muldo'))).toMatchObject({ on: false, bred: 1 })
+  })
+
   it('says nothing of a run stopped by hand, nor of one without a birth', async () => {
     await breed({ children: ['kid', 'twin'] })
     await app.run(app.stopBreeding('muldo'))
