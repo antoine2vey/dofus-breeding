@@ -12,8 +12,9 @@ import { withUser } from '../src/tenant.js'
 
 // The real engine and store against a small game: each turn the companion posts what the game shows,
 // then runs up to four queued jobs, as packages/live does. Stats move fast (a phase takes a few
-// turns), the rules are the game's (serenity windows, 10 per enclos, a cross leaves both parents
-// stérile, a cloning keeps one of two stériles and makes it fertile again).
+// turns; serenity by what 40 a tick does in a read), the rules are the game's (serenity windows, 10
+// per enclos, a cross leaves both parents stérile, a cloning keeps one of two stériles and makes it
+// fertile again).
 
 const TURN = 30_000
 const RATE = 4000
@@ -54,7 +55,7 @@ class Game {
       parents: [],
       at: 0,
       fertile: true,
-      s: { endurance: 0, maturite: 0, amour: 0, serenity: n % 2 ? 300 : -2300 },
+      s: { endurance: 0, maturite: 0, amour: 0, serenity: n % 2 ? 300 : -700 },
       ...over
     }
     this.rides.push(r)
@@ -64,8 +65,8 @@ class Game {
     for (const r of this.rides) {
       const s = r.s
       for (const b of this.bars.get(r.at) ?? []) {
-        if (b === 'serenityMinus') s.serenity = Math.max(-5000, s.serenity - 400)
-        if (b === 'serenityPlus') s.serenity = Math.min(5000, s.serenity + 400)
+        if (b === 'serenityMinus') s.serenity = Math.max(-5000, s.serenity - 120)
+        if (b === 'serenityPlus') s.serenity = Math.min(5000, s.serenity + 120)
         if (b === 'endurance' && s.serenity < 0) s.endurance = Math.min(20000, s.endurance + RATE)
         if (b === 'maturite' && Math.abs(s.serenity) < 2000)
           s.maturite = Math.min(20000, s.maturite + RATE)
@@ -316,6 +317,52 @@ it.effect('autopilot with a step held: the wave ends, nothing is refilled, the s
   )
 )
 
+it.effect('the mounts calm takes out go back into the enclos they came from', () =>
+  withStore(
+    'u-back',
+    Effect.gen(function* () {
+      const repo = yield* Repo
+      const game = new Game(3)
+      // Unnamed, and alike but for serenity: only the uuid tells them apart.
+      for (let i = 0; i < 30; i++)
+        game.add({
+          sex: i % 2 ? 'M' : 'F',
+          colourId: i % 4 < 2 ? doree! : indigo!,
+          s: { endurance: 0, maturite: 0, amour: 0, serenity: ((i * 7) % 30) * 60 - 900 }
+        })
+      yield* play(game)
+      yield* startCycle('muldo')
+      const given = new Map<number, string[]>()
+      const waited = new Set<string>()
+      const complete = new Set<number>()
+      for (let i = 0; i < 90 && complete.size < 3; i++) {
+        const before = new Map(game.rides.map((r) => [r.uuid, r.at]))
+        const wave = yield* play(game)
+        const uuidOf = new Map((yield* repo.herd).map((m) => [m.id, m.gameUuid!]))
+        const paddockOf = new Map((yield* repo.all).map((e) => [e.id, Number(e.gameId)]))
+        for (const g of wave?.groups ?? []) {
+          const pen = paddockOf.get(g.enclosId)!
+          const uuids = g.mountIds.map((id) => uuidOf.get(id)!).sort()
+          if (!given.has(pen)) given.set(pen, uuids)
+          if (complete.has(pen)) continue
+          expect(uuids).toEqual(given.get(pen))
+          const inside = game.rides.filter((r) => r.at === pen).map((r) => r.uuid)
+          expect(inside.filter((u) => !uuids.includes(u))).toEqual([])
+          if (g.phase === 'calm')
+            for (const u of uuids) if (before.get(u) === pen && !inside.includes(u)) waited.add(u)
+          if (g.phase === 'warm' || g.phase === 'love') {
+            expect(inside.sort()).toEqual(uuids)
+            complete.add(pen)
+          }
+        }
+      }
+      expect(complete.size).toBe(3)
+      expect(waited.size).toBeGreaterThan(10)
+      expect(yield* failed).toEqual([])
+    })
+  )
+)
+
 it.effect('no mount goes into an enclos whose bars the game will not change', () =>
   withStore(
     'u-stuck',
@@ -329,7 +376,7 @@ it.effect('no mount goes into an enclos whose bars the game will not change', ()
         game.add({
           sex: i % 2 ? 'M' : 'F',
           colourId: i % 4 < 2 ? doree! : indigo!,
-          s: { endurance: 0, maturite: 0, amour: 0, serenity: -300 }
+          s: { endurance: 0, maturite: 0, amour: 0, serenity: -50 }
         })
       yield* play(game)
       yield* startCycle('muldo')

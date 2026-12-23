@@ -268,6 +268,54 @@ describe('refill and holds over a day', () => {
   })
 })
 
+describe('the mounts calm takes out', () => {
+  it.each(upTo(6))('seed %i: go back into their own enclos, all of them and no other', (seed) => {
+    const engine = new WaveEngine()
+    const own = new Map<number, ReadonlyArray<number>>() // enclos → the mounts it was given
+    const takenOut = new Map<number, number>() // mount → the enclos calm took it out of
+    let back = 0
+    let checked = 0
+    simulate(engine, {
+      seed,
+      pens: 4,
+      herd: 60,
+      ms: DAY / 2,
+      failures: 0.05,
+      onCommand: (c) => {
+        if (c.kind !== 'move') return
+        const g = engine.wave?.groups?.find((x) => x.phase !== 'done' && x.mountIds.includes(c.id))
+        if (c.to === null) {
+          if (g?.phase === 'calm') takenOut.set(c.id, c.from!)
+          return
+        }
+        expect(g?.enclosId).toBe(c.to)
+        if (!takenOut.has(c.id)) return
+        expect(c.to).toBe(takenOut.get(c.id))
+        takenOut.delete(c.id)
+        back++
+      },
+      until: ({ rides }) => {
+        for (const g of engine.wave?.groups ?? []) {
+          if (g.phase === 'done') {
+            own.delete(g.enclosId)
+            continue
+          }
+          const ids = own.get(g.enclosId) ?? g.mountIds
+          own.set(g.enclosId, ids)
+          expect(g.mountIds).toEqual(ids)
+          if (g.phase !== 'warm' && g.phase !== 'love') continue
+          const inside = rides.filter((r) => r.at === g.enclosId).map((r) => r.id)
+          expect(inside.sort((x, y) => x - y)).toEqual([...ids].sort((x, y) => x - y))
+          checked++
+        }
+        return false
+      }
+    })
+    expect(back).toBeGreaterThan(20)
+    expect(checked).toBeGreaterThan(20)
+  }, 20_000)
+})
+
 describe('no deadlock', () => {
   // Any herd, any number of enclos, commands that fail, enclos at rate 20, held or not.
   const cases = upTo(24).map((seed) => {

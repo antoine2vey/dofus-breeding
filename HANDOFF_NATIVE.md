@@ -367,13 +367,13 @@ Facts established on the way:
   (`src/Cycle.ts` → `startWave`) takes the planner's raise picks, planned as if the bound
   enclos were empty, up to 40. The wave runs four phases, and every member finishes a phase
   before the next one starts:
-  1. **calm:** serenity into [−1500, −100]. Mounts above −100 get the Slapper; mounts below −1500
-     get the Patter.
+  1. **calm:** serenity into [−100, −1] (since 2026-12-23). Mounts above −1 get the Slapper, then
+     mounts below −100 the Patter.
   2. **build:** endurance + maturité to 20000.
   3. **warm:** Patter to serenity ≥ +100.
   4. **love:** amour + XP until amour is 20000.
 
-  Only calm withdraws as it goes (a mount at −100 waits in the étable, the Slapper would keep
+  Only calm withdraws as it goes (a mount in the band waits in the étable, the Slapper would keep
   pushing it down). From build on, mounts **stay where they are and only the bars change**
   (endurance + maturité → serenity+ → amour + XP); bars go off in an enclos nobody there needs any
   more, and every member is withdrawn once, when the whole wave is done (decided by the user
@@ -811,11 +811,11 @@ Confirmed in the game the same night: crosses #8477 to #8480 and #8490 landed wi
 ### Which mounts go into an enclos (2026-12-23)
 
 - An enclos that finishes takes the planner's first ten picks, in its order. From 2026-12-22 19:23 to this change, serenity chose ten out of twenty. A clone keeps the serenity of the mount kept (33 of 33 clonings, 0 to +1574), a newborn starts anywhere from -5000 to +5000, so the cloned generation 1 mounts always looked alike and went in first.
-- In calm, a mount that has reached -1 comes out when the serenity bar still has more than 300 to go and that would make the way back up longer (`CALM_STAY`, `calmFix`). It goes back in for build. A group with a low mount already in it gains nothing from that, so nobody comes out for it.
+- In calm, every mount is brought to between -100 and -1 (`CALM_NEAR`, `CALM_HIGH`, `calmFix`): the serenity- bar first, for those above, then the serenity+ bar for those below. Each one comes out as it arrives, and once the whole enclos is there they go back in for build. One that overshoots down to -300 is left as it is (`NEAR_DRIFT`). Past calm the old window (-1500, or -1900 before a fix) still holds, so a group already in build is not sent back.
 
 `scripts/herd-sim.ts` plays days of the real herd (a copy of `live.db`) with the real planner and odds. 24 seeds, 14 days, 20 points a tick, colours after 14 days against the serenity choice: planner order +2.3 ± 2.1, generation 2 and up first +2.1 ± 1.7. So the order matters little for the colours; what is short after a few days is mounts, not time in the enclos.
 
-The calm change on the same groups of ten, old rule against new, 120 groups each at 20 points a tick, time from the start to amour: ten clones 191 to 183 min, nine clones and a newborn 202 to 195, five and five 227.8 to 227.3. Never slower.
+Calm to -100 against the rule before it (down to -1500 allowed), 30 groups of ten each in `wave-game.ts`, at 20 points a tick: serenity+ lasts 0.9 to 1.2 min instead of 2.7 to 12.9. Calm is longer by about as much when mounts start low, so féconde comes at the same time to within 2 min either way (clones 347 against 349 min, five clones and five newborns 394 against 395, newborns 405 against 405, all already in [-1500, 0] 347 against 346). At 30 a tick the same.
 
 ### What the herd will give, and when (2026-12-23)
 

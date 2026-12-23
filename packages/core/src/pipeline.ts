@@ -3,9 +3,11 @@
 // delays nobody else (2026-12-22: over three 50-mount cycles the whole wave waited 27 to 56 min per
 // cycle for its slowest enclos).
 //
-//   calm   serenity into [−1500, −1]: the Slapper (serenity−) for mounts above −1, the Patter
-//          (serenity+) for mounts below −1500. Endurance only rises while serenity is in
-//          [−5000, −1] and maturité only in [−2000, +2000], so this band feeds both.
+//   calm   serenity into [−100, −1]: the Slapper (serenity−) for mounts above −1, then the Patter
+//          (serenity+) for mounts below −100. A mount that gets there comes out, and they all go
+//          back in together for build, close to 0: warm is then a matter of minutes.
+//          Endurance only rises while serenity is in [−5000, −1] and maturité only in
+//          [−2000, +2000], so this band feeds both.
 //   build  endurance + maturité to 20000.
 //   warm   serenity to +1 or more with the Patter: amour only rises while serenity is above 0.
 //   love   amour + XP until amour reaches 20000.
@@ -17,10 +19,9 @@
 // groups; `Wave.phase` is a summary, the earliest phase still running.
 //
 // A serenity bar moves every mount in the enclos alike, so mounts of similar serenity are put
-// together: one bar then brings them all into the band and nobody moves. Only a group too spread for
-// the band takes some out meanwhile (calmFix): those the bar would push past it wait in the étable.
-// A mount off its window in a later phase is fixed the same way, inside its own group: no group
-// ever needs another enclos, so none can wait on one. Otherwise mounts go in once and come out once
+// together. In calm, those in the band wait in the étable while the bar runs for the others
+// (calmFix). A mount off its window in a later phase is fixed the same way, inside its own group: no
+// group ever needs another enclos, so none can wait on one. From build on mounts stay in place
 // (decided 2026-12-15: the round trip étable → enclos between phases cost 80 moves for nothing).
 // The thresholds are one-sided on purpose: overshooting −1 (down to −2000) or +1 (up to +5000)
 // keeps every stat of the next phase rising, so a late read only costs a few ticks.
@@ -34,15 +35,17 @@ import { FUEL_STEPS, type FuelStep, type FuelSteps } from './refuel.js'
 export const WAVE_STAT_MAX = 20000
 /** 2026-12-21: −100 → −1 (and warm +100 → +1): right on the edges of the windows, no margin. */
 export const CALM_HIGH = -1 // calm: at or below this…
-/** …and at or above this. Maturité's window starts at −2000; a mount released right on that edge
+/** …and at or above this: the closer to 0, the shorter warm is (2026-12-23). */
+export const CALM_NEAR = -100
+/** How far below CALM_NEAR a mount may be without starting the serenity+ bar for it: a mount going
+ *  down overshoots by what the bar does until it is out. */
+const NEAR_DRIFT = 200
+/** Past calm, a mount is only brought back when it is below this. Maturité's window starts at −2000; a mount released right on that edge
  *  was seen not to gain maturité, so mounts coming up stop 500 inside it. */
 export const CALM_LOW = -1500
 /** How far below CALM_LOW a mount may drift before it needs a fix: a mount going down overshoots by
  *  what the bar does until the next read, and still gains maturité down to −1999. */
 const CALM_DRIFT = 400
-/** A calm mount stays in for this much more of the serenity− bar: 100 s at 30 a tick, not worth
- *  taking it out and back in. */
-const CALM_STAY = 300
 /** Maturité's window ends at +2000: the same margin on the high side. */
 export const MATURITE_HIGH = 1500
 export const WARM_AT = 1 // warm: at or above this
@@ -199,39 +202,39 @@ export interface CalmFix {
 
 /**
  * The serenity bar that brings a group into the band, or null when all of it is there. Down first,
- * then up: a bar runs until the last mount it is for has arrived, and any mount it would push out of
- * the band by then stays out of the enclos.
+ * then up; a bar runs until the last mount it is for has arrived.
  *
- * Nor does the bar down take a calm mount lower than the lowest one of the group: warm lasts as long
- * as the lowest needs to come back above 0, so mounts left to sink to −1500 made it 8 min longer at
- * 30 a tick (2026-12-23). They wait in the étable and go back in for build.
+ * In calm (`near`) the band is [CALM_NEAR, CALM_HIGH] and only the mounts still on their way are
+ * inside: each one comes out as it arrives (asked for on 2026-12-23, for a short warm). In a later
+ * phase the band is the whole window of what the mount lacks, and those the bar would not push out
+ * of it stay where they are.
  */
 export function calmFix(
   mounts: ReadonlyArray<Pick<WaveMount, 'id' | 'stats' | 'enclosId'>>,
-  running: ReadonlyArray<FuelKey>
+  running: ReadonlyArray<FuelKey>,
+  near: boolean
 ): CalmFix | null {
   const ms = mounts.map((m) => {
     const v = m.stats.serenity
-    const { lo, hi } = needsBuild(m.stats) ? buildWindow(m.stats) : { lo: -5000, hi: 5000 }
-    return { id: m.id, over: v - hi, under: lo - v, v, lo, away: m.enclosId === null }
+    const build = needsBuild(m.stats)
+    const { lo, hi } = build ? buildWindow(m.stats) : { lo: -5000, hi: 5000 }
+    return { id: m.id, over: v - hi, under: (build && near ? CALM_NEAR : lo) - v, v, lo }
   })
+  const ids = (list: typeof ms) => new Set(list.map((m) => m.id))
   const down = Math.max(0, ...ms.map((m) => m.over))
-  if (down > 0) {
-    const lowest = Math.min(WARM_AT, ...ms.map((m) => m.v))
-    const stays = (m: (typeof ms)[number]) =>
-      m.v - down >= Math.max(m.lo, lowest - (m.away ? 0 : CALM_STAY))
+  if (down > 0)
     return {
       bars: DOWN,
-      inside: new Set(ms.filter((m) => m.over > 0 || stays(m)).map((m) => m.id))
+      inside: ids(ms.filter((m) => m.over > 0 || (!near && m.v - down >= m.lo)))
     }
-  }
-  // A mount up to CALM_DRIFT under the band still gains everything, so it starts no fix; one under
-  // way goes on to the band's edge.
+  // A mount a little under the band still gains everything, so it starts no fix; one under way goes
+  // on to the band's edge.
   const up = Math.max(0, ...ms.map((m) => m.under))
-  if (up <= (running.includes('serenityPlus') ? 0 : CALM_DRIFT)) return null
+  const drift = near ? NEAR_DRIFT : CALM_DRIFT
+  if (up <= (running.includes('serenityPlus') ? 0 : drift)) return null
   return {
     bars: UP,
-    inside: new Set(ms.filter((m) => m.under > 0 || m.over + up <= 0).map((m) => m.id))
+    inside: ids(ms.filter((m) => m.under > 0 || (!near && m.over + up <= 0)))
   }
 }
 
@@ -240,8 +243,8 @@ export function phaseLeft(phase: WavePhase, s: WaveStats): number {
   switch (phase) {
     case 'calm': {
       if (!needsBuild(s)) return 0
-      const { lo, hi } = buildWindow(s)
-      return Math.max(0, s.serenity - hi, lo - s.serenity)
+      const under = CALM_NEAR - s.serenity
+      return Math.max(0, s.serenity - buildWindow(s).hi, under > NEAR_DRIFT ? under : 0)
     }
     case 'build':
       return WAVE_STAT_MAX - Math.min(s.endurance, s.maturite)
@@ -515,8 +518,9 @@ function groupNext(
   fresh: (m: WaveMount) => boolean,
   leftOut: (m: WaveMount) => boolean
 ): GroupNext {
-  const calm = calmFix(all, running)
-  const members = calm ? all : all.filter((m) => !leftOut(m))
+  const movable = all.filter((m) => !leftOut(m))
+  const calm = calmFix(movable, running, group.phase === 'calm')
+  const members = calm ? all : movable
   const wanted = calm ? 'calm' : earliest(members.map((m) => mountPhase(m.stats)))
   const stale = members.filter((m) => !fresh(m))
   if (wanted !== group.phase && stale.length)

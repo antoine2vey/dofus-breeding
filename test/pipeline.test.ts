@@ -34,12 +34,13 @@ const wave = (phase: Wave['phase'], ids: number[]): Wave => ({
 })
 
 describe('pipeline — what each phase needs', () => {
-  it('calm brings serenity into [−1500, −1] only for mounts still needing endurance or maturité', () => {
+  it('calm brings serenity into [−100, −1] only for mounts still needing endurance or maturité', () => {
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: 0 })).toBe(true)
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -1 })).toBe(false)
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -100 })).toBe(false)
-    expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -1400 })).toBe(false)
-    expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -2000 })).toBe(true) // maturité's edge
+    expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -300 })).toBe(false) // an overshoot
+    expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -1400 })).toBe(true)
+    expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -2000 })).toBe(true)
     expect(needsPhase('calm', { endurance: 0, maturite: 0, amour: 0, serenity: -4277 })).toBe(true)
     expect(needsPhase('calm', { endurance: M, maturite: M, amour: 0, serenity: 500 })).toBe(false)
   })
@@ -86,39 +87,60 @@ describe('pipeline — a wave', () => {
     expect(r.waits).toEqual([{ enclosId: 1, why: '1 monture(s) encore en calme' }])
   })
 
-  it('leaves a mount in the band in place when the whole group still fits in it', () => {
-    const ms = [mount(1, { serenity: -150 }, 1), mount(2, { serenity: 40 }, 1)]
-    const r = waveStep(wave('calm', [1, 2]), ms, pens(4, ['serenityMinus', 'xp']), NOW)
-    expect(r.moves).toEqual([])
-    expect(r.focus).toEqual([2, 3, 4].map((enclosId) => ({ enclosId, bars: [] })))
-  })
-
-  it('takes a calm mount out before it sinks, when the way back up would last longer for it', () => {
-    const down = pens(1, ['serenityMinus', 'xp'])
-    const out = (ms: WaveMount[]) =>
+  it('takes each mount out as it reaches the band, and all go back in together for build', () => {
+    const step = (ms: WaveMount[], bars: WaveEnclos['focus']) =>
       waveStep(
         wave(
           'calm',
           ms.map((m) => m.id)
         ),
         ms,
-        down,
+        pens(1, bars),
         NOW
-      ).moves
-    const last = mount(9, { serenity: 900 }, 1)
-    expect(out([mount(1, { serenity: -30 }, 1), last])).toEqual([
-      { id: 1, to: null, why: 'calm reached' }
-    ])
-    // One that is already low makes the way up as long anyway: nobody comes out for it.
-    expect(out([mount(1, { serenity: -30 }, 1), mount(2, { serenity: -1400 }), last])).toEqual([])
-    // Nor for the little that is left to go.
-    expect(out([mount(1, { serenity: -30 }, 1), mount(9, { serenity: 200 }, 1)])).toEqual([])
-    // Once out, it stays out until the others are calm too.
-    expect(out([mount(1, { serenity: -30 }), mount(9, { serenity: 200 }, 1)])).toEqual([])
-    const all = [mount(1, { serenity: -30 }), mount(9, { serenity: -20 }, 1)]
-    const r = waveStep(wave('calm', [1, 9]), all, down, NOW)
+      )
+    const DOWN = ['serenityMinus', 'xp'] as const
+    const UP = ['serenityPlus', 'xp'] as const
+    const out = { id: 1, to: null, why: 'calm reached' }
+    // However little is left for the last one.
+    const last = mount(9, { serenity: 40 }, 1)
+    expect(step([mount(1, { serenity: -30 }, 1), last], DOWN).moves).toEqual([out])
+    expect(step([mount(1, { serenity: -30 }), last], DOWN).moves).toEqual([])
+    // Coming up the same: out from −100 on, not before.
+    const low = mount(9, { serenity: -900 }, 1)
+    expect(step([mount(1, { serenity: -100 }, 1), low], UP).moves).toEqual([out])
+    expect(step([mount(1, { serenity: -101 }, 1), low], UP).moves).toEqual([])
+    const r = step([mount(1, { serenity: -30 }), mount(9, { serenity: -20 }, 1)], DOWN)
     expect(r.wave.phase).toBe('build')
     expect(r.moves).toEqual([{ id: 1, to: 1, why: 'build' }])
+  })
+
+  it('down first, then up: the low ones wait in the étable while the bar goes down', () => {
+    const high = mount(1, { serenity: 500 })
+    const low = mount(2, { serenity: -1400 })
+    const first = waveStep(wave('calm', [1, 2]), [high, low], pens(1), NOW)
+    expect(first.moves).toEqual([{ id: 1, to: 1, why: 'calm' }])
+    expect(first.focus).toEqual([{ enclosId: 1, bars: ['serenityMinus', 'xp'] }])
+    const calm = mount(1, { serenity: -40 }, 1)
+    const then = waveStep(first.wave, [calm, low], pens(1, ['serenityMinus', 'xp']), NOW)
+    expect(then.moves).toEqual([
+      { id: 1, to: null, why: 'calm reached' },
+      { id: 2, to: 1, why: 'calm' }
+    ])
+    expect(then.focus).toEqual([{ enclosId: 1, bars: ['serenityPlus', 'xp'] }])
+  })
+
+  it('an overshoot of a read or two under the band does not start the bar up', () => {
+    const at = (serenity: number) =>
+      waveStep(wave('calm', [1]), [mount(1, { serenity }, 1)], pens(1), NOW).wave.phase
+    expect(at(-300)).toBe('build')
+    expect(at(-301)).toBe('calm')
+  })
+
+  it('a group already in build stays there, however far from 0 in the window', () => {
+    const ms = [mount(1, { serenity: -1400 }, 1), mount(2, { serenity: -20 }, 1)]
+    const r = waveStep(wave('build', [1, 2]), ms, pens(1, ['endurance', 'maturite']), NOW)
+    expect(r.wave.phase).toBe('build')
+    expect([r.moves, r.focus]).toEqual([[], []])
   })
 
   it('never withdraws on a stale read', () => {
@@ -129,7 +151,7 @@ describe('pipeline — a wave', () => {
   })
 
   it('moves to build once everyone is calm and in the étable, with endurance + maturité', () => {
-    const ms = [mount(1, { serenity: -150 }), mount(2, { serenity: -400 })]
+    const ms = [mount(1, { serenity: -150 }), mount(2, { serenity: -40 })]
     const r = waveStep(wave('calm', [1, 2]), ms, pens(), NOW)
     expect(r.wave.phase).toBe('build')
     expect(r.moves.map((m) => m.to)).toEqual([1, 2])
@@ -448,7 +470,7 @@ describe('pipeline — a mount the game keeps failing to move', () => {
     const ms = [
       mount(1, { serenity: -3000 }, 1),
       mount(2, { serenity: -2900 }, 1),
-      mount(3, { serenity: -400 }, 1),
+      mount(3, { serenity: -40 }, 1),
       mount(5, { serenity: 1000 }, 2)
     ]
     const w = wave('calm', [1, 2, 3, 5])
@@ -474,7 +496,7 @@ describe('pipeline — a mount the game keeps failing to move', () => {
   })
 
   it('stuck in the étable, it is left behind once the others are calm', () => {
-    const ms = [mount(1, { serenity: -400 }, 1), mount(2, { serenity: -300 })]
+    const ms = [mount(1, { serenity: -40 }, 1), mount(2, { serenity: -900 })]
     const w: Wave = {
       ...wave('calm', [1, 2]),
       groups: [{ enclosId: 1, phase: 'calm', phaseAt: 0, mountIds: [1, 2] }]
