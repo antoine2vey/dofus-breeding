@@ -3,6 +3,7 @@
 // "raise the oldest fertile mounts, cross any two féconde, clone any two stérile".
 
 import { type CycleStep, cycleNext } from '../packages/core/src/cycle.js'
+import type { WaveMount } from '../packages/core/src/pipeline.js'
 import {
   raisingIds,
   type Wave,
@@ -19,9 +20,13 @@ export class Runs {
   on: 'breed' | 'clone' | null = null
   done = 0
   last?: { step: CycleStep; productive?: boolean; at: number }
-  constructor(readonly usable: (r: Ride) => boolean) {}
+  constructor(
+    readonly usable: (r: Ride) => boolean,
+    readonly planner?: Planner
+  ) {}
 
   pair(v: View, kind: 'breed' | 'clone'): [Ride, Ride] | null {
+    if (this.planner) return this.planner.pair(v, kind)
     const ready = v.rides
       .filter((r) => r.state === (kind === 'breed' ? 'feconde' : 'sterile') && this.usable(r))
       .sort(oldest)
@@ -52,7 +57,16 @@ export class Runs {
   }
 }
 
+/** The real planner, in place of "the oldest first" (scripts/herd-sim.ts). */
+export interface Planner {
+  picks(v: View, wave: Wave | null): WaveMount[]
+  pair(v: View, kind: 'breed' | 'clone'): [Ride, Ride] | null
+}
+
 export interface EngineOpts {
+  readonly planner?: Planner
+  /** The wave under way at the start. */
+  readonly wave?: Wave
   /** A step is held (and done by hand as soon as the cycle asks): no refill, no overlap. */
   readonly held?: boolean
   /** Best riders first; none by default. */
@@ -62,8 +76,11 @@ export interface EngineOpts {
 export class WaveEngine implements Engine {
   wave: Wave | null = null
   complete = false
-  readonly runs = new Runs((r) => !raisingIds(this.wave).has(r.id))
-  constructor(readonly opts: EngineOpts = {}) {}
+  readonly runs: Runs
+  constructor(readonly opts: EngineOpts = {}) {
+    this.wave = opts.wave ?? null
+    this.runs = new Runs((r) => !raisingIds(this.wave).has(r.id), opts.planner)
+  }
   phase() {
     return this.wave?.phase ?? null
   }
@@ -72,6 +89,7 @@ export class WaveEngine implements Engine {
   }
 
   private picks(v: View) {
+    if (this.opts.planner) return this.opts.planner.picks(v, this.wave)
     const byId = new Map(v.mounts.map((m) => [m.id, m]))
     const taken = this.members()
     return v.rides

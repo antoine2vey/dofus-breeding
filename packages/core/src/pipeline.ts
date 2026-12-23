@@ -270,58 +270,12 @@ export const raisingIds = (wave: Wave | null): ReadonlySet<number> =>
 export const GROUP_WAIT_MS = 30 * 60_000
 /** …then starts with this many; with fewer it goes on waiting while more can come. */
 export const GROUP_MIN = 8
-/** Picks beyond the free slots that the enclos chooses from: those of the next one to finish, under
- *  an hour away when five take turns. Ten mounts taken strictly in order need both serenity bars,
- *  one after the other (37 min of calm on average, 18 with this). 0 takes the first picks only. */
-export const LOOK_AHEAD = 10
 
 const joinable = (m: WaveMount) => m.linked && !m.sterile && !isFull(m.stats)
 
 /** Mounts with the same work left side by side, from the highest serenity to the lowest. */
 const byLikeness = (a: WaveMount, b: WaveMount) =>
   Number(needsBuild(b.stats)) - Number(needsBuild(a.stats)) || b.stats.serenity - a.stats.serenity
-
-/** What raising these mounts together takes, in stat points: each phase lasts as long as its
- *  furthest mount, and both serenity bars run when some are above the band and some below. */
-const groupWork = (ms: ReadonlyArray<WaveMount>): number => {
-  const most = (f: (m: WaveMount) => number) => Math.max(0, ...ms.map(f))
-  const build = ms.filter((m) => needsBuild(m.stats))
-  const down = Math.max(0, ...build.map((m) => m.stats.serenity - buildWindow(m.stats).hi))
-  const up = Math.max(0, ...build.map((m) => buildWindow(m.stats).lo - m.stats.serenity))
-  const warm = most((m) => (needsLove(m.stats) ? WARM_AT - m.stats.serenity : 0) + down)
-  return (
-    down +
-    up +
-    Math.min(warm, WARM_AT - CALM_LOW) +
-    most((m) => (needsBuild(m.stats) ? phaseLeft('build', m.stats) : 0)) +
-    most((m) => phaseLeft('love', m.stats))
-  )
-}
-
-/**
- * `n` full enclos out of `pool` that take the least time together: runs of the list in likeness
- * order. What is left over waits for the next enclos, except `first`, which always goes in.
- */
-const alike = (pool: ReadonlyArray<WaveMount>, n: number, first: WaveMount): WaveMount[][] => {
-  const list = [...pool].sort(byLikeness)
-  const none = { work: Number.POSITIVE_INFINITY, groups: [] as WaveMount[][] }
-  // best[i]: the least work for k groups out of the first i mounts, k going up to n.
-  let best = Array.from({ length: list.length + 1 }, (_, i) =>
-    list.slice(0, i).includes(first) ? none : { work: 0, groups: [] as WaveMount[][] }
-  )
-  for (let k = 1; k <= n; k++) {
-    const prev = best
-    best = [none]
-    for (let i = 1; i <= list.length; i++) {
-      const skip = list[i - 1] === first ? none : best[i - 1]!
-      const from = prev[i - ENCLOS_SLOTS]
-      const run = list.slice(Math.max(0, i - ENCLOS_SLOTS), i)
-      const work = from ? from.work + groupWork(run) : none.work
-      best.push(work < skip.work ? { work, groups: [...from!.groups, run] } : skip)
-    }
-  }
-  return best[list.length]!.groups
-}
 
 /** Cut `list` into runs of the given sizes. */
 const cut = <T>(list: ReadonlyArray<T>, sizes: ReadonlyArray<number>): T[][] => {
@@ -344,9 +298,11 @@ const withGroups = (wave: Wave, groups: ReadonlyArray<WaveGroup>, now: number): 
 }
 
 /**
- * Give the planner's picks, best first, to the enclos that raise nobody. Serenity decides which
- * picks share an enclos, not which are raised: the first pick always goes in, and one passed over
- * (LOOK_AHEAD, only while other enclos go on) is among the first ones of the next enclos.
+ * Give the planner's picks, best first, to the enclos that raise nobody: strictly in its order.
+ * Serenity only decides which of them share an enclos when several are free. Until 2026-12-23 it
+ * also chose ten out of the next twenty, for a shorter calm phase. Clones keep the serenity they had
+ * after amour and newborns start anywhere, so it kept taking the cloned generation 1 mounts and
+ * leaving the new colours in the étable.
  *
  * While `more` can come, an enclos waits for ten mounts (GROUP_WAIT_MS, GROUP_MIN). Otherwise all
  * the picks go in, evenly over every free enclos: none stands empty while mounts are raised (asked
@@ -362,8 +318,8 @@ export function waveFill(
   if (!wave.groups) return wave // its next step works them out first
   const busy = new Set(raising(wave).map((g) => g.enclosId))
   const free = enclos.filter((e) => e.bound && !busy.has(e.id))
-  const taken = raisingIds(wave)
-  const ready = picks.filter((m) => joinable(m) && !taken.has(m.id))
+  const raised = raisingIds(wave)
+  const ready = picks.filter((m) => joinable(m) && !raised.has(m.id))
   if (!free.length || !ready.length) return wave
   const idleSince = Math.min(
     ...free.map((e) => wave.groups!.find((g) => g.enclosId === e.id)?.phaseAt ?? wave.startedAt)
@@ -378,12 +334,9 @@ export function waveFill(
       : ready.length
   const n = Math.min(free.length, wanted)
   if (!n) return wave
-  const room = n * ENCLOS_SLOTS
-  const even = Array.from({ length: n }, (_, i) => Math.floor((ready.length + n - 1 - i) / n))
-  const chosen =
-    ready.length > room
-      ? alike(ready.slice(0, room + (busy.size ? LOOK_AHEAD : 0)), n, ready[0]!)
-      : cut([...ready].sort(byLikeness), even)
+  const taken = ready.slice(0, n * ENCLOS_SLOTS)
+  const even = Array.from({ length: n }, (_, i) => Math.floor((taken.length + n - 1 - i) / n))
+  const chosen = cut([...taken].sort(byLikeness), even)
   const started = chosen.map(
     (ms, i): WaveGroup => ({
       enclosId: free[i]!.id,

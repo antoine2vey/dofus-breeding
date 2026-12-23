@@ -192,7 +192,8 @@ export const riderCandidates = (
  * The planner as the next enclos to fill see it. Without `wave`, all the bound enclos are empty and
  * everything in them is back in the étable, so its raise list (and the captures that fill what that
  * list leaves) cover every slot. With one, the enclos still raising are full and their mounts are in
- * them, and there is one enclos more than are free: the picks an enclos may choose from (LOOK_AHEAD).
+ * them, and there is one enclos more than are free: spare picks, in case one of the first cannot go in
+ * (not linked to a game mount yet, say).
  */
 export const wavePlan = (
   species: Species,

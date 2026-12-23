@@ -73,12 +73,11 @@ describe('which mounts share an enclos', () => {
     return { ...w, groups: w.groups!.map((g, i) => ({ ...g, phase: i ? 'love' : 'done' })) }
   }
 
-  it('an enclos that finishes takes the first pick and those of the next ten most like it', () => {
+  it('an enclos that finishes takes the first ten picks, whatever their serenity', () => {
     const picks = upTo(20, 101).map((id) => mount(id, id % 2 ? -300 : 4500))
     const w = waveFill(running(), picks, pens(2), NOW, { more: true })
     expect(w.groups?.[0]).toMatchObject({ enclosId: 1, phase: 'calm' })
-    expect(groupsOf(w)[0]).toEqual(upTo(20, 101).filter((id) => id % 2))
-    // Those passed over are the first picks of the next enclos.
+    expect(groupsOf(w)[0]).toEqual(upTo(10, 101))
     expect(raisingIds(w).has(1)).toBe(false)
   })
 

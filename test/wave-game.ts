@@ -43,6 +43,9 @@ export interface Ride {
   /** What the store shows: queued moves are already done in it. */
   stored: number | null
   since: number
+  /** Only when the herd's colours are played (scripts/herd-sim.ts). */
+  color?: string
+  parents?: ReadonlyArray<string>
 }
 
 export type Command =
@@ -71,6 +74,12 @@ export interface SimConfig {
   readonly ms: number
   readonly pens?: number
   readonly herd?: number
+  /** The herd to start from, in place of `herd` newborns. */
+  readonly start?: ReadonlyArray<Ride>
+  /** What the child of these two is, in place of the scarcer sex and no colour. */
+  readonly child?: (a: Ride, b: Ride, now: number) => Partial<Ride>
+  /** As the game (33 clonings of 2026-12-22): one of the two is kept, its serenity and sex with it. */
+  readonly cloneKeeps?: boolean
   readonly serenity?: (r: Rng) => number
   /** So many times every 110 min, an enclos at rate 20 for 30 to 90 min. */
   readonly slow?: number
@@ -139,7 +148,10 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
       since: now
     }
   }
-  while (rides.length < (cfg.herd ?? 94)) rides.push(born())
+  if (cfg.start) {
+    rides = structuredClone([...cfg.start])
+    nextId = Math.max(0, ...rides.map((r) => r.id)) + 1
+  } else while (rides.length < (cfg.herd ?? 94)) rides.push(born())
   const slowAt: Array<{ enclosId: number; from: number; to: number }> = []
   if (cfg.slow)
     for (let t = 0; t < cfg.ms; t += (110 * MIN) / cfg.slow) {
@@ -234,15 +246,21 @@ export function simulate(engine: Engine, cfg: SimConfig): SimResult {
       if (c.kind === 'breed') {
         if (a.state !== 'feconde' || b.state !== 'feconde' || a.sex === b.sex) return
         for (const r of [a, b]) r.state = 'sterile'
-        rides.push(born())
+        rides.push({ ...born(), ...cfg.child?.(a, b, now) })
         crosses++
       } else {
         if (a.state !== 'sterile' || b.state !== 'sterile') return
-        rides = rides.filter((r) => r !== b)
-        a.sex = scarce()
-        a.state = 'fertile'
-        a.s = { endurance: 0, maturite: 0, amour: 0, serenity: serenity(herdR) }
-        a.since = now
+        const [kept, gone] = cfg.cloneKeeps && herdR() < 0.5 ? [b, a] : [a, b]
+        rides = rides.filter((r) => r !== gone)
+        if (!cfg.cloneKeeps) kept.sex = scarce()
+        kept.state = 'fertile'
+        kept.s = {
+          endurance: 0,
+          maturite: 0,
+          amour: 0,
+          serenity: cfg.cloneKeeps ? kept.s.serenity : serenity(herdR)
+        }
+        kept.since = now
         clonings++
       }
     }
