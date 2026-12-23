@@ -123,6 +123,8 @@ export class FakeGame {
   intruder: string | undefined
   /** Validate is sent and nothing comes back for this ride's cross; the cross takes place or not. */
   readonly silent = new Map<string, 'crossed' | 'nothing'>()
+  /** Rides whose cross gives two children. */
+  readonly twins = new Set<string>()
   makinas: Array<{ id: number; qty: number; gen: number; sexChoice: boolean }> = []
   /** The sex a child gets when none is chosen; and what the switch really does. */
   nextSex: 'M' | 'F' = 'M'
@@ -175,6 +177,11 @@ export class FakeGame {
   }
   many(n: number, over: Partial<FakeRide> = {}): string[] {
     return Array.from({ length: n }, () => this.add(over).uuid)
+  }
+  /** The player puts a ride elsewhere; the lists show it at once. */
+  rehouse(uuid: string, paddock: number) {
+    this.rides.get(uuid)!.at = paddock
+    this.reload()
   }
   where(uuid: string): number | undefined {
     return this.rides.get(uuid)?.at
@@ -295,19 +302,22 @@ export class FakeGame {
   }
   private cross(a: string, b: string, chosen: 'M' | 'F' | null) {
     for (const u of [a, b]) this.rides.get(u)!.fertile = false
-    const n = this.rides.size + 1
     const asked = chosen && !this.switchWorks ? (chosen === 'M' ? 'F' : 'M') : chosen
-    const child: FakeRide = {
-      uuid: `${String(n).padStart(8, '0')}-0000-4000-8000-00000000c111`,
-      sex: asked ?? this.nextSex,
-      at: 0,
-      fertile: true,
-      colourId: 21
+    // Like the game: a single child leaves the second name as the last twins wrote it.
+    for (let i = 0; i < (this.twins.has(a) ? 2 : 1); i++) {
+      const n = this.rides.size + 1
+      const child: FakeRide = {
+        uuid: `${String(n).padStart(8, '0')}-0000-4000-8000-00000000c111`,
+        sex: asked ?? this.nextSex,
+        at: 0,
+        fertile: true,
+        colourId: 21
+      }
+      this.rides.set(child.uuid, child)
+      this.results[i] = child.uuid
+      if (this.shown === 'paddock' || this.underTab === 'live')
+        this.stable.push(this.entry(child.uuid))
     }
-    this.rides.set(child.uuid, child)
-    this.results = [child.uuid, null]
-    if (this.shown === 'paddock' || this.underTab === 'live')
-      this.stable.push(this.entry(child.uuid))
   }
   private clone(a: string, b: string) {
     this.rides.delete(b)

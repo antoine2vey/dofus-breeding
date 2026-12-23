@@ -1363,6 +1363,8 @@ interface LabTab<Result> {
   readonly error?: number
   /** Reads what the tab reports as the result, from its object. */
   readonly result: (client: BridgeClient, tab: Json) => Promise<Result | undefined>
+  /** The rides the tab names before Validate: born of an earlier pair, wherever they are now. */
+  readonly leftover?: (tab: Json) => ReadonlyArray<string>
 }
 
 /** What the cloning window shows as its result: the ride the game kept. */
@@ -1442,7 +1444,8 @@ const MATING_TAB: LabTab<ReadonlyArray<unknown>> = {
   result: async (_client, o) => {
     const named = MATING.results.map((k) => o[k])
     return named.some((v) => typeof v === 'string' && v) ? named : undefined
-  }
+  },
+  leftover: (o) => uuidsIn(MATING.results.map((k) => o[k]))
 }
 
 const CLONING_TAB: LabTab<CloneResult> = {
@@ -1935,6 +1938,7 @@ async function labSession<Seen, Result>(
       throw new LabRefusal(
         `the ${tab.name} window no longer shows the pair (state ${stateOf(last)})`
       )
+    for (const u of tab.leftover?.(last) ?? []) known.add(u)
     // From here on it may have taken place, whatever the call answers: a call that timed out still
     // runs on the game's next frame.
     progress.pressed = true
@@ -2046,7 +2050,9 @@ const uuidsIn = (result: ReadonlyArray<unknown> | undefined) =>
 
 /**
  * The children of one cross: the rides the stable lists that it did not list before. When the mating
- * window named them, all of those must be there, and only those count. Undefined: not shown yet.
+ * window named them, all of those must be there, and only those count. A name already known is not
+ * one of them: after twins, the window keeps the second one's name through the crosses with one
+ * child that follow (2026-12-23). Undefined: not shown yet.
  */
 export const childrenOf = (
   stable: ReadonlyArray<string>,
@@ -2054,7 +2060,7 @@ export const childrenOf = (
   result?: ReadonlyArray<unknown>
 ): string[] | undefined => {
   const fresh = stable.filter((u) => !known.has(u))
-  const named = uuidsIn(result)
+  const named = uuidsIn(result).filter((u) => !known.has(u))
   if (named.length && named.every((u) => fresh.includes(u))) return named
   return fresh.length > 0 && fresh.length >= named.length ? fresh : undefined
 }

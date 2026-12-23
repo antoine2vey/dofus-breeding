@@ -55,6 +55,26 @@ describe('breedPairs', () => {
       expect(game.shown).toBe('paddock')
     }, 15_000)
 
+  it('goes on after twins, though the window keeps naming the second one', async () => {
+    game = new FakeGame()
+    const asks = pairs(3)
+    game.twins.add(asks[0]!.a)
+    const ends = await breed(asks, { showMs: 500 })
+    const born = [...game.rides.keys()].filter((u) => u.endsWith('c111'))
+    expect(ends.map(children)).toEqual([[born[0], born[1]], [born[2]], [born[3]]])
+  }, 15_000)
+
+  it('goes on after twins of an earlier session, the second one since put in an enclos', async () => {
+    game = new FakeGame()
+    const [first, next] = pairs(2)
+    game.twins.add(first!.a)
+    const [twins] = await breed([first!])
+    const [, second] = children(twins!) as string[]
+    game.rehouse(second!, 2)
+    const [end] = await breed([next!], { showMs: 500 })
+    expect(children(end!)).toEqual([[...game.rides.keys()].at(-1)])
+  }, 15_000)
+
   it('stops at a pair the game refuses: window handed back, the later pairs unsent', async () => {
     game = new FakeGame()
     const asks = pairs(3)
@@ -175,5 +195,6 @@ describe('childrenOf', () => {
     expect(childrenOf([x, y], new Set([x]), [null, null])).toEqual([y])
     expect(childrenOf([x], new Set([x]), [y, null])).toBeUndefined()
     expect(childrenOf([x, y], new Set([x]), [y, z])).toBeUndefined() // the second twin is to come
+    expect(childrenOf([x, y, z], new Set([x, y]), [z, y])).toEqual([z]) // y: a twin born before
   })
 })
