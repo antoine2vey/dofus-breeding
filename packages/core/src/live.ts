@@ -369,9 +369,14 @@ export function reconcile(
    * - in a partial read a candidate may just sit in a paddock we did not see: an unknown uuid that
    *   still has one is held back (unmatched) until a whole-herd read settles it.
    * - twins (same name, colour, sex, level and XP: fresh unnamed captures) pair by their gauges:
-   *   endurance, maturité and amour do not move while the game is closed, so a raised mount is
-   *   never swapped with an unraised twin (2026-12-17: five built captures were swapped with five
-   *   from the étable after a restart, and the wave pulled them out of their enclos).
+   *   a raised mount is never swapped with an unraised twin (2026-12-17: five built captures were
+   *   swapped with five from the étable after a restart, and the wave pulled them out of their
+   *   enclos).
+   * - gauges alone do not tell raised mounts apart: they grow on the server while the client is
+   *   frozen or closed (2026-12-25: 71 rows of 170 swapped after a restart, 18 of them in enclos,
+   *   and 39 moves made for nothing). The parents' colours never change, so they must agree. Serenity
+   *   only moves in an enclos with a serenity bar on, so an equal one goes first, then the same
+   *   enclos, then the closest gauges.
    * - a child of our own cross (state.born) is new whatever it looks like, and a partial read never
    *   gives away the row of a mount in an enclos it does not show (2026-12-22: crosses now go on
    *   while the enclos are full; 3 newborns of 22 took the row of a level 1 twin being raised, which
@@ -386,11 +391,31 @@ export function reconcile(
       event.kind === 'snapshot' ? event.mounts : event.kind === 'tick' ? [event.mount] : []
     const twinKey = (name: string, colour: string, sex: string) =>
       `${name}\u0000${colour}\u0000${sex}`
+    const parentsKey = (colours: ReadonlyArray<string>) =>
+      colours.length === 2 ? [...colours].sort().join('\u0000') : undefined
+    const parentsOf = new Map<string, string | undefined>()
+    /** Parents' colours known on both sides: do they agree? undefined = not known. */
+    const sameParents = (m: ObservedMount, o: LiveMount) => {
+      const [now, before] = [parentsOf.get(m.uuid), parentsKey(o.grandparents)]
+      return now && before ? now === before : undefined
+    }
+    const sameSerenity = (m: ObservedMount, o: LiveMount) => m.serenity === o.stats.serenity
+    const sameEnclos = (m: ObservedMount, o: LiveMount) =>
+      typeof m.enclosIndex === 'number' &&
+      o.enclosId !== null &&
+      byEnclosGameId.get(String(m.enclosIndex))?.id === o.enclosId
     const fresh = new Map<string, Array<{ m: ObservedMount }>>()
     for (const m of observed) {
       if (byUuid.has(m.uuid) || state.born?.has(m.uuid)) continue
-      const { colour } = resolveColor(species, m.colourId, m.parentColourIds, m.name, idToName)
+      const { colour, grandparents } = resolveColor(
+        species,
+        m.colourId,
+        m.parentColourIds,
+        m.name,
+        idToName
+      )
       if (!colour) continue
+      parentsOf.set(m.uuid, parentsKey(grandparents))
       const k = twinKey(m.name, colour, m.sex)
       fresh.set(k, [...(fresh.get(k) ?? []), { m }])
     }
@@ -423,36 +448,49 @@ export function reconcile(
       let rest: ObservedMount[] = []
       for (const { m } of news) {
         const same = left.filter(
-          (o) => known(m.level) && known(m.xp) && o.level === m.level && o.xp === m.xp
+          (o) =>
+            known(m.level) &&
+            known(m.xp) &&
+            o.level === m.level &&
+            o.xp === m.xp &&
+            sameParents(m, o) !== false
         )
-        // Twins: the one whose gauges match, when exactly one does.
-        const twin = same.length > 1 ? same.filter((o) => gaugeGap(m, o) === 0) : same
+        // Twins: the one whose gauges and serenity match, when exactly one does.
+        const twin =
+          same.length > 1 ? same.filter((o) => gaugeGap(m, o) === 0 && sameSerenity(m, o)) : same
         if (twin.length === 1 && !outOfSight(twin[0]!)) {
           relinkPlan.set(m.uuid, twin[0])
           left = left.filter((o) => o !== twin[0])
         } else rest.push(m)
       }
       if (complete) {
-        // Every allowed pair (XP never goes down), closest gauges first, then the lowest rank.
+        // Every allowed pair (XP never goes down), in the order above, then the lowest rank.
         const lone = left.length === 1 && rest.length === 1
-        const pairs: Array<{ m: ObservedMount; o: LiveMount; gap: number }> = []
+        const pairs: Array<{ m: ObservedMount; o: LiveMount; unlike: number; gap: number }> = []
         for (const m of rest)
           for (const o of left) {
+            const parents = sameParents(m, o)
+            if (parents === false) continue
             const gap = gaugeGap(m, o)
+            const unlike = (sameSerenity(m, o) ? 0 : 2) + (sameEnclos(m, o) ? 0 : 1)
             if (
               known(m.level) && known(m.xp) && known(o.level) && known(o.xp)
                 ? (o.level <= m.level && o.xp <= m.xp) ||
                   // Level and XP can come back lower after a restart (2026-12-18: six raised wave
                   // members re-issued up to 3 levels / ~2500 XP below their rows, amour a little
-                  // higher): a small drop with matching gauges is still the same mount.
+                  // higher): a small drop with matching gauges is still the same mount, and so is
+                  // one with the same parents and serenity, however long its gauges grew.
                   (o.level - m.level <= RELINK_LEVEL_DROP &&
                     m.gauges.length >= 3 &&
-                    gap <= RELINK_XP_DROP_GAUGE_GAP)
+                    (gap <= RELINK_XP_DROP_GAUGE_GAP || (parents === true && sameSerenity(m, o))))
                 : lone
             )
-              pairs.push({ m, o, gap })
+              pairs.push({ m, o, unlike, gap })
           }
-        pairs.sort((a, b) => a.gap - b.gap || rank(a.m) - rank(b.m) || rank(a.o) - rank(b.o))
+        pairs.sort(
+          (a, b) =>
+            a.unlike - b.unlike || a.gap - b.gap || rank(a.m) - rank(b.m) || rank(a.o) - rank(b.o)
+        )
         const usedM = new Set<ObservedMount>()
         const usedO = new Set<LiveMount>()
         for (const p of pairs) {

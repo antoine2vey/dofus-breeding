@@ -432,3 +432,88 @@ describe('reconcile — newborns while enclos are full', () => {
     expect(run(s, snap([twin()])).kinds).toContain('relink')
   })
 })
+
+describe('reconcile — every uuid re-issued after the game was restarted', () => {
+  // 2026-12-25: mounts in enclos went on growing on the server while the client was frozen. Look-alikes
+  // were told apart by their gauges alone: 71 rows of 170 swapped, and 39 moves made for nothing.
+  const COLOURS = ['Amande et Dorée', 'Rousse', 'Dorée', 'Amande']
+  const named = (id: number) => COLOURS[id]
+  const enclos = [7, 8].map((id) => ({ ...state().enclos[0]!, id, gameId: String(id - 5) }))
+  const row = (id: number, over: Partial<LiveMount>): LiveMount =>
+    mount({ id, gameUuid: `old-${id}`, name: '', level: 14, xp: 1960, ...over })
+  const stats = (amour: number, serenity: number) => ({
+    endurance: 20000,
+    maturite: 20000,
+    amour,
+    serenity
+  })
+  const ride = (id: number, amour: number, serenity: number, over: Record<string, unknown> = {}) =>
+    observed({
+      uuid: `new-${id}`,
+      name: '',
+      colourId: 0,
+      level: 18,
+      xp: 3250,
+      serenity,
+      gauges: [
+        { kind: 2, value: 20000 },
+        { kind: 1, value: 20000 },
+        { kind: 0, value: amour }
+      ],
+      ...over
+    })
+  /** Row id → uuid it was given. */
+  const links = (mounts: LiveMount[], rides: ReturnType<typeof observed>[]) => {
+    const { patches } = reconcile(state({ mounts, enclos }), 'dragodinde', snap(rides), 1, named)
+    expect(patches.some((p) => p.kind === 'insert')).toBe(false)
+    return Object.fromEntries(
+      patches.flatMap((p) => (p.kind === 'relink' ? [[p.id, p.uuid]] : [])).sort()
+    )
+  }
+
+  it('an equal serenity comes before closer gauges', () => {
+    const rows = [
+      row(1, { enclosId: 7, stats: stats(3700, 81) }),
+      row(2, { enclosId: 8, stats: stats(3900, 147) })
+    ]
+    const rides = [ride(1, 6300, 81, { enclosIndex: 2 }), ride(2, 6000, 147, { enclosIndex: 3 })]
+    expect(links(rows, rides)).toEqual({ 1: 'new-1', 2: 'new-2' })
+  })
+
+  it('the same enclos decides when serenity moved', () => {
+    const rows = [
+      row(1, { enclosId: 7, stats: stats(3700, -50) }),
+      row(2, { enclosId: 8, stats: stats(3900, -60) })
+    ]
+    const rides = [ride(1, 6300, 200, { enclosIndex: 2 }), ride(2, 6000, 210, { enclosIndex: 3 })]
+    expect(links(rows, rides)).toEqual({ 1: 'new-1', 2: 'new-2' })
+  })
+
+  it('other parents mean another mount, in the étable too', () => {
+    const born = { level: 1, xp: 0, stats: stats(0, 0) }
+    const rows = [
+      row(1, { ...born, grandparents: ['Rousse', 'Dorée'] }),
+      row(2, { ...born, grandparents: ['Amande', 'Dorée'] })
+    ]
+    const at1 = { level: 1, xp: 0, enclosIndex: null }
+    const rides = [
+      ride(2, 0, 0, { ...at1, parentColourIds: [2, 3] }),
+      ride(1, 0, 0, { ...at1, parentColourIds: [2, 1] })
+    ]
+    expect(links(rows, rides)).toEqual({ 1: 'new-1', 2: 'new-2' })
+  })
+
+  it('a lower level keeps its row however long its gauges grew, with the same parents and serenity', () => {
+    const rows = [
+      row(1, {
+        enclosId: 7,
+        level: 20,
+        xp: 4000,
+        stats: stats(3700, 81),
+        grandparents: ['Rousse', 'Dorée']
+      })
+    ]
+    const rides = [ride(1, 6300, 81, { enclosIndex: 2, parentColourIds: [1, 2] })]
+    expect(links(rows, rides)).toEqual({ 1: 'new-1' })
+  })
+})
