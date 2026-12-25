@@ -302,6 +302,40 @@ describe('planRestock, crafting', () => {
     expect(route).toMatchObject({ kind: 'craft', fuel: { id: GIGA }, count: 2, cost: 10486 })
   })
 
+  it('does not count a lone bargain for the whole need', () => {
+    // As the eggs of 2026-12-25: one at 1399, the next ones near their average.
+    const read = new Map(ingredients).set(8083, [
+      { lot: 1, price: 1000 },
+      { lot: 10, price: 36000 }
+    ])
+    const { route } = craft({ offers: read }).bars[0]!
+    // Grands: 1000 + 9 at the average, no longer 10 at 1000. Still the cheapest here.
+    expect(route).toMatchObject({ kind: 'craft', fuel: { id: GRAND } })
+    expect(route!.cost).toBe(1000 + 9 * 2947 + 10 * (31 + 512))
+    const stones = route!.lines.find((l) => l.itemId === 8083)!
+    // What is bought is still at the price listed now.
+    expect('purchases' in stones && stones.purchases[0]).toEqual({
+      itemId: 8083,
+      lot: 1,
+      price: 1000
+    })
+  })
+
+  it('takes the other craft when the cheap one is so for its first item only', () => {
+    const read = new Map(ingredients)
+      .set(8083, lots(1000, 41000))
+      .set(8055, lots(1000, 10000))
+      .set(14512, lots(2900, 29000))
+    expect(craft({ offers: read }).bars[0]!.route).toMatchObject({ fuel: { id: GIGA }, count: 8 })
+  })
+
+  it('trusts a price somewhat under the average, and a bigger lot as cheap', () => {
+    const near = craft({ offers: new Map(ingredients).set(8083, lots(2100, 41000)) })
+    expect(near.bars[0]!.route!.cost).toBe(10 * (31 + 2100 + 512))
+    const deep = craft({ offers: new Map(ingredients).set(8083, lots(1000, 11000)) })
+    expect(deep.bars[0]!.route!.cost).toBe(10 * (31 + 1000 + 512))
+  })
+
   it('takes a lot of 10 of an ingredient whose singles are abnormal, and counts all of it', () => {
     const read = new Map(ingredients).set(593, lots(9000, 310))
     const { route } = craft({ needs: need(16000), offers: read }).bars[0]!

@@ -176,7 +176,10 @@ export interface RestockInput {
   readonly rules?: Partial<RestockRules>
 }
 
-/** An item to buy. Only a line priced from read offers names purchases. */
+/**
+ * An item to buy. Only a line priced from read offers names purchases, at the prices listed now:
+ * `cost` is what they should come to, more when a lot is alone at its price.
+ */
 export type BuyLine = { readonly itemId: number; readonly count: number; readonly cost: number } & (
   | { readonly estimated: true }
   | { readonly estimated: false; readonly purchases: ReadonlyArray<Purchase> }
@@ -224,31 +227,76 @@ export interface RestockPlan {
   readonly toRead: ReadonlyArray<number>
 }
 
-/** Cheapest lots giving `count` to `max` items, biggest lots first. */
+/** A lot, and what the next ones of its size will likely cost. */
+interface Shelf {
+  readonly first: Purchase
+  readonly next: number
+}
+
+/**
+ * The game shows the cheapest lot of each size only. Far under what the bigger lots and the average
+ * say, it is likely alone at that price: 1 egg at 1399, the 47 after the third at 4400 to 4700
+ * (2026-12-25), when a craft was chosen for 50 at 1399.
+ */
+const shelfOf = (
+  first: Purchase,
+  read: ReadonlyArray<Offer>,
+  average: number | undefined,
+  rules: RestockRules
+): Shelf => {
+  const usual = Math.min(
+    average ?? Infinity,
+    ...read.flatMap(({ lot, price }) =>
+      lot > first.lot && isLot(lot) && isPrice(price) ? price / lot : []
+    )
+  )
+  const alone = Number.isFinite(usual) && first.price * rules.maxOverAverage < usual * first.lot
+  return { first, next: alone ? usual * first.lot : first.price }
+}
+
+/** Cheapest lots giving `count` to `max` items, biggest lots first, and what they should cost. */
 function composeLots(
   count: number,
   max: number,
-  offers: ReadonlyArray<Purchase>,
+  shelves: ReadonlyArray<Shelf>,
   perPurchase: number
-): Purchase[] | undefined {
-  const best: Array<{ cost: number; last?: Purchase }> = [{ cost: 0 }]
-  let end: number | undefined
+): { readonly purchases: Purchase[]; readonly cost: number } | undefined {
+  interface Pile {
+    /** With `perPurchase`, to compare. */
+    readonly weight: number
+    readonly cost: number
+    readonly last?: Purchase
+    readonly under?: Pile
+  }
+  const none: Pile = { weight: Infinity, cost: Infinity }
+  const add = (under: Pile, last: Purchase, price: number): Pile => ({
+    weight: under.weight + price + perPurchase,
+    cost: under.cost + price,
+    last,
+    under
+  })
+  const best: Pile[] = [{ weight: 0, cost: 0 }]
   for (let n = 1; n <= max; n++) {
-    let cheapest: { cost: number; last?: Purchase } = { cost: Infinity }
-    for (const offer of offers) {
-      const cost = (best[n - offer.lot]?.cost ?? Infinity) + offer.price + perPurchase
-      if (cost < cheapest.cost) cheapest = { cost, last: offer }
+    let cheapest = none
+    for (const { first, next } of shelves) {
+      const pile = add(best[n - first.lot] ?? none, first, next)
+      if (pile.weight < cheapest.weight) cheapest = pile
     }
     best.push(cheapest)
-    if (n >= count && cheapest.cost < (end === undefined ? Infinity : best[end]!.cost)) end = n
   }
-  if (end === undefined) return undefined
+  // The lots alone at their price, once each.
+  for (const { first, next } of shelves)
+    if (next > first.price)
+      for (let n = max; n >= first.lot; n--) {
+        const pile = add(best[n - first.lot]!, first, first.price)
+        if (pile.weight < best[n]!.weight) best[n] = pile
+      }
+  let end = none
+  for (let n = count; n <= max; n++) if (best[n]!.weight < end.weight) end = best[n]!
+  if (end === none) return undefined
   const purchases: Purchase[] = []
-  for (let last = best[end]!.last; last; last = best[end]!.last) {
-    purchases.push(last)
-    end -= last.lot
-  }
-  return purchases.sort((a, b) => b.lot - a.lot)
+  for (let pile: Pile | undefined = end; pile?.last; pile = pile.under) purchases.push(pile.last)
+  return { purchases: purchases.sort((a, b) => b.lot - a.lot), cost: end.cost }
 }
 
 const sum = (ns: ReadonlyArray<number>) => ns.reduce((a, b) => a + b, 0)
@@ -279,14 +327,15 @@ function priceLine(
     else fair.push({ itemId, lot, price })
   }
   if (fair.length === 0) return refusal
-  const purchases = composeLots(count, Math.max(count, max), fair, rules.perPurchase)
-  if (!purchases) return { reason: 'lots-too-big', itemId, count }
+  const average = averageOf(averages, itemId)
+  const shelves = fair.map((first) => shelfOf(first, read, average, rules))
+  const lots = composeLots(count, Math.max(count, max), shelves, rules.perPurchase)
+  if (!lots) return { reason: 'lots-too-big', itemId, count }
   return {
     estimated: false,
     itemId,
-    count: sum(purchases.map((p) => p.lot)),
-    cost: sum(purchases.map((p) => p.price)),
-    purchases
+    count: sum(lots.purchases.map((p) => p.lot)),
+    ...lots
   }
 }
 

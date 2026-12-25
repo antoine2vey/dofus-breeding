@@ -171,6 +171,8 @@ export const refusalWhy = (why: RouteRefusal): string => {
   }
 }
 
+const sum = (ns: ReadonlyArray<number>) => ns.reduce((a, b) => a + b, 0)
+
 /** `40 times 1 at 47 + 1 at 49` */
 const lotsText = (purchases: ReadonlyArray<Purchase>): string => {
   const times = new Map<string, number>()
@@ -185,7 +187,10 @@ export const routeText = ({ kind, fuel, count, cost, lines }: Route): string => 
   const parts = lines.map((line) => {
     const lots = line.estimated
       ? `about ${Math.round(line.cost)}, not read yet`
-      : lotsText(line.purchases)
+      : lotsText(line.purchases) +
+        (line.cost > sum(line.purchases.map((p) => p.price))
+          ? `, about ${Math.round(line.cost)} in all: few at that price`
+          : '')
     return `${line.count} × ${nameOf(line.itemId)} [${lots}]`
   })
   const toPay = parts.length > 0 ? `to buy: ${parts.join(', ')}` : 'nothing to buy, all carried'

@@ -18,6 +18,7 @@ import {
   type BarNeed,
   type BarRestock,
   compareRoutes,
+  DEFAULT_RESTOCK_RULES,
   EMPTY_LEDGER,
   FUELS,
   type Fuel,
@@ -707,7 +708,15 @@ const planOuting = (
         ])
       if (!fuel) return plan
       const instead = buying(need, craftRefused)
-      return instead.route && instead.route.cost < price ? instead : plan
+      if (instead.route && instead.route.cost < price) return instead
+      // A price that climbed on the way can make another craft cheaper, even from nothing.
+      const other = planBar(need, {})
+      return other.route?.kind === 'craft' &&
+        other.route.fuel.id !== fuel.id &&
+        other.route.lines.length > 0 &&
+        other.route.cost < price * (1 - DEFAULT_RESTOCK_RULES.minCraftSaving)
+        ? other
+        : plan
     }
 
     const startedFirst = [...wanted].sort(

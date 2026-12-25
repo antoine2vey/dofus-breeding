@@ -339,6 +339,24 @@ describe('a big trip', () => {
     expectHome(run)
   })
 
+  it('goes over to another craft when a price climbs on the way', async () => {
+    const [LEAF, SCALE] = [8055, 14512]
+    const run = await trip({
+      craft: true,
+      needs: { 3: 160000 },
+      averages: new Map(averages).set(LEAF, 1447).set(SCALE, 2900),
+      shelves: shelves({
+        [STONE]: { 1: Array.from({ length: 60 }, (_, i) => (i < 1 ? 2947 : 4400)) },
+        [LEAF]: { 1: 1447, 10: 14470 },
+        [SCALE]: { 1: 2900, 10: 29000 }
+      })
+    })
+    expect(count(run.out.crafted, GIGA)).toBeGreaterThan(0)
+    expect(count(run.out.bought, STONE)).toBe(1)
+    expect(run.out.missing).toEqual([])
+    expectHome(run)
+  })
+
   it('crafts what it bought when it reaches its number of purchases', async () => {
     const run = await trip({
       craft: true,
@@ -970,6 +988,7 @@ describe('bounds', () => {
           return [{ lot: 1, price: Math.round((add * (4000 + reads)) / 10000) }]
         }
       }),
+      averages: new Map(FUELS.map((f) => [f.id, (f.add * 4000) / 10000])),
       needs: { 3: 120_000 }
     })
     expect(run.out.cut).toEqual({ reason: 'bound', bound: 'reads' })
