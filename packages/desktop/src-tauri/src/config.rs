@@ -47,6 +47,9 @@ pub struct Options {
     pub auto_inject: bool,
     /// Close and restart the game when it freezes (only while `automate` is on).
     pub auto_restart: bool,
+    /// Close the game while every enclos is in a long phase, and start it again when one ends (only
+    /// while `automate` is on).
+    pub auto_pause: bool,
 }
 
 impl Default for Options {
@@ -63,6 +66,7 @@ impl Default for Options {
             optimakina: false,
             auto_inject: true,
             auto_restart: true,
+            auto_pause: false,
         }
     }
 }
@@ -173,6 +177,12 @@ mod tests {
     #[test]
     fn a_config_from_before_the_restock_never_spends() {
         assert!(!with("").options.restock);
+    }
+
+    #[test]
+    fn a_config_from_before_the_pauses_never_closes_the_game() {
+        assert!(!with("").options.auto_pause);
+        assert!(with(r#","autoPause":true"#).options.auto_pause);
     }
 
     #[test]

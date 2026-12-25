@@ -29,7 +29,7 @@ import { cloningStatus, runCloning } from './Cloning.js'
 import { cycleStatus, overlaps, runCycle } from './Cycle.js'
 import { rememberBridge } from './LiveFeed.js'
 import { queueNewColors } from './News.js'
-import { besideWave, observeRides, refillWave, runWave } from './Pipeline.js'
+import { besideWave, observeRides, refillWave, runWave, waveWaits } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -292,6 +292,11 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
     const pipeline =
       soon || (!!wave && wave.phase !== 'done') || !!(yield* cycleStatus(species))?.on
 
+    // Nothing runs, waits or keeps failing: the character may log off until an enclos needs it.
+    const settled =
+      !soon && !stuck.length && !result.unmatched.length && !(yield* openCommands).length
+    const idle = settled ? yield* guard('idle check', waveWaits(species, beside)) : null
+
     yield* repo.recordLiveEvents(build, [
       {
         kind: 'bridge',
@@ -324,5 +329,5 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
       )
     }
     publish(uid)
-    return { ...result, events: events.map((e) => e.kind), pipeline, soon }
+    return { ...result, events: events.map((e) => e.kind), pipeline, soon, idle }
   })

@@ -24,7 +24,7 @@ pub struct GameStatus {
     pub bridge: bool,
     /// Why the bridge is not there, or how the last attempt went.
     pub note: Option<String>,
-    /// What the watchdog is doing about a frozen game.
+    /// What the watchdog is doing to bring the game back, after a freeze or a pause.
     pub restart: Option<String>,
 }
 

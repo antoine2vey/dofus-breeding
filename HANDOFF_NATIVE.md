@@ -845,3 +845,13 @@ Checks:
 
 - `scripts/golden-herd.ts`: everything the planner says of a copy of `live.db`, to compare two versions byte for byte. Against the code before this, on the herd of 2026-12-23 16:55 (166 muldos, 124 dragodindes): identical, as it is, over 40 crosses played on it, and in four forecast games played to their end.
 - `scripts/gift-sim.ts`: a received herd played with births only. Volkornes, five enclos at 20 a tick, nothing captured, 116 colours to be born: two of each colour of generations 7 to 10 (130 mounts) give 67, four of each 84 and 85, eight of each 103, 200 at random 82 and 76, four of each with 80 captured generation 1 mounts 102. Then the herd is dry and asks for captures.
+
+### Off the game during the long phases (2026-12-25)
+
+Option *Déconnecter le personnage pendant les longues phases*, off by default. The bars run on the server, so while every enclos is in endurance + maturité or in amour the character is not needed.
+
+- The engine says in its answer to each read what every enclos still waits for (`idle`: `waveIdle` in `packages/core/src/pause.ts`), and only when no command, cross, cloning or repeated failure is open and every mount was read in its enclos. A free enclos that will start with eight or nine mounts gives a date too (`waveFillAt`).
+- The companion (`packages/live/src/pause.ts`) dates the return at the end of the first phase to finish. Every bar that is on must hold its step until then: those that would not are filled first, even above their refill level, and what is missing goes through the usual supply trip. A trip put off is waited for up to 45 min. Without fuel to be had, it leaves with the later date the slower bar gives, but never when a bar a phase waits for would run dry. Under 20 min it stays.
+- `paused-until` (Unix ms, data folder) is the only shared state. The companion writes it, and deletes it once a read has reached the engine. `watchdog.rs` closes the game on it, starts it at the date and has the window opened again (`reopen.ts`); a return that fails is tried again every 30 min. The engine only reads it, and expects no read until 12 min after the date.
+- The game is not closed while its window is in front and the PC was touched in the last 5 min, nor while two clients run. One the player starts during a pause is left alone until they close it.
+- Not tried on the real game yet: closing it on a date and coming back hours later.

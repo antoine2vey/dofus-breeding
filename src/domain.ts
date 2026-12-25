@@ -1,8 +1,9 @@
 // Pure domain logic for the mount simulation — no Effect, no IO, fully testable.
 
-import { BAR_MAX, FUEL_STEPS, type ReproStatus, SPECIES, type Species } from '@dd/core'
+import { BAR_MAX, bandRate, type ReproStatus, SPECIES, type Species } from '@dd/core'
 
 export type { ReproStatus, Species }
+export { bandRate }
 
 /** The parents' level the engine plans with: the herd breeds at about level 39 (the cross's
  *  target-gen chance grows with the parents' levels), not the 60 it assumed before. */
@@ -99,12 +100,6 @@ export interface Enclos {
   /** Game enclos index (1..6) once bound — the destination a move command must name. */
   readonly gameId?: string | null
   readonly mounts: ReadonlyArray<Mount>
-}
-
-/** Fuel value -> units gained/lost this tick (and units the fuel bar drains). */
-export const bandRate = (fuel: number): number => {
-  if (fuel <= 0) return 0
-  return (Object.values(FUEL_STEPS).find((s) => fuel <= s.to) ?? FUEL_STEPS[4]).rate
 }
 
 export const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))

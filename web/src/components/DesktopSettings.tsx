@@ -7,14 +7,20 @@ import { dailyFuel, FuelEstimate, usePrices, whole } from './FuelEstimate'
 import { BARS, lasting } from './liveShared'
 
 const SWITCHES: {
-  key: 'automate' | 'refuel' | 'optimakina' | 'autoInject' | 'autoRestart'
+  key: 'automate' | 'refuel' | 'optimakina' | 'autoInject' | 'autoRestart' | 'autoPause'
   label: string
+  hint?: string
 }[] = [
   { key: 'automate', label: 'Agir en jeu (sinon : lecture seule)' },
   { key: 'refuel', label: 'Recharger les jauges des enclos avec les extraits' },
   { key: 'optimakina', label: 'Utiliser les Optimakinas sur les plus hautes générations' },
   { key: 'autoInject', label: 'Installer le pont dans Dofus dès que le jeu est lancé' },
-  { key: 'autoRestart', label: 'Relancer Dofus quand il est gelé depuis 3 min' }
+  { key: 'autoRestart', label: 'Relancer Dofus quand il est gelé depuis 3 min' },
+  {
+    key: 'autoPause',
+    label: 'Déconnecter le personnage pendant les longues phases (endurance + maturité, amour)',
+    hint: 'Il recharge d’abord les jauges, et rachète du carburant si le rachat est activé. Il revient seul quand un enclos a fini sa phase. Demande l’installation automatique du pont.'
+  }
 ]
 
 /** One step for each bar. A change is shown while the slider moves, and saved when it is let go. */
@@ -151,10 +157,12 @@ export function DesktopSettings({
               <input
                 type="checkbox"
                 checked={options[s.key]}
+                disabled={s.key === 'autoPause' && !options.autoInject}
                 onChange={(e) => change({ [s.key]: e.target.checked })}
               />{' '}
               {s.label}
             </label>
+            {s.hint && <div className="hint">{s.hint}</div>}
             {s.key === 'refuel' && (
               <div>
                 <GaugeSteps

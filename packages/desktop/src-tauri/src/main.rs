@@ -1,6 +1,6 @@
 // The desktop app. It owns everything the old scripts/live-stack.ps1 started by hand: the engine and
 // the companion (services.rs), the bridge in the game (injector.rs), and the restart of a frozen game
-// (watchdog.rs). The window shows the same
+// and the pauses between the long phases (watchdog.rs). The window shows the same
 // React app as the hosted version, talking to the engine on 127.0.0.1 with a key only it knows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -143,6 +143,7 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
                     ("BACKUP_DIR".into(), data_dir().join("backups").display().to_string()),
                     ("DD_LIVE_LOG_DIR".into(), log_dir.clone()),
                     ("SPENDING_FILE".into(), data_dir().join("spending.json").display().to_string()),
+                    ("PAUSE_FILE".into(), watchdog::pause_file().display().to_string()),
                 ],
             }
         })
@@ -158,6 +159,12 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
             // Given even with the purchases off: a trip they were switched off in still has to end.
             args.extend(["--spending-file".into(), data_dir().join("spending.json").display().to_string()]);
             args.extend(["--reopen-file".into(), watchdog::reopen_file().display().to_string()]);
+            // Given even with the pauses off: the companion ends the one it comes back from.
+            args.extend(["--pause-file".into(), watchdog::pause_file().display().to_string()]);
+            // Nothing could be read after a return without the bridge.
+            if o.auto_pause && o.auto_inject {
+                args.push("--pause".into());
+            }
             if o.refuel {
                 let steps = o.fuel_steps.map(|step| step.to_string()).join(",");
                 args.extend(["--refuel".into(), "--fuel-step".into(), steps]);
@@ -214,7 +221,7 @@ fn main() {
                 let config = config.clone();
                 watchdog::start(game.clone(), move || {
                     let o = &config.lock().unwrap().options;
-                    o.automate && o.auto_restart
+                    watchdog::Allowed { automate: o.automate, restart: o.auto_restart, pause: o.auto_pause && o.auto_inject }
                 });
             }
             app.manage(Desktop { config, game, engine, companion });

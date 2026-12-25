@@ -12,6 +12,7 @@ import { guard, stuckNow } from './Engine.js'
 import { lastReadAt } from './LiveFeed.js'
 import { queueRecap } from './News.js'
 import { loseUnsettled, sendQueued } from './Outbox.js'
+import { pausedUntil, RETURN_MS } from './Pause.js'
 import { Repo } from './Repo.js'
 import type { Announced } from './repo/outbox.js'
 import { requireUserId, withUser } from './tenant.js'
@@ -70,7 +71,9 @@ const problemsIn = (species: Species, now: number) =>
     const out: Problem[] = []
     if (cycle?.on) {
       const silent = now - Math.max(lastReadAt(uid, species) ?? startedAt, startedAt)
-      if (silent > SILENT_MS && !readsPaused(notices.get(uid)?.get(TRIP), now))
+      const until = pausedUntil()
+      const away = until !== null && now < until + RETURN_MS
+      if (silent > SILENT_MS && !away && !readsPaused(notices.get(uid)?.get(TRIP), now))
         out.push({
           key: 'game',
           level: 'problem',

@@ -23,6 +23,9 @@
 //                                   file holds the accounts, and what a cut trip left to finish
 //   --bridge --execute --reopen-file <file>  open the breeding window again when this file says that
 //                                   the desktop app has just restarted a frozen game (reopen.ts)
+//   --bridge --execute --pause-file <file> [--pause]  log the character off while the enclos are in
+//                                   their long phases, with the bars filled first (pause.ts). The file
+//                                   tells the desktop app until when
 //   --bridge --restock-trial maturite --spending-file <file> [--fuel-step N]  one whole trip for
 //                                   20000 points of one bar. SPENDS KAMAS (20000 at most). Stop the
 //                                   companion first
@@ -72,6 +75,7 @@ import {
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
 import { createWorld } from './market.js'
+import { createPause, TRIP_SOON_MS } from './pause.js'
 import { createReopen } from './reopen.js'
 import {
   createFileStore,
@@ -123,6 +127,7 @@ const fuelSteps = fuelStepsOrExit()
 const BAR_NAMES = ['Sérénité −', 'Sérénité +', 'Endurance', 'Maturité', 'Amour', 'XP']
 const spendingFile = opt('spending-file', '')
 const reopenFile = opt('reopen-file', '')
+const pauseFile = opt('pause-file', '')
 const kamasOrExit = (name: string, fallback: number): number => {
   if (!flag(name)) return fallback
   const n = Number(opt(name, 'NaN'))
@@ -790,13 +795,16 @@ const runBridge = async () => {
     )
     return low?.index
   }
-  const runRefuel = async (paddock: number) => {
-    if (!(await alive())) return
-    const out = await refuelPaddock(client, paddock, { steps: fuelSteps })
+  /** How long the paddock rests, once filled as far as the stock goes; undefined: to be tried again. */
+  const runRefuel = async (
+    paddock: number,
+    also: ReadonlyArray<number> = []
+  ): Promise<number | undefined> => {
+    if (!(await alive())) return undefined
+    const out = await refuelPaddock(client, paddock, { steps: fuelSteps, also })
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
-    const outOfFuel =
-      restocking && !!out.unreadable && !!(await restock?.outOfFuel().catch(() => false))
+    const outOfFuel = !!out.unreadable && !!(await restock?.outOfFuel().catch(() => false))
     if (shortBars.length || outOfFuel) restock?.want()
     if (out.ok) {
       if (shortBars.length)
@@ -814,7 +822,7 @@ const runBridge = async () => {
       console.warn(`✗ refuel enclos ${paddock}: ${out.error}${before} · retry in ${restMin} min`)
       for (const c of out.calls.slice(-6))
         console.warn(`  call ${c.what} → ${JSON.stringify(c.result)}`)
-      return
+      return outOfFuel ? 60 * 60_000 : undefined
     }
     const filled = out.filled.map((f) => `bar ${f.kind} ${f.from}→${f.to}`).join(', ')
     console.log(
@@ -823,12 +831,38 @@ const runBridge = async () => {
           ? ` · short of extracts: ${shortBars.map(([k, n]) => `bar ${k} −${n}`).join(', ')}`
           : '')
     )
+    return restMin * 60_000
   }
+
+  const pause =
+    pauseFile && execute && !dryRun
+      ? createPause({
+          file: pauseFile,
+          steps: fuelSteps,
+          ...(refuel ? { fill: runRefuel } : {}),
+          tripSoon: () => restocking && !!restock?.dueWithin(TRIP_SOON_MS),
+          busy: () => worldNow().busy(),
+          now: Date.now,
+          log: tripLog
+        })
+      : undefined
+  const pausing = flag('pause')
+  /** A date left by the pause that is over, or by a companion before this one. */
+  let mayBeBack = true
+  /** When the date was written: the desktop app closes the game within seconds. */
+  let leftAt: number | undefined
+  const LEAVE_MS = 2 * 60_000
+  /** The game was not closed: the player is at it. */
+  let nextLeave = 0
+  const LEAVE_AGAIN_MS = 10 * 60_000
 
   const runTrip = async () => {
     const out = await restock!.trip()
     lastCall = Date.now()
-    if (out.bought.length || out.crafted.length) refuelRest.clear()
+    if (out.bought.length || out.crafted.length) {
+      refuelRest.clear()
+      pause?.forget()
+    }
   }
 
   // One line per read made 5 MB of log a day: say it when it changes, and every 10 min.
@@ -839,6 +873,18 @@ const runBridge = async () => {
   const tick = async (): Promise<number> => {
     const begun = Date.now()
     try {
+      if (leftAt !== undefined) {
+        if (!(await bridgeUp())) {
+          bridgeLost = true
+          console.log('pause: the game is closed')
+        } else if (begun - leftAt < LEAVE_MS) return 1000
+        else {
+          console.log('pause: the game was not closed, going on')
+          await pause?.back()
+          nextLeave = begun + LEAVE_AGAIN_MS
+        }
+        leftAt = undefined
+      }
       if (bridgeLost) {
         // The game went away (crash, restart): wait for the bridge (injecting it when allowed),
         // then start clean — a fresh client (the old object addresses died with the process), no
@@ -856,6 +902,8 @@ const runBridge = async () => {
         restock?.reset()
         pricesTried = 0
         refuelRest.clear() // attempts made on the old process prove nothing about this one
+        pause?.forget()
+        mayBeBack = true
         inFlight = null
         bridgeLost = false
         if (execute) expireFor = 'bridge lost and back'
@@ -904,6 +952,9 @@ const runBridge = async () => {
         ...(state.openPaddock ? [state.openPaddock] : [])
       ])
       const res = await backend.bridge(species, state)
+      // Only now: with the file gone, the engine takes an old last read for a game that is lost.
+      if (mayBeBack) await pause?.back()
+      mayBeBack = false
       // Also once at the start: the settings may have changed, and the preview with them.
       if (res.prices || !pricesTried) await sendPrices()
       if (res.restock) {
@@ -945,6 +996,9 @@ const runBridge = async () => {
         restock?.due()
       )
         await runTrip()
+      else if (begun >= nextLeave && pausing && pause && res.idle && state.surveyed && calm && !ran && !stopping) {
+        if (await pause.run(state, res.idle)) leftAt = Date.now()
+      }
       // Something waits on what the game shows next (an action to confirm, a run to go on, a queue
       // just emptied): read again soon.
       if (inFlight || ran || (execute && res.soon)) return 1000

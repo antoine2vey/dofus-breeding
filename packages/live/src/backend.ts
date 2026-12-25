@@ -1,6 +1,6 @@
 // Backend client. Every call is token-scoped; nothing here knows about the game protocol.
 
-import type { BridgeState, TripPreview } from '@dd/core'
+import type { BridgeState, Idle, TripPreview } from '@dd/core'
 
 export interface Backend {
   lease(limit: number): Promise<LeasedCommand[]>
@@ -14,7 +14,8 @@ export interface Backend {
   /** Average prices of the fuels and their ingredients, and what a trip would do, when `bridge` asked. */
   prices(prices: Prices): Promise<void>
   /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read.
-   *  `prices`: it wants the average prices. `restock`: the player asked for a supply trip now. */
+   *  `prices`: it wants the average prices. `restock`: the player asked for a supply trip now.
+   *  `idle`: nothing to do in the game but wait for this. */
   bridge(
     species: string,
     state: BridgeState
@@ -25,6 +26,7 @@ export interface Backend {
       soon?: boolean
       prices?: boolean
       restock?: boolean
+      idle?: Idle | null
     }
   >
 }

@@ -28,14 +28,19 @@ use windows_sys::Win32::System::Threading::{
 pub const PORT: u16 = 47777;
 
 pub fn find_dofus_pid() -> Option<u32> {
+    dofus_pids().first().copied()
+}
+
+/// Every game running, one per client open.
+pub fn dofus_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
-            return None;
+            return pids;
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut pid = None;
         if Process32FirstW(snap, &mut entry) != 0 {
             loop {
                 let len = entry
@@ -45,8 +50,7 @@ pub fn find_dofus_pid() -> Option<u32> {
                     .unwrap_or(entry.szExeFile.len());
                 let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
                 if name.eq_ignore_ascii_case("Dofus.exe") {
-                    pid = Some(entry.th32ProcessID);
-                    break;
+                    pids.push(entry.th32ProcessID);
                 }
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
@@ -54,8 +58,8 @@ pub fn find_dofus_pid() -> Option<u32> {
             }
         }
         CloseHandle(snap);
-        pid
     }
+    pids
 }
 
 unsafe fn inject_into(pid: u32, dll_path: &str) -> Result<(), String> {

@@ -311,6 +311,33 @@ const withGroups = (wave: Wave, groups: ReadonlyArray<WaveGroup>, now: number): 
   }
 }
 
+/** The enclos that raise nobody, since when, and the picks that could go in. */
+const openings = (
+  wave: Wave,
+  picks: ReadonlyArray<WaveMount>,
+  enclos: ReadonlyArray<WaveEnclos>
+) => {
+  const busy = new Set(raising(wave).map((g) => g.enclosId))
+  const free = enclos.filter((e) => e.bound && !busy.has(e.id))
+  const raised = raisingIds(wave)
+  const ready = picks.filter((m) => joinable(m) && !raised.has(m.id))
+  const idleSince = Math.min(
+    ...free.map((e) => wave.groups?.find((g) => g.enclosId === e.id)?.phaseAt ?? wave.startedAt)
+  )
+  return { free, ready, idleSince }
+}
+
+/** When a free enclos stops waiting for ten mounts and starts with those there are (waveFill with
+ *  `more`); undefined: none is free, or there are too few mounts to start one. */
+export const waveFillAt = (
+  wave: Wave,
+  picks: ReadonlyArray<WaveMount>,
+  enclos: ReadonlyArray<WaveEnclos>
+): number | undefined => {
+  const { free, ready, idleSince } = openings(wave, picks, enclos)
+  return free.length && ready.length >= GROUP_MIN ? idleSince + GROUP_WAIT_MS : undefined
+}
+
 /**
  * Give the planner's picks, best first, to the enclos that raise nobody: strictly in its order.
  * Serenity only decides which of them share an enclos when several are free. Until 2026-12-23 it
@@ -330,14 +357,8 @@ export function waveFill(
   opts: { more?: boolean } = {}
 ): Wave {
   if (!wave.groups) return wave // its next step works them out first
-  const busy = new Set(raising(wave).map((g) => g.enclosId))
-  const free = enclos.filter((e) => e.bound && !busy.has(e.id))
-  const raised = raisingIds(wave)
-  const ready = picks.filter((m) => joinable(m) && !raised.has(m.id))
+  const { free, ready, idleSince } = openings(wave, picks, enclos)
   if (!free.length || !ready.length) return wave
-  const idleSince = Math.min(
-    ...free.map((e) => wave.groups!.find((g) => g.enclosId === e.id)?.phaseAt ?? wave.startedAt)
-  )
   const wait = opts.more && (now - idleSince < GROUP_WAIT_MS || ready.length < GROUP_MIN)
   const groups = ready.length / ENCLOS_SLOTS
   const least = wave.groups.length ? 0 : 1 // a new wave starts with what there is

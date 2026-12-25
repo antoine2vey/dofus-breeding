@@ -3,6 +3,8 @@
 // companion reads and calls, and keeps what the server really did, for the tests to assert on.
 import { createServer, type Server, type Socket } from 'node:net'
 import { CLONING, createBridgeClient, LAYOUT, MATING } from '../packages/live/src/bridge.js'
+import { MARKET_LAYOUT } from '../packages/live/src/market.js'
+import { Heap } from './fake-heap.js'
 
 type Json = Record<string, unknown>
 
@@ -151,12 +153,20 @@ export class FakeGame {
   private timers = [0x700100, 0x700200, 0x700300]
   private server: Server | undefined
   private readonly sockets: Socket[] = []
+  /** What market.ts reads of the character: free to leave. */
+  private readonly heap = new Heap(0x20000000n)
+  private readonly services = new Map<string, bigint>()
 
   constructor(
     readonly pens = 5,
     readonly lat: Latency = FAST
   ) {
     for (let i = 1; i <= pens; i++) this.bars.set(i, new Set())
+    const { player, fight } = MARKET_LAYOUT
+    this.heap.define(player.service, [...player.held])
+    this.heap.define(fight.service, [fight.fight])
+    for (const name of [player.service, fight.service])
+      this.services.set(name, this.heap.make(name))
   }
 
   // ── what the server holds ──
@@ -429,6 +439,8 @@ export class FakeGame {
 
   private instances(klass: string): Json[] {
     const o = (addr: string) => this.object(addr) ?? { $addr: addr }
+    const service = this.services.get(klass)
+    if (service) return [{ $addr: `0x${service.toString(16)}` }]
     switch (klass) {
       case LAYOUT.paddockUi:
         return [o(UI.paddock)]
@@ -457,6 +469,8 @@ export class FakeGame {
   }
 
   private memory(addr: bigint, len: number): Buffer {
+    const held = this.heap.read(addr, len)
+    if (held) return held
     const at = `0x${addr.toString(16)}`
     if (addr === BigInt(UI.mating) + 0x1a8n) return le(BigInt(UI.sexSwitch))
     if (addr === BigInt(UI.detector)) {
@@ -564,8 +578,8 @@ export class FakeGame {
     return { ok: false, error: `unknown cmd ${String(m.cmd)}` }
   }
 
-  /** Serve the bridge protocol on a free port. */
-  async listen(): Promise<number> {
+  /** Serve the bridge protocol, on a free port by default. */
+  async listen(port = 0): Promise<number> {
     this.server = createServer((s) => {
       this.sockets.push(s)
       let buf = ''
@@ -581,7 +595,7 @@ export class FakeGame {
         }
       })
     })
-    await new Promise<void>((r) => this.server!.listen(0, '127.0.0.1', () => r()))
+    await new Promise<void>((r) => this.server!.listen(port, '127.0.0.1', () => r()))
     return (this.server.address() as { port: number }).port
   }
   async client() {

@@ -31,6 +31,12 @@ export const FUEL_STEPS: Readonly<
 }
 export const DEFAULT_FUEL_STEP: FuelStep = 3
 
+/** Fuel value -> units gained/lost this tick (and units the fuel bar drains). */
+export const bandRate = (fuel: number): number => {
+  if (fuel <= 0) return 0
+  return (Object.values(FUEL_STEPS).find((s) => fuel <= s.to) ?? FUEL_STEPS[4]).rate
+}
+
 export const parseFuelStep = (x: unknown): FuelStep | undefined =>
   Object.values(FUEL_STEPS).find((s) => s.step === x || String(s.step) === x)?.step
 
@@ -75,10 +81,12 @@ export interface RefuelPlan {
 
 const capOf = (e: Extract) => (e.cap > 0 ? e.cap : BAR_MAX)
 
+/** `also`: bars to fill although they are still above their refill level. */
 export function planRefuel(
   bars: ReadonlyArray<{ readonly kind: number; readonly value: number }>,
   stock: ReadonlyArray<Extract>,
-  steps: FuelSteps = DEFAULT_FUEL_STEPS
+  steps: FuelSteps = DEFAULT_FUEL_STEPS,
+  also: ReadonlyArray<number> = []
 ): RefuelPlan {
   const left = new Map(stock.map((e) => [e, e.qty]))
   const caps = [...new Set(stock.map(capOf))].sort((a, b) => a - b)
@@ -91,7 +99,7 @@ export function planRefuel(
   }
   for (const { kind, value } of bars) {
     const { at, to } = stepOf(steps, kind)
-    if (value > at) continue
+    if (value > at && !also.includes(kind)) continue
     let v = value
     caps.forEach((cap, i) => {
       const goal = Math.min(cap, to)

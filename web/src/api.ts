@@ -124,6 +124,8 @@ export interface LiveFeed {
     openPaddock: FeedBars | null
     surveyed: FeedBars[]
   } | null
+  /** The character is out of the game until then (Unix ms). */
+  pausedUntil: number | null
   problems: { key: string; level: 'problem' | 'info'; text: string }[]
   /** Copies of the database; null where they are not made. */
   backup: { last: number | null; count: number } | null

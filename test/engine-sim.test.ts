@@ -295,6 +295,49 @@ it.effect(
   30_000 // 260 turns
 )
 
+it.effect(
+  'the character may leave only while every enclos is in a long phase with nothing to do',
+  () =>
+    withStore(
+      'u-idle',
+      Effect.gen(function* () {
+        const repo = yield* Repo
+        const game = new Game(3)
+        for (let i = 0; i < 24; i++)
+          game.add({ sex: i % 2 ? 'M' : 'F', colourId: i % 4 < 2 ? doree! : indigo! })
+        yield* play(game)
+        yield* startCycle('muldo')
+        const phases = new Set<string>()
+        let busy = 0
+        for (let i = 0; i < 120; i++) {
+          const wave = yield* play(game)
+          const { idle } = yield* ingest('muldo', game.read(), null)
+          const running = (wave?.groups ?? []).filter((g) => g.phase !== 'done')
+          if (!idle) {
+            busy++
+            continue
+          }
+          expect(yield* repo.listCommands('pending')).toEqual([])
+          expect((yield* breedingStatus('muldo'))?.on).not.toBe(true)
+          expect(idle.enclos).toHaveLength(running.length)
+          for (const { paddock, bars } of idle.enclos) {
+            // The bars run there, and what each still has to give is what its last mount lacks.
+            const inside = game.rides.filter((r) => r.at === paddock)
+            for (const { kind, points } of bars) {
+              const key = KEYS[kind] as 'endurance' | 'maturite' | 'amour'
+              phases.add(key)
+              expect(game.bars.get(paddock)).toContain(key)
+              expect(points).toBe(20000 - Math.min(...inside.map((r) => r.s[key])))
+            }
+          }
+        }
+        expect([...phases].sort()).toEqual(['amour', 'endurance', 'maturite'])
+        expect(busy).toBeGreaterThan(0)
+      })
+    ),
+  30_000
+)
+
 it.effect('autopilot with a step held: the wave ends, nothing is refilled, the step waits', () =>
   withStore(
     'u-held',

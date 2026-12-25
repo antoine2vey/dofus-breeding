@@ -1,6 +1,9 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer as createHttp, type Server } from 'node:http'
 import { createServer, type Server as TcpServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it } from 'vitest'
 import { FAST, FakeGame } from './fake-game.js'
@@ -130,7 +133,7 @@ it('refuses to start on a fuel step it cannot read, rather than spend at the def
 type Cmd = { id: number; kind: string; payload: Record<string, unknown> }
 type Ack = { id: number; ok: boolean; error?: string; result?: Record<string, unknown> }
 /** A backend with these jobs to lease, one after the other. */
-const serve = async (jobs: Cmd[][]) => {
+const serve = async (jobs: Cmd[][], idle: unknown = null) => {
   const acks: Ack[] = []
   backend = await listen(
     createHttp((req, res) => {
@@ -145,7 +148,7 @@ const serve = async (jobs: Cmd[][]) => {
           JSON.stringify(
             req.url?.endsWith('/lease')
               ? { commands: jobs.shift() ?? [] }
-              : { ok: true, expired: 0 }
+              : { ok: true, expired: 0, idle }
           )
         )
       })
@@ -233,4 +236,44 @@ it('asked to stop in a session, ends the cross under way and leaves the later on
     { id: 3, ok: false, error: expect.stringMatching(/^expired: /) }
   ])
   expect(game.shown).toBe('paddock')
+}, 40_000)
+
+it('leaves until the first enclos ends its phase, and comes back when the game does', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dd-pause-'))
+  const file = join(dir, 'paused-until')
+  try {
+    game = new FakeGame(2)
+    for (const pen of [1, 2]) {
+      game.many(3, { at: pen })
+      for (const gauge of [3, 4]) game.bars.get(pen)!.add(gauge)
+    }
+    const wait = (paddock: number, points: number) => ({
+      paddock,
+      bars: [2, 3].map((kind) => ({ kind, points }))
+    })
+    await serve([], { enclos: [wait(1, 20_000), wait(2, 6000)] })
+    const port = await game.listen()
+    const from = Date.now()
+    const c = start(portOf(backend!), port, ['--fuel-step', '1', '--pause-file', file, '--pause'])
+    await c.until(/pause: leaving until/)
+    // 6000 points at 20 a tick (the fake game's bars hold 100000): 50 min.
+    const until = Number(readFileSync(file, 'utf8'))
+    expect(until - from).toBeGreaterThanOrEqual(50 * 60_000)
+    expect(until - from).toBeLessThan(51 * 60_000)
+
+    game.close() // as the desktop app does
+    await c.until(/pause: the game is closed/)
+    expect(existsSync(file)).toBe(true)
+
+    game = new FakeGame(2)
+    game.many(3, { at: 1 })
+    await game.listen(port)
+    await c.until(/bridge back/)
+    for (let i = 0; i < 100 && existsSync(file); i++) await new Promise((r) => setTimeout(r, 50))
+    expect(existsSync(file)).toBe(false)
+    child!.stdin!.end()
+    expect(await c.exited).toBe(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }, 40_000)

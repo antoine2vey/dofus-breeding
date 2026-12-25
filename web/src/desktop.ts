@@ -26,6 +26,7 @@ export interface DesktopOptions {
   optimakina: boolean
   autoInject: boolean
   autoRestart: boolean
+  autoPause: boolean
 }
 export interface ServiceStatus {
   running: boolean

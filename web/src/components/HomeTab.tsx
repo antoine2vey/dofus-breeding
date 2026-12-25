@@ -26,6 +26,9 @@ const heldSteps = (feed: LiveFeed): CycleStep[] =>
 /** With no step held, an enclos that finishes takes new mounts: the wave has no end to announce. */
 const refills = (feed: LiveFeed) => !!feed.cycle?.on && !heldSteps(feed).length
 
+/** Out of the game until a phase ends. */
+const away = (feed: LiveFeed, now: number) => feed.pausedUntil !== null && now < feed.pausedUntil
+
 /** The autopilot steps that can be held, in the cycle's order. */
 const HOLD_STEPS: ReadonlyArray<readonly [CycleStep, string]> = [
   ['breed', 'les accouplements'],
@@ -83,6 +86,11 @@ function Round({ feed, now }: { feed: LiveFeed; now: number }) {
           feed.cycle?.message
         )}
       </p>
+      {away(feed, now) && (
+        <p className="hm-next">
+          Personnage déconnecté, reconnexion vers <b>{hour(feed.pausedUntil!)}</b>
+        </p>
+      )}
       {feed.breeding?.on && <p className="muted">❤ {feed.breeding.message}</p>}
       {feed.cloning?.on && <p className="muted">⧉ {feed.cloning.message}</p>}
       {raising.length > 0 && waiting && <p className="muted">⏳ {waiting}</p>}
@@ -255,6 +263,7 @@ function Health({
   status: DesktopStatus | null
   now: number
 }) {
+  const paused = away(feed, now)
   const reading = !!feed.bridge && now - feed.bridge.at < 30_000
   const line = (ok: boolean, label: string, more: string) => (
     <li className={ok ? 'ok' : 'bad'}>
@@ -267,15 +276,17 @@ function Health({
       <ul className="hm-health">
         {status &&
           line(
-            status.game.running && status.game.bridge && !status.game.restart,
+            paused || (status.game.running && status.game.bridge && !status.game.restart),
             'Jeu',
-            status.game.restart ??
-              (!status.game.running
-                ? 'Dofus n’est pas lancé'
-                : (status.game.note ?? (status.game.bridge ? 'pont en place' : 'pont absent')))
+            paused
+              ? `déconnecté jusqu’à ${hour(feed.pausedUntil!)}`
+              : (status.game.restart ??
+                  (!status.game.running
+                    ? 'Dofus n’est pas lancé'
+                    : (status.game.note ?? (status.game.bridge ? 'pont en place' : 'pont absent'))))
           )}
         {line(
-          reading,
+          reading || paused,
           'Lecture',
           feed.bridge
             ? `il y a ${ago(now, feed.bridge.at)}, ${feed.bridge.rides} montures vues`

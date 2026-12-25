@@ -16,6 +16,7 @@ import {
   type FuelKey,
   genOf,
   groupLeft,
+  type Idle,
   PHASE_FR,
   type PhaseSample,
   raisingIds,
@@ -27,7 +28,9 @@ import {
   type WaveStepResult,
   waveEta,
   waveFill,
+  waveFillAt,
   waveFrom,
+  waveIdle,
   waveStep
 } from '@dd/core'
 import { Effect } from 'effect'
@@ -282,6 +285,25 @@ export const refillWave = (species: Species) =>
       `pipeline ${species}: ${started.map((g) => `enclos ${g.enclosId} takes ${g.mountIds.length} mount(s)`).join(', ')}`
     )
     return started.length
+  })
+
+/** What the enclos wait for while there is nothing to do in the game; null when there may be. `refill`:
+ *  as for runWave. */
+export const waveWaits = (species: Species, refill: boolean, now = Date.now()) =>
+  Effect.gen(function* () {
+    const { repo, enclos, waveEnclos, mounts } = yield* context(species)
+    const wave = yield* repo.getWave(species)
+    if (!wave) return null
+    const paddockOf = new Map(enclos.map((e) => [e.id, Number(e.gameId)]))
+    const waits = waveIdle(wave, mounts, paddockOf, now)
+    if (!waits) return null
+    const busy = new Set(wave.groups?.filter((g) => g.phase !== 'done').map((g) => g.enclosId))
+    const by =
+      refill && waveEnclos.some((e) => e.bound && !busy.has(e.id))
+        ? waveFillAt(wave, raisePicks(yield* wavePlan(species, { wave }), mounts), waveEnclos)
+        : undefined
+    const idle: Idle = { enclos: waits, ...(by !== undefined ? { by } : {}) }
+    return idle
   })
 
 export const stopWave = (species: Species) =>

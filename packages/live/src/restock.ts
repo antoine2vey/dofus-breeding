@@ -219,6 +219,8 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
       await run(() => recover(deps))
     },
     due: () => wanted && !unfinished && seen.size > 0 && deps.now() >= restUntil,
+    /** A trip is wanted and will be tried within this long. */
+    dueWithin: (ms: number) => wanted && restUntil - deps.now() <= ms,
     trip: async (): Promise<SupplyOutcome> => {
       const order = orderNow()
       // Said on the way out, not when asked: a trip that cannot leave is tried again every few min.

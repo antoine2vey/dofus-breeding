@@ -19,6 +19,7 @@ import { breedingStatus } from './Breeding.js'
 import { cloningStatus } from './Cloning.js'
 import { cycleStatus } from './Cycle.js'
 import { forecastStatus } from './Forecast.js'
+import { pausedUntil } from './Pause.js'
 import { waveStatus } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
@@ -131,6 +132,7 @@ export const liveFeed = (species: Species) =>
             surveyed: bridge.state.surveyed ?? []
           }
         : null,
+      pausedUntil: pausedUntil(),
       problems: yield* problemsOf(species),
       backup: backups && { last: backups[0]?.at ?? null, count: backups.length },
       cycle: yield* cycleStatus(species),

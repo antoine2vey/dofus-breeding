@@ -2476,7 +2476,12 @@ export interface RefuelOutcome {
 export async function refuelPaddock(
   client: BridgeClient,
   paddock: number,
-  opts: { readonly steps?: FuelSteps; readonly dryRun?: boolean } = {}
+  opts: {
+    readonly steps?: FuelSteps
+    readonly dryRun?: boolean
+    /** Bars to fill although they are above their refill level. */
+    readonly also?: ReadonlyArray<number>
+  } = {}
 ): Promise<RefuelOutcome> {
   const calls: Array<{ what: string; result: unknown }> = []
   const first = await readBridgeState(client)
@@ -2503,7 +2508,7 @@ export async function refuelPaddock(
         short: {},
         unreadable: true
       })
-    const plan = planRefuel(start, stock, opts.steps)
+    const plan = planRefuel(start, stock, opts.steps, opts.also)
     if (opts.dryRun || plan.passes.length === 0)
       return done({ ok: true, filled: [], short: plan.short })
     for (const pass of plan.passes) {
