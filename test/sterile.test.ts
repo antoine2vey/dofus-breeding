@@ -150,10 +150,8 @@ it.effect('stérile — live flag → stored → projected → swept, never prom
       // At serenity 0 the game raises maturité (not amour, which needs serenity above 0).
       expect(projected.mounts.find((m) => m.id === mate.id)!.stats.maturite).toBeGreaterThan(0)
 
-      // The persisted sweep: still stérile, and no "devenue féconde" ping for it.
-      const groups = yield* repo.sweep(Date.now() + 5 * TICK_MS)
-      const items = groups.flatMap((g) => g.items)
-      expect(items.some((i) => i.kind === 'feconde' && i.mount.id === s.id)).toBe(false)
+      // The persisted sweep: still stérile.
+      yield* repo.sweep(Date.now() + 5 * TICK_MS)
       const stored = (yield* repo.allMounts).find((m) => m.id === s.id)!
       expect(stored.status).toBe('sterile')
       const live = (yield* repo.liveStateFor('dragodinde')).mounts.find((m) => m.id === s.id)!

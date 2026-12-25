@@ -197,7 +197,7 @@ it.effect('activating a fuel bar on a stale enclos does not instant-fill the gau
   )
 )
 
-it.effect('the sweep advances elapsed ticks and groups completions per owning user', () =>
+it.effect('the sweep advances and stores the gauges by the elapsed ticks', () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
@@ -212,13 +212,10 @@ it.effect('the sweep advances elapsed ticks and groups completions per owning us
         yield* repo.patchDrago(d.id, { stats: { amour: 19990, serenity: 100 } })
 
       const base = Date.now()
-      const g1 = yield* repo.sweep(base + 5 * TICK_MS) // ~5 ticks of elapsed time
-      expect(g1.length).toBe(1) // one user
-      expect(g1[0].userId).toBe('u-test')
-      expect(g1[0].items.length).toBe(2) // both crossed 20K, grouped
-      expect(g1[0].items[0].focus).toEqual(['amour'])
-      const g2 = yield* repo.sweep(base + 10 * TICK_MS) // nothing new
-      expect(g2.length).toBe(0)
+      yield* repo.sweep(base + 5 * TICK_MS)
+      const after = (yield* repo.all)[0].mounts
+      expect(after.map((d) => d.stats.amour)).toEqual([20000, 20000])
+      expect(after.map((d) => d.notified)).toEqual([true, true])
     })
   )
 )
@@ -231,8 +228,8 @@ it.effect('changing enclos focus re-arms a dragodinde that no longer qualifies',
       const d = yield* addInEnclos(e.id)
       yield* repo.patchEnclos(e.id, { focus: ['amour'], fuel: { amour: 95000 } })
       yield* repo.patchDrago(d.id, { stats: { amour: 19990, serenity: 100 } })
-      const g = yield* repo.sweep(Date.now() + 5 * TICK_MS)
-      expect(g[0]?.items.length).toBe(1) // crosses 20k -> completes
+      yield* repo.sweep(Date.now() + 5 * TICK_MS)
+      expect((yield* repo.all)[0].mounts[0].notified).toBe(true) // crosses 20k -> completes
       // now require maturite too -> dragodinde no longer done -> re-armed
       yield* repo.patchEnclos(e.id, { focus: ['amour', 'maturite'] })
       const after = (yield* repo.all)[0].mounts[0]
@@ -241,7 +238,7 @@ it.effect('changing enclos focus re-arms a dragodinde that no longer qualifies',
   )
 )
 
-it.effect('serenity pings on entering the band, not when already inside', () =>
+it.effect('serenity+ is unchecked once every mount is inside the band', () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
@@ -250,12 +247,10 @@ it.effect('serenity pings on entering the band, not when already inside', () =>
       const a = yield* addInEnclos(e.id)
       const b = yield* addInEnclos(e.id)
       yield* repo.patchEnclos(e.id, { focus: ['serenityPlus'], fuel: { serenityPlus: 95000 } })
-      yield* repo.patchDrago(a.id, { stats: { serenity: 0 } }) // inside band -> no ping
-      yield* repo.patchDrago(b.id, { stats: { serenity: -230 } }) // outside -> will enter & ping
+      yield* repo.patchDrago(a.id, { stats: { serenity: 0 } }) // inside band
+      yield* repo.patchDrago(b.id, { stats: { serenity: -230 } }) // outside -> will enter
 
-      const g = yield* repo.sweep(Date.now() + 5 * TICK_MS) // b: -230 -> enters band -> ping
-      expect(g[0]?.items.length).toBe(1)
-      expect(g[0].items[0].mount.id).toBe(b.id)
+      yield* repo.sweep(Date.now() + 5 * TICK_MS) // b: -230 -> enters band
       // both now inside the band -> serenityPlus auto-unchecked (front & back)
       expect((yield* repo.all)[0].focus).toEqual([])
     })

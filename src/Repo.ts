@@ -17,7 +17,7 @@ import { makeRuns } from './repo/runs.js'
 import { migrate } from './repo/schema.js'
 import { makeSettings } from './repo/settings.js'
 
-export type { CompletedItem, DragoPatch, SweepGroup } from './repo/rows.js'
+export type { DragoPatch } from './repo/rows.js'
 
 export class Repo extends Effect.Service<Repo>()('app/Repo', {
   effect: Effect.gen(function* () {

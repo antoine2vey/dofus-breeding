@@ -9,14 +9,6 @@ import { currentUserId, requireUserId } from '../tenant.js'
 import { hashToken } from './rows.js'
 
 export const makeSettings = (sql: SqlClient.SqlClient) => {
-  /** A user's Discord webhook, looked up directly (system context — no FiberRef). '' if unset. */
-  const webhookFor = (userId: string) =>
-    sql<{
-      webhook_url: string
-    }>`SELECT webhook_url FROM user_settings WHERE user_id = ${userId}`.pipe(
-      Effect.map((rows) => rows[0]?.webhook_url ?? '')
-    )
-
   /** The current user's Discord webhook ('' when unset, or in the system/ticker context). */
   const getWebhook = Effect.gen(function* () {
     const uid = yield* FiberRef.get(currentUserId)
@@ -176,7 +168,6 @@ export const makeSettings = (sql: SqlClient.SqlClient) => {
     })
 
   return {
-    webhookFor,
     getWebhook,
     setWebhook,
     getSpeciesConfig,

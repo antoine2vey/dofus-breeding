@@ -1,8 +1,6 @@
-import { SPECIES } from '@dd/core'
 import { HttpClient, type HttpClientError, HttpClientRequest } from '@effect/platform'
 import { Config, Effect } from 'effect'
-import { BARS, type FocusKey } from './domain.js'
-import { type CompletedItem, Repo } from './Repo.js'
+import { Repo } from './Repo.js'
 
 export interface DiscordEmbed {
   readonly title?: string
@@ -32,8 +30,6 @@ const mayHaveArrived = (err: { readonly _tag: string }): boolean => {
   const { reason, cause } = err as HttpClientError.RequestError
   return reason === 'Transport' && !neverConnected(cause)
 }
-
-const labelFor = (key: FocusKey): string => BARS.find((b) => b.key === key)?.label ?? key
 
 export class Discord extends Effect.Service<Discord>()('app/Discord', {
   effect: Effect.gen(function* () {
@@ -89,32 +85,6 @@ export class Discord extends Effect.Service<Discord>()('app/Discord', {
         )
       )
 
-    const icon = (it: CompletedItem) => SPECIES[it.mount.species]?.icon ?? '🐉'
-    const completedEmbed = (items: ReadonlyArray<CompletedItem>) => {
-      const lines = items.map((it) =>
-        it.kind === 'feconde'
-          ? `• ${icon(it)} 💗 **${it.mount.name}** _(${it.enclosName})_ — féconde, prête à reproduire !`
-          : `• ${icon(it)} **${it.mount.name}** _(${it.enclosName})_ — ${it.focus.map(labelFor).join(' + ') || '—'} maxed`
-      )
-      const content =
-        items.length === 1
-          ? `${icon(items[0])} Une monture est prête !`
-          : `🔔 ${items.length} montures sont prêtes !`
-      return {
-        content,
-        embeds: [{ title: 'Élevage terminé', color: 0x57f287, description: lines.join('\n') }]
-      }
-    }
-
-    /** One grouped message for a user's completions, to THEIR webhook — used by the sweep. */
-    const notifyCompletedTo = (url: string, items: ReadonlyArray<CompletedItem>) =>
-      Effect.gen(function* () {
-        if (items.length === 0 || !url) return
-        const { content, embeds } = completedEmbed(items)
-        yield* Effect.logInfo(`${content} ${items.map((i) => i.mount.name).join(', ')}`)
-        yield* post(url, content, embeds)
-      })
-
-    return { send, post, notifyCompletedTo, isConfigured } as const
+    return { send, post, isConfigured } as const
   })
 }) {}

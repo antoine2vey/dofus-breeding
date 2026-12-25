@@ -22,7 +22,6 @@ import {
 import { requireUserId } from '../tenant.js'
 import type { Queue } from './queue.js'
 import {
-  type CompletedItem,
   changed,
   type DragoPatch,
   type DragoRow,
@@ -31,7 +30,6 @@ import {
   fuelFromRow,
   mountFromRow,
   type SeedInput,
-  type SweepGroup,
   sanitizeFocus,
   TICK_MS,
   withDoneState
@@ -422,13 +420,12 @@ export const makeHerd = (
       return Option.some(next)
     })
 
-  /** The notification sweep (system actor): advance every enclos by the elapsed ticks, PERSIST the
-   *  change + bump ticked_at, and collect the rising-edge completions grouped by owning user. */
+  /** The gauge sweep (system actor): advance every enclos by the elapsed ticks, PERSIST the change
+   *  and bump ticked_at. */
   const sweep = (nowMs: number = Date.now()) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const rows = yield* sql<EnclosRow>`SELECT * FROM enclos ORDER BY id`
-        const byUser = new Map<string, CompletedItem[]>()
         for (const r of rows) {
           const nTicks = Math.floor((nowMs - (r.ticked_at ?? nowMs)) / TICK_MS)
           if (nTicks <= 0) continue
@@ -453,17 +450,7 @@ export const makeHerd = (
             if (changed(e.mounts[i], after)) yield* writeDrago(after)
           }
           yield* sql`UPDATE enclos SET ticked_at = ${nowMs} WHERE id = ${r.id}`
-          const uid = r.user_id
-          if (uid && (result.completed.length || result.becameFeconde.length)) {
-            const items = byUser.get(uid) ?? []
-            for (const d of result.completed)
-              items.push({ kind: 'focus', enclosName: e.name, focus: e.focus, mount: d })
-            for (const d of result.becameFeconde)
-              items.push({ kind: 'feconde', enclosName: e.name, focus: e.focus, mount: d })
-            byUser.set(uid, items)
-          }
         }
-        return [...byUser.entries()].map(([userId, items]): SweepGroup => ({ userId, items }))
       })
     )
 

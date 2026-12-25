@@ -121,19 +121,6 @@ export interface SeedInput {
   readonly name?: string
 }
 
-export interface CompletedItem {
-  readonly kind: 'focus' | 'feconde' // focus goals maxed, or just became féconde (ready to breed)
-  readonly enclosName: string
-  readonly focus: ReadonlyArray<FocusKey>
-  readonly mount: Mount
-}
-
-/** A sweep's completions for one user — routed to that user's own webhook. */
-export interface SweepGroup {
-  readonly userId: string
-  readonly items: ReadonlyArray<CompletedItem>
-}
-
 // Keep only valid focus keys, capped to the last MAX_FOCUS (rolling: newest win).
 export const sanitizeFocus = (input: ReadonlyArray<string>): ReadonlyArray<FocusKey> => {
   const valid = input.filter((f): f is FocusKey => (FOCUSABLE as ReadonlyArray<string>).includes(f))
