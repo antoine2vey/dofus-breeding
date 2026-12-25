@@ -125,6 +125,7 @@ export const traceWorld = (world: World, log: Log, now: () => number): World => 
     openShop: (shop) => step(`open the ${shop} shop`, () => world.openShop(shop)),
     openWorkshop: () => step('open the workshop', () => world.openWorkshop()),
     openPaddocks: () => step('open the paddocks', () => world.openPaddocks()),
+    paddocksOpen: () => world.paddocksOpen(),
     closeWindow: () => step('close the windows', () => world.closeWindow()),
     offers: (itemId) => step(`read the price of ${labelOf(itemId)}`, () => world.offers(itemId)),
     buy: (purchase) =>

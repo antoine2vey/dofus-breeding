@@ -10,6 +10,8 @@ import type { Place, World } from './supply.js'
 export const REOPEN_FOR_MS = 20 * 60_000
 const AGAIN_MS = 60_000
 const ARRIVAL_MS = 90_000
+/** A journey can stall where it starts (2026-12-25, just after a login): asked again after this long. */
+const STILL_MS = 25_000
 const POLL_MS = 1_000
 
 /** Enclos du vétéran: where to go when this companion has not seen the window open yet. */
@@ -25,6 +27,8 @@ export interface ReopenDeps {
   readonly now: () => number
   readonly log: (line: string) => void
 }
+
+const samePlace = (a: Place, b: Place) => a.x === b.x && a.y === b.y
 
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
@@ -52,10 +56,20 @@ export const createReopen = (deps: ReopenDeps) => {
 
   const goHome = async (): Promise<boolean> => {
     log(`reopen: going to ${home.x},${home.y}`)
+    let from = await world().place()
     await world().travel(home)
+    let movedAt = now()
     for (const end = now() + ARRIVAL_MS; now() < end && !stopped(); await sleep(POLL_MS)) {
       const here = await world().place()
-      if (here && here.x === home.x && here.y === home.y) return true
+      if (here && samePlace(here, home)) return true
+      if (here && !(from && samePlace(here, from))) {
+        from = here
+        movedAt = now()
+      } else if (now() - movedAt >= STILL_MS && (await world().busy()) === undefined) {
+        log('reopen: the character does not move, asking again')
+        await world().travel(home)
+        movedAt = now()
+      }
     }
     log('reopen: not arrived')
     return false
@@ -73,37 +87,45 @@ export const createReopen = (deps: ReopenDeps) => {
     }
     if (!(await alive())) return false
     if (await openHere()) return true
-    if (here.x === home.x && here.y === home.y) return false
+    if (samePlace(here, home)) return false
     return (await goHome()) && (await openHere())
   }
 
   return {
-    /** The window is open and read: this is a map it can be opened from. */
+    /**
+     * Notes where the window is open. Asked of the window itself: the client also has an open enclos
+     * in memory after a login, wherever the character stands.
+     */
     seenOpen: async () => {
       const here = await world()
-        .place()
+        .paddocksOpen()
+        .then((open) => (open ? world().place() : undefined))
         .catch(() => undefined)
       if (here) home = here
     },
-    /** Opens the window again if the app has just restarted the game. */
-    run: async (): Promise<void> => {
-      if (now() < nextTry) return
+    /**
+     * Opens the window again if the app has just restarted the game. False = still to be opened:
+     * what the client has in memory is not worth reading.
+     */
+    run: async (): Promise<boolean> => {
       const at = await restartedAt()
-      if (at === undefined) return
+      if (at === undefined) return true
+      if (now() < nextTry) return false
       if (!(now() - at < REOPEN_FOR_MS)) {
         log('reopen: the restart is too old, leaving the game as it is')
         await rm(file, { force: true })
-        return
+        return true
       }
       nextTry = now() + AGAIN_MS
       const open = await attempt().catch((err: unknown) => {
         log(`reopen: ${messageOf(err)}`)
         return false
       })
-      if (!open) return
+      if (!open) return false
       log('reopen: the breeding window is open')
       nextTry = 0
       await rm(file, { force: true })
+      return true
     }
   }
 }

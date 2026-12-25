@@ -157,6 +157,7 @@ function fakeGame(setup: Game) {
       at(HOME, 'paddocks')
       game.window = 'paddocks'
     },
+    paddocksOpen: async () => game.window === 'paddocks',
     averages: async () => setup.averages ?? averages,
     carried: async () => new Map(bag),
     kamas: async () => game.kamas,

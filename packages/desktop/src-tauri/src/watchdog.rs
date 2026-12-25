@@ -26,7 +26,9 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, SW_SHOWMINNOACTIVE,
+    EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow,
+    IsWindowVisible, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE,
 };
 
 use crate::config::data_dir;
@@ -34,6 +36,12 @@ use crate::injector::GameStatus;
 
 const GAME_WINDOW: &str = "UnityWndClass";
 const LAUNCH_LINK: &str = "zaap://Krosmoz/game/dofus/dofus3/windows?launch&trigger=desktop_shortcut";
+
+const LAUNCHER_WINDOW: &str = "Chrome_WidgetWin_1";
+const LAUNCHER_TITLE: &str = "Ankama Launcher";
+/// For the launcher to start the game by itself (it takes 3 s), before its window is brought up.
+const LAUNCHER_WAIT: Duration = Duration::from_secs(8);
+const LAUNCHER_WAKES: u32 = 3;
 
 const EVERY: Duration = Duration::from_secs(10);
 /// Looks in a row with a window that does not answer: 3 min. Counted, not timed, so that a PC coming
@@ -347,7 +355,59 @@ fn launch() -> Result<(), String> {
         )
     } as isize;
     // Documented: above 32 is success.
-    if code > 32 { Ok(()) } else { Err(format!("ShellExecute: {code}")) }
+    if code <= 32 {
+        return Err(format!("ShellExecute: {code}"));
+    }
+    std::thread::spawn(wake_launcher);
+    Ok(())
+}
+
+unsafe extern "system" fn visit_launcher(window: HWND, found: LPARAM) -> BOOL {
+    let read = |get: unsafe extern "system" fn(HWND, *mut u16, i32) -> i32| {
+        let mut text = [0u16; 64];
+        let length = get(window, text.as_mut_ptr(), text.len() as i32);
+        String::from_utf16_lossy(&text[..length.max(0) as usize])
+    };
+    if IsWindowVisible(window) != 0 && read(GetClassNameW) == LAUNCHER_WINDOW && read(GetWindowTextW) == LAUNCHER_TITLE {
+        *(found as *mut HWND) = window;
+        return 0;
+    }
+    1
+}
+
+fn launcher_window() -> Option<HWND> {
+    let mut found: HWND = std::ptr::null_mut();
+    unsafe { EnumWindows(Some(visit_launcher), &mut found as *mut HWND as LPARAM) };
+    (!found.is_null()).then_some(found)
+}
+
+/// Shows a window above the others without giving it the keyboard. Coming to the front is not enough:
+/// Chromium only looks again at what is covered when a window is minimized or restored.
+fn bring_up(window: HWND) {
+    unsafe {
+        ShowWindow(window, SW_SHOWMINNOACTIVE);
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+    }
+}
+
+/// The launcher's page stands still while other windows cover it, and the link with it: the game
+/// started only once the player clicked on the launcher (2026-12-25).
+fn wake_launcher() {
+    for _ in 0..LAUNCHER_WAKES {
+        std::thread::sleep(LAUNCHER_WAIT);
+        if find_dofus_pid().is_some() {
+            return;
+        }
+        let Some(window) = launcher_window() else {
+            log("the launcher has not started the game, and shows no window");
+            continue;
+        };
+        bring_up(window);
+        std::thread::sleep(LAUNCHER_WAIT);
+        unsafe { SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+        log(&format!("the launcher was waiting, its window brought up: game started {}", find_dofus_pid().is_some()));
+    }
 }
 
 fn since_1970() -> Duration {
@@ -508,6 +568,19 @@ mod tests {
         let mut w = Watch::default();
         assert_eq!(first(&mut w, FINE, 1000, 0), None);
         assert_eq!(first(&mut w, GONE, 1000, 0), None);
+    }
+
+    /// Against the real launcher, which must be covered by another window: its log then shows the
+    /// page of the link loading (`NEWS_SERVICE`) right after this.
+    #[test]
+    #[ignore]
+    fn the_real_launcher_is_brought_up() {
+        let window = launcher_window().expect("the launcher is not open");
+        let front = unsafe { GetForegroundWindow() };
+        bring_up(window);
+        std::thread::sleep(Duration::from_secs(3));
+        unsafe { SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+        assert_eq!(front, unsafe { GetForegroundWindow() });
     }
 
     #[test]

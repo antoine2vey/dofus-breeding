@@ -110,6 +110,7 @@ const setUp = (state: SupplyState, over: Partial<World> = {}) => {
     openWorkshop: async () => void did.push('open workshop'),
     closeWindow: async () => {},
     openPaddocks: async () => void did.push('open paddocks'),
+    paddocksOpen: async () => true,
     averages: async () => new Map(FUELS.map((f) => [f.id, f.add])),
     carried: async () => new Map([[1, 1]]),
     kamas: async () => 50_000_000,

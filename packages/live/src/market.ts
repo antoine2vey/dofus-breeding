@@ -927,9 +927,11 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
     }
   }
 
+  const paddocksOpen = async () => (await see.openWindow(L.windows.paddocks)) !== undefined
+
   const openPaddocks = async () => {
     const what = 'open the paddocks'
-    if ((await see.openWindow(L.windows.paddocks)) !== undefined) {
+    if (await paddocksOpen()) {
       log(`market: ${what}: already open`)
       return
     }
@@ -1001,6 +1003,7 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
     openWorkshop,
     closeWindow,
     openPaddocks,
+    paddocksOpen,
     averages: see.averages,
     carried: see.carried,
     kamas: see.kamas,

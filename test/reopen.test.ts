@@ -20,7 +20,7 @@ describe('the breeding window after the app restarted a frozen game', () => {
 
   /** The window opens from the maps in `openable` only. */
   const game = (start: Place | undefined, openable: Place[], over: Partial<World> = {}) => {
-    const g = { here: start, clock: AT, awake: true, did: [] as string[] }
+    const g = { here: start, clock: AT, awake: true, open: false, did: [] as string[] }
     const world = {
       place: async () => g.here,
       busy: async () => undefined,
@@ -31,7 +31,9 @@ describe('the breeding window after the app restarted a frozen game', () => {
       openPaddocks: async () => {
         if (!openable.some((p) => g.here && same(p, g.here))) throw new Error('no window')
         g.did.push(`open at ${g.here!.x},${g.here!.y}`)
+        g.open = true
       },
+      paddocksOpen: async () => g.open,
       ...over
     } as World
     const reopen = createReopen({
@@ -78,7 +80,9 @@ describe('the breeding window after the app restarted a frozen game', () => {
   it('prefers the map where it was last seen open', async () => {
     const last: Place = { x: -20, y: 2 }
     const { g, reopen } = game(last, [last])
+    g.open = true
     await reopen.seenOpen()
+    g.open = false
     g.here = MASTER
     restarted()
     await reopen.run()
@@ -123,10 +127,32 @@ describe('the breeding window after the app restarted a frozen game', () => {
     }
   })
 
+  it('does not take the map of a login for the one where the window opens', async () => {
+    restarted()
+    const { g, reopen } = game(MASTER, [DEFAULT_PADDOCK])
+    // The client has an open enclos in memory, its window is closed.
+    await reopen.seenOpen()
+    expect(await reopen.run()).toBe(true)
+    expect(g.did).toEqual(['awake', 'travel -19,2', 'open at -19,2'])
+  })
+
+  it('asks again for a walk that does not start', async () => {
+    restarted()
+    let asked = 0
+    const { g, reopen } = game(MASTER, [DEFAULT_PADDOCK], {
+      travel: async (to) => {
+        if (++asked === 2) g.here = to
+      }
+    })
+    expect(await reopen.run()).toBe(true)
+    expect(asked).toBe(2)
+    expect(g.did).toEqual(['awake', 'open at -19,2'])
+  })
+
   it('gives up a walk that does not arrive', async () => {
     restarted()
     const { g, reopen } = game(MASTER, [DEFAULT_PADDOCK], { travel: async () => {} })
-    await reopen.run()
+    expect(await reopen.run()).toBe(false)
     expect(g.did).toEqual(['awake'])
     expect(existsSync(file)).toBe(true)
   })

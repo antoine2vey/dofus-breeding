@@ -915,7 +915,7 @@ const runBridge = async () => {
         lastCall = Date.now()
       }
       // A trip cut by the freeze comes first: it ends with the window open.
-      if (reopen && !restock?.unfinished() && !stopping) await reopen.run()
+      if (reopen && !restock?.unfinished() && !stopping && !(await reopen.run())) return everyMs
       let state = await readBridgeState(client)
       const readMs = Date.now() - begun
       if (lastTickError) console.log('bridge reads back')
@@ -996,7 +996,16 @@ const runBridge = async () => {
         restock?.due()
       )
         await runTrip()
-      else if (begun >= nextLeave && pausing && pause && res.idle && state.surveyed && calm && !ran && !stopping) {
+      else if (
+        begun >= nextLeave &&
+        pausing &&
+        pause &&
+        res.idle &&
+        state.surveyed &&
+        calm &&
+        !ran &&
+        !stopping
+      ) {
         if (await pause.run(state, res.idle)) leftAt = Date.now()
       }
       // Something waits on what the game shows next (an action to confirm, a run to go on, a queue

@@ -70,6 +70,7 @@ export interface World {
   closeWindow(): Promise<void>
   /** Resolves once the breeding window is seen open; already open is fine. */
   openPaddocks(): Promise<void>
+  paddocksOpen(): Promise<boolean>
   averages(): Promise<Averages>
   /** Item id → quantity, whole inventory. */
   carried(): Promise<ReadonlyMap<number, number>>
