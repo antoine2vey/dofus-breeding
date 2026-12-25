@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttp, type Server } from 'node:http'
 import { createServer, type Server as TcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -265,10 +265,24 @@ it('leaves until the first enclos ends its phase, and comes back when the game d
     await c.until(/pause: the game is closed/)
     expect(existsSync(file)).toBe(true)
 
+    // The player comes by before the date, window closed then open, and leaves: the date stands.
+    game = new FakeGame(2)
+    game.many(3, { at: 1 })
+    game.windowOpen = false
+    await game.listen(port)
+    await c.until(/bridge back/)
+    await c.until(/the breeding window is closed: nothing is read/)
+    game.windowOpen = true
+    await c.until(/bridge back[\s\S]* rides \(/)
+    expect(Number(readFileSync(file, 'utf8'))).toBe(until)
+    game.close()
+    await c.until(/bridge lost/)
+
+    writeFileSync(file, String(Date.now() - 1000)) // the date passes
     game = new FakeGame(2)
     game.many(3, { at: 1 })
     await game.listen(port)
-    await c.until(/bridge back/)
+    await c.until(/bridge back[\s\S]*bridge back/)
     for (let i = 0; i < 100 && existsSync(file); i++) await new Promise((r) => setTimeout(r, 50))
     expect(existsSync(file)).toBe(false)
     child!.stdin!.end()

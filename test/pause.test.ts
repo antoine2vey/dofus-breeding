@@ -244,12 +244,17 @@ describe('leaving the game', () => {
   const HOUR = 60 * MIN
 
   it('leaves the date, which the engine reads and the return deletes', async () => {
-    const { run, pause } = setup(FULL)
+    const { g, run, pause } = setup(FULL)
     expect(await run()).toBe(true)
     expect(readFileSync(file, 'utf8')).toBe(String(NOW + 50 * MIN))
     expect(pausedUntil(file)).toBe(NOW + 50 * MIN)
-    await pause.back()
+    // The player comes by before the date: it stands.
+    expect(await pause.back()).toBe(false)
+    expect(pausedUntil(file)).toBe(NOW + 50 * MIN)
+    g.clock = NOW + 50 * MIN
+    expect(await pause.back()).toBe(true)
     expect(pausedUntil(file)).toBeNull()
+    expect(await pause.back()).toBe(true)
   })
 
   it('stays for less than 20 min, and spends nothing for it', async () => {

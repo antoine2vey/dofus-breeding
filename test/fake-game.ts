@@ -156,17 +156,24 @@ export class FakeGame {
   /** What market.ts reads of the character: free to leave. */
   private readonly heap = new Heap(0x20000000n)
   private readonly services = new Map<string, bigint>()
+  private readonly breedingUi: bigint
 
   constructor(
     readonly pens = 5,
     readonly lat: Latency = FAST
   ) {
     for (let i = 1; i <= pens; i++) this.bars.set(i, new Set())
-    const { player, fight } = MARKET_LAYOUT
+    const { player, fight, window, windows } = MARKET_LAYOUT
     this.heap.define(player.service, [...player.held])
     this.heap.define(fight.service, [fight.fight])
     for (const name of [player.service, fight.service])
       this.services.set(name, this.heap.make(name))
+    const { hub, klass } = windows.paddocks
+    this.heap.define(klass, [window.open])
+    this.heap.define(hub, [window.registry])
+    this.breedingUi = this.heap.make(klass, { [window.open]: true })
+    const registry = this.heap.dict([[1, this.breedingUi]])
+    this.services.set(hub, this.heap.make(hub, { [window.registry]: registry }))
   }
 
   // ── what the server holds ──
@@ -198,6 +205,12 @@ export class FakeGame {
   }
   in(paddock: number): string[] {
     return [...this.rides.values()].filter((r) => r.at === paddock).map((r) => r.uuid)
+  }
+
+  /** The window alone: what it showed stays in memory. */
+  set windowOpen(open: boolean) {
+    const { window, windows } = MARKET_LAYOUT
+    this.heap.set(this.breedingUi, windows.paddocks.klass, window.open, open)
   }
 
   // ── what the client shows ──

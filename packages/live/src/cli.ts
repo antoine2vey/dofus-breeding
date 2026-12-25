@@ -877,6 +877,22 @@ const runBridge = async () => {
   let lastReadLine = ''
   let lastReadLogged = 0
 
+  /**
+   * The client keeps the enclos it last showed in memory, and has one from the login on: read with
+   * the window closed, they pass for the herd as it is now. A window that cannot be looked at does
+   * not stop the reads.
+   */
+  const windowShut = async () =>
+    execute &&
+    !dryRun &&
+    (await worldNow()
+      .paddocksOpen()
+      .then(
+        (open) => !open,
+        () => false
+      ))
+  let shut = false
+
   /** One read and what follows from it. Returns how long to wait before the next. */
   const tick = async (): Promise<number> => {
     const begun = Date.now()
@@ -888,7 +904,7 @@ const runBridge = async () => {
         } else if (begun - leftAt < LEAVE_MS) return 1000
         else {
           console.log('pause: the game was not closed, going on')
-          await pause?.back()
+          await pause?.cancel()
           nextLeave = begun + LEAVE_AGAIN_MS
         }
         leftAt = undefined
@@ -924,6 +940,12 @@ const runBridge = async () => {
       }
       // A trip cut by the freeze comes first: it ends with the window open.
       if (reopen && !restock?.unfinished() && !stopping && !(await reopen.run())) return everyMs
+      if (!inFlight && (await windowShut())) {
+        if (!shut) console.log('the breeding window is closed: nothing is read')
+        shut = true
+        return everyMs
+      }
+      shut = false
       let state = await readBridgeState(client)
       const readMs = Date.now() - begun
       if (lastTickError) console.log('bridge reads back')
@@ -961,8 +983,7 @@ const runBridge = async () => {
       ])
       const res = await backend.bridge(species, state)
       // Only now: with the file gone, the engine takes an old last read for a game that is lost.
-      if (mayBeBack) await pause?.back()
-      mayBeBack = false
+      if (mayBeBack) mayBeBack = (await pause?.back()) === false
       // Also once at the start: the settings may have changed, and the preview with them.
       if (res.prices || !pricesTried) await sendPrices()
       if (res.restock) {
@@ -1005,6 +1026,7 @@ const runBridge = async () => {
       )
         await runTrip()
       else if (
+        !mayBeBack &&
         begun >= nextLeave &&
         pausing &&
         pause &&

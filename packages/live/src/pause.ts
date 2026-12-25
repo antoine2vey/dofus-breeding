@@ -3,7 +3,7 @@
 // the desktop app closes the game, starts it again at that time (packages/desktop, watchdog.rs) and has
 // the breeding window opened again (reopen.ts). The file goes once the game is read again.
 
-import { rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import {
   type BridgeState,
   type FuelSteps,
@@ -61,8 +61,18 @@ export const createPause = ({ file, steps, fill, tripSoon, busy, now, log }: Pau
       filled.clear()
       nextFill = 0
     },
-    /** The game is read again. */
-    back: () => rm(file, { force: true }),
+    /** The date is dropped: the character stays in the game. */
+    cancel: () => rm(file, { force: true }),
+    /**
+     * The game is read again: true once the pause is over. A player who comes by before the date does
+     * not end it, or nobody would bring the character back after they leave (2026-12-25).
+     */
+    back: async (): Promise<boolean> => {
+      const until = Number(await readFile(file, 'utf8').catch(() => Number.NaN))
+      if (now() < until) return false
+      await rm(file, { force: true })
+      return true
+    },
     /** One step towards leaving. True: the date is written, nothing more may be done in the game. */
     run: async (state: BridgeState, idle: Idle): Promise<boolean> => {
       const paddocks = [
