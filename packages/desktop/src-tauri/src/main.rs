@@ -1,11 +1,13 @@
 // The desktop app. It owns everything the old scripts/live-stack.ps1 started by hand: the engine and
-// the companion (services.rs), and the bridge in the game (injector.rs). The window shows the same
+// the companion (services.rs), the bridge in the game (injector.rs), and the restart of a frozen game
+// (watchdog.rs). The window shows the same
 // React app as the hosted version, talking to the engine on 127.0.0.1 with a key only it knows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
 mod injector;
 mod services;
+mod watchdog;
 
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -155,6 +157,7 @@ fn start_services(server: PathBuf, config: Arc<Mutex<Config>>) -> std::io::Resul
             args.extend(["--execute", "--survey", "60000", "--bar-survey", "60000"].map(String::from));
             // Given even with the purchases off: a trip they were switched off in still has to end.
             args.extend(["--spending-file".into(), data_dir().join("spending.json").display().to_string()]);
+            args.extend(["--reopen-file".into(), watchdog::reopen_file().display().to_string()]);
             if o.refuel {
                 let steps = o.fuel_steps.map(|step| step.to_string()).join(",");
                 args.extend(["--refuel".into(), "--fuel-step".into(), steps]);
@@ -206,6 +209,13 @@ fn main() {
             {
                 let config = config.clone();
                 injector::start(game.clone(), move || config.lock().unwrap().options.auto_inject);
+            }
+            {
+                let config = config.clone();
+                watchdog::start(game.clone(), move || {
+                    let o = &config.lock().unwrap().options;
+                    o.automate && o.auto_restart
+                });
             }
             app.manage(Desktop { config, game, engine, companion });
 

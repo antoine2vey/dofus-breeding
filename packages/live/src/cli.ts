@@ -21,6 +21,8 @@
 //                                   [--kamas-reserve N]  when the fuel runs out, go and buy some at
 //                                   the auction house, or craft it (supply.ts). SPENDS KAMAS. The
 //                                   file holds the accounts, and what a cut trip left to finish
+//   --bridge --execute --reopen-file <file>  open the breeding window again when this file says that
+//                                   the desktop app has just restarted a frozen game (reopen.ts)
 //   --bridge --restock-trial maturite --spending-file <file> [--fuel-step N]  one whole trip for
 //                                   20000 points of one bar. SPENDS KAMAS (20000 at most). Stop the
 //                                   companion first
@@ -70,6 +72,7 @@ import {
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
 import { createWorld } from './market.js'
+import { createReopen } from './reopen.js'
 import {
   createFileStore,
   createRestock,
@@ -119,6 +122,7 @@ const fuelSteps = fuelStepsOrExit()
 /** By bridge bar kind. */
 const BAR_NAMES = ['Sérénité −', 'Sérénité +', 'Endurance', 'Maturité', 'Amour', 'XP']
 const spendingFile = opt('spending-file', '')
+const reopenFile = opt('reopen-file', '')
 const kamasOrExit = (name: string, fallback: number): number => {
   if (!flag(name)) return fallback
   const n = Number(opt(name, 'NaN'))
@@ -407,6 +411,21 @@ const runBridge = async () => {
       : undefined
   if (restock && !restocking)
     await liftHalt(store).catch((err: Error) => console.error(`spending file: ${err.message}`))
+
+  const reopen =
+    reopenFile && execute && !dryRun
+      ? createReopen({
+          file: reopenFile,
+          world: worldNow,
+          alive,
+          stopped: () => stopping,
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          now: Date.now,
+          log: tripLog
+        })
+      : undefined
+  const SEEN_OPEN_MS = 10 * 60_000
+  let seenOpenAt = 0
 
   type Ran = 'idle' | 'done' | 'failed'
   const JOB_MAX = 10
@@ -847,10 +866,16 @@ const runBridge = async () => {
         await restock.recover()
         lastCall = Date.now()
       }
+      // A trip cut by the freeze comes first: it ends with the window open.
+      if (reopen && !restock?.unfinished() && !stopping) await reopen.run()
       let state = await readBridgeState(client)
       const readMs = Date.now() - begun
       if (lastTickError) console.log('bridge reads back')
       lastTickError = ''
+      if (reopen && Date.now() - seenOpenAt >= SEEN_OPEN_MS) {
+        seenOpenAt = Date.now()
+        await reopen.seenOpen()
+      }
       // Settle the action in flight first: checking for a survey while it is still marked in
       // flight starved the surveys during a run of moves (each move leased right after the last).
       await settle(state)

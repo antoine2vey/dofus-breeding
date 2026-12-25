@@ -6,11 +6,15 @@ import type { SpeciesMeta } from '../types'
 import { dailyFuel, FuelEstimate, usePrices, whole } from './FuelEstimate'
 import { BARS, lasting } from './liveShared'
 
-const SWITCHES: { key: 'automate' | 'refuel' | 'optimakina' | 'autoInject'; label: string }[] = [
+const SWITCHES: {
+  key: 'automate' | 'refuel' | 'optimakina' | 'autoInject' | 'autoRestart'
+  label: string
+}[] = [
   { key: 'automate', label: 'Agir en jeu (sinon : lecture seule)' },
   { key: 'refuel', label: 'Recharger les jauges des enclos avec les extraits' },
   { key: 'optimakina', label: 'Utiliser les Optimakinas sur les plus hautes générations' },
-  { key: 'autoInject', label: 'Installer le pont dans Dofus dès que le jeu est lancé' }
+  { key: 'autoInject', label: 'Installer le pont dans Dofus dès que le jeu est lancé' },
+  { key: 'autoRestart', label: 'Relancer Dofus quand il est gelé depuis 3 min' }
 ]
 
 /** One step for each bar. A change is shown while the slider moves, and saved when it is let go. */

@@ -25,6 +25,7 @@ export interface DesktopOptions {
   kamasReserve: number
   optimakina: boolean
   autoInject: boolean
+  autoRestart: boolean
 }
 export interface ServiceStatus {
   running: boolean
@@ -34,7 +35,7 @@ export interface ServiceStatus {
 }
 export interface DesktopStatus {
   options: DesktopOptions
-  game: { running: boolean; bridge: boolean; note: string | null }
+  game: { running: boolean; bridge: boolean; note: string | null; restart: string | null }
   engine: ServiceStatus
   engineAnswers: boolean
   companion: ServiceStatus

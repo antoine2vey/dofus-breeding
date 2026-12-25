@@ -267,11 +267,12 @@ function Health({
       <ul className="hm-health">
         {status &&
           line(
-            status.game.running && status.game.bridge,
+            status.game.running && status.game.bridge && !status.game.restart,
             'Jeu',
-            !status.game.running
-              ? 'Dofus n’est pas lancé'
-              : (status.game.note ?? (status.game.bridge ? 'pont en place' : 'pont absent'))
+            status.game.restart ??
+              (!status.game.running
+                ? 'Dofus n’est pas lancé'
+                : (status.game.note ?? (status.game.bridge ? 'pont en place' : 'pont absent')))
           )}
         {line(
           reading,

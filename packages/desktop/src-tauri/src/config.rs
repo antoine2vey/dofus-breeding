@@ -45,6 +45,8 @@ pub struct Options {
     pub optimakina: bool,
     /// Load the bridge into the game by itself whenever it is missing.
     pub auto_inject: bool,
+    /// Close and restart the game when it freezes (only while `automate` is on).
+    pub auto_restart: bool,
 }
 
 impl Default for Options {
@@ -60,6 +62,7 @@ impl Default for Options {
             kamas_reserve: 5_000_000,
             optimakina: false,
             auto_inject: true,
+            auto_restart: true,
         }
     }
 }

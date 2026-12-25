@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use dofus_inject::{find_dofus_pid, inject_and_wait, probe, uptime, Bridge};
 use serde::Serialize;
 
+use crate::watchdog::game_hung;
+
 static PLUGIN: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bridge/target/release/dofus_plugin.dll"));
 
@@ -22,6 +24,8 @@ pub struct GameStatus {
     pub bridge: bool,
     /// Why the bridge is not there, or how the last attempt went.
     pub note: Option<String>,
+    /// What the watchdog is doing about a frozen game.
+    pub restart: Option<String>,
 }
 
 pub fn start(status: Arc<Mutex<GameStatus>>, allowed: impl Fn() -> bool + Send + 'static) {
@@ -44,7 +48,9 @@ pub fn start(status: Arc<Mutex<GameStatus>>, allowed: impl Fn() -> bool + Send +
             }
             if let (Some(pid), Bridge::Down) = (pid, bridge) {
                 let up = uptime(pid).unwrap_or(0);
-                let note = if !allowed() {
+                let note = if game_hung(pid) {
+                    Some("le jeu ne répond pas".to_string())
+                } else if !allowed() {
                     Some("chargement automatique du pont coupé".to_string())
                 } else if up < MIN_UPTIME_S {
                     Some(format!("le jeu démarre : pont chargé dans {} s", MIN_UPTIME_S - up))
