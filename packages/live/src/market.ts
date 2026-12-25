@@ -66,6 +66,8 @@ export const MARKET_LAYOUT = {
     stop: 'wwr',
     stopRequest: { klass: 'dhu', params: NOTHING } as Request
   },
+  /** Finds the way of a journey, on world map data loaded the first time. */
+  routes: { service: 'ezd', finder: 'bzlo', finderClass: 'ezf', load: 'wgr' },
   elements: {
     service: 'wo',
     all: 'bosj',
@@ -677,6 +679,8 @@ const LOTS_MS = 10_000
 const EMPTY_MS = 3_000
 const JOURNEY_END_MS = 10_000
 const START_MS = 5_000
+/** For the world map data to load. */
+const ROUTES_MS = 5_000
 const CRAFT_STEP_MS = 10_000
 /** The recipe's ingredients arrive one by one: nothing moved for this long = all there. */
 const SETTLED_MS = 1_000
@@ -889,6 +893,25 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
     const addr = await m.service(L.travel.service)
     return (await m.bool(addr, L.travel.running)) || (await m.bool(addr, L.travel.computing))
   }
+  let routesFor: Addr | undefined
+  /**
+   * A first journey that has to load the world map data itself fails: the client starts a search
+   * inside the one that ends, refuses it ("Pathfinding already in progress"), and takes itself for
+   * computing until it is closed (2026-12-25).
+   */
+  const loadRoutes = async () => {
+    const R = L.routes
+    const finder = await m.need(await m.service(R.service), R.finder)
+    if (finder === routesFor) return
+    await act.send(
+      'load the world map',
+      { klass: R.finderClass, addr: finder, method: R.load },
+      undefined
+    )
+    routesFor = finder
+    await sleep(ROUTES_MS)
+  }
+
   const travel = async (to: MappedPlace) => {
     const mapId = to.mapId ?? mapIds.find(([p]) => samePlace(p, to))?.[1]
     const what = `travel to ${to.x},${to.y}`
@@ -898,8 +921,14 @@ export function createWorld(client: BridgeClient, options: MarketOptions): World
     if (await travelling()) {
       await act.send('stop the journey', { klass: T.service, addr, method: T.stop }, T.stopRequest)
       const stopped = await until(START_MS, async () => ((await travelling()) ? undefined : true))
-      if (!stopped) throw new NotSent(`${what}: the journey under way does not stop`)
+      if (!stopped) {
+        // A search that failed never ends. A journey that goes on must not be sent twice.
+        if (await m.bool(addr, T.running))
+          throw new NotSent(`${what}: the journey under way does not stop`)
+        log(`market: ${what}: the search under way is dead, going anyway`)
+      }
     }
+    await loadRoutes()
     const from = (await see.map())?.mapId
     const target = { klass: T.service, addr, method: T.go }
     await act.send(`${what} (map ${mapId})`, target, T.goRequest, [mapId, true])

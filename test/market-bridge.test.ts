@@ -52,6 +52,8 @@ class FakeGame {
     h.define('fight', [L.fight.state])
     h.define(L.fight.service, [L.fight.fight])
     h.define(L.travel.service, [L.travel.running, L.travel.computing])
+    h.define(L.routes.service, [L.routes.finder])
+    h.define(L.routes.finderClass, [])
     h.define(E.service, [E.all])
     h.define('element', [E.use])
     h.define(E.useClass, [E.type, E.skills])
@@ -92,6 +94,8 @@ class FakeGame {
     this.at.set(L.map.shown.service, h.make(L.map.shown.service))
     this.at.set(L.fight.service, h.make(L.fight.service))
     this.at.set(L.travel.service, h.make(L.travel.service))
+    const finder = h.make(L.routes.finderClass)
+    this.at.set(L.routes.service, h.make(L.routes.service, { [L.routes.finder]: finder }))
     this.at.set(E.service, h.make(E.service))
     this.at.set(E.user, h.make(E.user))
     this.at.set(A.service, h.make(A.service, { [A.requests]: requests }))
@@ -441,7 +445,21 @@ describe('travel', () => {
   it('stops the journey under way first', async () => {
     game.put(L.travel.service, L.travel.running, true)
     await world().travel(WORKSHOP)
-    expect(game.calls.map((c) => c.method)).toEqual([L.travel.stop, L.travel.go])
+    expect(game.calls.map((c) => c.method)).toEqual([L.travel.stop, L.routes.load, L.travel.go])
+  })
+
+  it('loads the world map before the first journey only', async () => {
+    const w = world()
+    await w.travel(WORKSHOP)
+    game.put(L.travel.service, L.travel.running, false)
+    await w.travel(WORKSHOP)
+    expect(game.calls.map((c) => c.method)).toEqual([L.routes.load, L.travel.go, L.travel.go])
+  })
+
+  it('goes despite a search that failed and never ends', async () => {
+    game.put(L.travel.service, L.travel.computing, true)
+    await world().travel(WORKSHOP)
+    expect(trips()).toEqual([[MAP.workshop, true]])
   })
 
   it('does nothing for an unknown place, or once the idle timer is not held off', async () => {

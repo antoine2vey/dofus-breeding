@@ -44,6 +44,7 @@ describe('the breeding window after the app restarted a frozen game', () => {
         return g.awake
       },
       stopped: () => false,
+      relog: async () => void g.did.push('relog'),
       sleep: async (ms) => {
         g.clock += ms
       },
@@ -147,6 +148,17 @@ describe('the breeding window after the app restarted a frozen game', () => {
     expect(await reopen.run()).toBe(true)
     expect(asked).toBe(2)
     expect(g.did).toEqual(['awake', 'open at -19,2'])
+  })
+
+  it('has the game started again after 3 failures, twice at most', async () => {
+    restarted()
+    const { g, reopen } = game(DEFAULT_PADDOCK, [])
+    for (let i = 0; i < 12; i++) {
+      expect(await reopen.run()).toBe(false)
+      g.clock += 60_000
+    }
+    expect(g.did.filter((d) => d !== 'awake')).toEqual(['relog', 'relog'])
+    expect(g.did.indexOf('relog')).toBe(3)
   })
 
   it('gives up a walk that does not arrive', async () => {

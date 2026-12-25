@@ -7,12 +7,15 @@ import { readFile, rm } from 'node:fs/promises'
 import type { Place, World } from './supply.js'
 
 /** After this long the restart is old news: the player may be using the game. */
-export const REOPEN_FOR_MS = 20 * 60_000
+export const REOPEN_FOR_MS = 45 * 60_000
 const AGAIN_MS = 60_000
 const ARRIVAL_MS = 90_000
 /** A journey can stall where it starts (2026-12-25, just after a login): asked again after this long. */
 const STILL_MS = 25_000
 const POLL_MS = 1_000
+/** A session can stay broken (2026-12-25: the click on the enclos did nothing): then a new one. */
+const TRIES = 3
+const RELOGS = 2
 
 /** Enclos du vétéran: where to go when this companion has not seen the window open yet. */
 export const DEFAULT_PADDOCK: Place = { x: -19, y: 2 }
@@ -23,6 +26,8 @@ export interface ReopenDeps {
   /** Resets the idle detector; false = nothing may be done in game. */
   readonly alive: () => Promise<boolean>
   readonly stopped: () => boolean
+  /** Has the game closed and started again. Absent: not allowed. */
+  readonly relog?: () => Promise<void>
   readonly sleep: (ms: number) => Promise<void>
   readonly now: () => number
   readonly log: (line: string) => void
@@ -33,9 +38,11 @@ const samePlace = (a: Place, b: Place) => a.x === b.x && a.y === b.y
 const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 export const createReopen = (deps: ReopenDeps) => {
-  const { file, world, alive, stopped, sleep, now, log } = deps
+  const { file, world, alive, stopped, relog, sleep, now, log } = deps
   let home: Place = DEFAULT_PADDOCK
   let nextTry = 0
+  let failed = 0
+  let relogs = 0
 
   /** When the app restarted the game (Unix ms); undefined = it did not. */
   const restartedAt = async (): Promise<number | undefined> => {
@@ -75,20 +82,20 @@ export const createReopen = (deps: ReopenDeps) => {
     return false
   }
 
-  const attempt = async (): Promise<boolean> => {
+  const attempt = async (): Promise<'open' | 'failed' | 'later'> => {
     // Looked at before anything else: while the client still loads, the idle detector is not there
     // either, and failing to find it stops every action for good.
     const here = await world().place()
-    if (!here) return false
+    if (!here) return 'later'
     const busy = await world().busy()
     if (busy !== undefined) {
       log(`reopen: waiting, ${busy}`)
-      return false
+      return 'later'
     }
-    if (!(await alive())) return false
-    if (await openHere()) return true
-    if (samePlace(here, home)) return false
-    return (await goHome()) && (await openHere())
+    if (!(await alive())) return 'later'
+    if (await openHere()) return 'open'
+    if (samePlace(here, home)) return 'failed'
+    return (await goHome()) && (await openHere()) ? 'open' : 'failed'
   }
 
   return {
@@ -117,13 +124,24 @@ export const createReopen = (deps: ReopenDeps) => {
         return true
       }
       nextTry = now() + AGAIN_MS
-      const open = await attempt().catch((err: unknown) => {
+      const outcome = await attempt().catch((err: unknown) => {
         log(`reopen: ${messageOf(err)}`)
-        return false
+        return 'failed' as const
       })
-      if (!open) return false
+      if (outcome === 'later') return false
+      if (outcome === 'failed') {
+        if (++failed >= TRIES && relog && relogs < RELOGS && !stopped()) {
+          failed = 0
+          relogs++
+          log(`reopen: ${TRIES} failures, starting the game again (${relogs} of ${RELOGS})`)
+          await relog()
+        }
+        return false
+      }
       log('reopen: the breeding window is open')
       nextTry = 0
+      failed = 0
+      relogs = 0
       await rm(file, { force: true })
       return true
     }

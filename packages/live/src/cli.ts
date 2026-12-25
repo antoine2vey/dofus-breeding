@@ -424,6 +424,14 @@ const runBridge = async () => {
           world: worldNow,
           alive,
           stopped: () => stopping,
+          ...(pauseFile && flag('pause')
+            ? {
+                relog: async () => {
+                  await pause?.relog()
+                  leftAt = Date.now()
+                }
+              }
+            : {}),
           sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
           now: Date.now,
           log: tripLog

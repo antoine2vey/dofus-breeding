@@ -20,6 +20,8 @@ const FILL_AGAIN_MS = 3 * 60_000
 export const TRIP_SOON_MS = 20 * 60_000
 /** …but not for ever, when it keeps failing. */
 const TRIP_WAIT_MS = 45 * 60_000
+/** For the desktop app, which looks every 10 s, to have closed the game before the time comes. */
+const RELOG_MS = 60_000
 
 export interface PauseDeps {
   readonly file: string
@@ -46,7 +48,14 @@ export const createPause = ({ file, steps, fill, tripSoon, busy, now, log }: Pau
     return false
   }
 
+  const leave = async (until: number) => {
+    await writeFile(`${file}.tmp`, String(until), { flush: true })
+    await rename(`${file}.tmp`, file)
+  }
+
   return {
+    /** Out and in again: for a game session that no longer obeys. */
+    relog: () => leave(now() + RELOG_MS),
     /** Fuel was bought, or the game restarted: what could not be filled may be now. */
     forget: () => {
       filled.clear()
@@ -82,8 +91,7 @@ export const createPause = ({ file, steps, fill, tripSoon, busy, now, log }: Pau
       const why = await busy()
       if (why !== undefined) return stay(why)
       const until = now() + plan.ms
-      await writeFile(`${file}.tmp`, String(until), { flush: true })
-      await rename(`${file}.tmp`, file)
+      await leave(until)
       said = ''
       shortSince = undefined
       const slow = plan.low.flatMap(({ paddock, bars }) =>
