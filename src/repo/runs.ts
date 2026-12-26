@@ -6,7 +6,8 @@ import type { SqlClient } from '@effect/sql'
 import { Effect } from 'effect'
 import { requireUserId } from '../tenant.js'
 
-type RunKind = 'breed' | 'clone' | 'forecast'
+/** 'across': what the game said of clonings of two colours (src/Cloning.ts). */
+type RunKind = 'breed' | 'clone' | 'forecast' | 'across'
 
 export const makeRuns = (sql: SqlClient.SqlClient) => {
   /** The raising pipeline's wave for a species, or null when none was started. */

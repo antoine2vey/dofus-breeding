@@ -14,6 +14,7 @@ import { colourIdToName, nameToColourId } from '../packages/protocol/src/colors.
 import { breedingStatus, startBreeding } from '../src/Breeding.js'
 import { cycleStatus, holdCycle, startCycle } from '../src/Cycle.js'
 import { ingest } from '../src/Engine.js'
+import { reserveFor } from '../src/Pipeline.js'
 import { Repo } from '../src/Repo.js'
 import { withUser } from '../src/tenant.js'
 
@@ -46,6 +47,8 @@ class Game {
   log: string[] = []
   /** The crosses and clonings leased together, as their mounts' uuids. */
   sessions: string[][] = []
+  /** The game takes no cloning of two colours. */
+  refusesAcross = false
   /** Which row each mount had first, and the other way round. */
   rows = new Map<string, number>()
   owners = new Map<number, string>()
@@ -168,11 +171,14 @@ class Game {
       this.log.push('breed')
       return { result: { children: [child.uuid], sexes: [child.sex] } }
     }
-    if (a.fertile || b.fertile || a.colourId !== b.colourId) return { error: 'cannot clone' }
-    this.rides = this.rides.filter((r) => r !== b)
-    a.fertile = true
-    this.log.push('clone')
-    return { result: { listed: [a.uuid], kept: a.uuid } }
+    const across = a.colourId !== b.colourId
+    if (a.fertile || b.fertile || (across && this.refusesAcross)) return { error: 'cannot clone' }
+    // Of two colours, the second one is kept: the row has to follow it.
+    const [kept, gone] = across ? [b, a] : [a, b]
+    this.rides = this.rides.filter((r) => r !== gone)
+    kept.fertile = true
+    this.log.push(across ? 'clone across' : 'clone')
+    return { result: { listed: [kept.uuid], kept: kept.uuid } }
   }
 }
 
@@ -276,6 +282,7 @@ it.effect(
         const lastRun = Math.max(game.log.lastIndexOf('breed'), game.log.lastIndexOf('clone'))
         expect(yield* failed).toEqual([])
         expect(game.log).toContain('clone')
+        expect(game.log).toContain('clone across')
         // …several at once, no mount twice among those…
         expect(Math.max(...game.sessions.map((x) => x.length / 2))).toBeGreaterThan(1)
         for (const x of game.sessions) {
@@ -293,6 +300,33 @@ it.effect(
       })
     ),
   30_000 // 260 turns
+)
+
+it.effect(
+  'clonings of two colours stop after two refusals, and the rest goes on',
+  () =>
+    withStore(
+      'u-across',
+      Effect.gen(function* () {
+        const game = new Game(3)
+        game.refusesAcross = true
+        for (let i = 0; i < 6; i++) {
+          game.add({ sex: 'F', colourId: doree!, s: { ...full } })
+          game.add({ sex: 'M', colourId: indigo!, s: { ...full } })
+        }
+        for (let i = 0; i < 8; i++)
+          game.add({ sex: i % 2 ? 'M' : 'F', colourId: i < 4 ? doree! : indigo! })
+        yield* play(game)
+        yield* startCycle('muldo')
+        for (let i = 0; i < 260; i++) yield* play(game)
+        expect(yield* failed).toEqual(['clone: cannot clone', 'clone: cannot clone'])
+        expect(game.log).toContain('clone')
+        const { reserve } = yield* reserveFor('muldo')
+        expect(reserve?.acrossColours).toBe(false)
+        expect((yield* cycleStatus('muldo'))?.halted).toBeUndefined()
+      })
+    ),
+  30_000
 )
 
 it.effect(

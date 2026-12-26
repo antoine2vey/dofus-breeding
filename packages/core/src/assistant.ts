@@ -11,6 +11,7 @@
 import { cheptelAccounting, stillGives } from './cheptel.js'
 import { type ExtractionCandidate, extractionCandidates } from './extraction.js'
 import { type BreedAction, type InvMount, recommend } from './recommend.js'
+import { reservePlan } from './reserve.js'
 import { baseColorsOf, colorsOf, genOf, type Species } from './species.js'
 
 const ENCLOS_CAP = 10
@@ -43,6 +44,14 @@ export interface AssistantInput {
   /** Colours whose achievement (succès) is already unlocked — satisfy the goal even if not owned,
    *  but never breeding supply (a done colour that's a parent of the target is still produced). */
   readonly achievements?: ReadonlyArray<string>
+  /** Raise, cross and clone by price, keeping some of every colour still needed (reserve.ts). */
+  readonly reserve?: ReserveChoice
+}
+/** `acrossColours`: also clone two stériles of a generation when their colours are odd ones out.
+ *  `aimed`: see ReserveInput. */
+export interface ReserveChoice {
+  readonly acrossColours: boolean
+  readonly aimed?: ReadonlyArray<string>
 }
 
 // ── Layer A: roadmap ──────────────────────────────────────────────────────
@@ -81,6 +90,8 @@ export interface CloneAction {
   readonly aId: number
   readonly bId: number
   readonly color: string
+  /** The second one's colour when it is another: the game keeps one of the two. */
+  readonly otherColor?: string
   readonly reason: string
 }
 export interface CaptureNeed {
@@ -163,7 +174,8 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // ── Layer B: next step. Breed / clone / capture come straight from `recommend` (same
   //    deterministic source — an AssistMount IS an InvMount); `raise` is the live-state piece. ──
   const rec = recommend(species, {
-    mounts,
+    // Reserve pairs the féconde mounts itself: only the captures are taken from here.
+    mounts: input.reserve ? mounts.filter((m) => m.status !== 'feconde') : mounts,
     targetGen,
     freeSlots: 999, // we want every productive féconde pair, not a per-round cap
     level,
@@ -244,7 +256,22 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // candidates run out. Pass 1 reproduces the old "a pair of each colour" coverage; later passes
   // deepen the bottleneck colours to put spare slots to work instead of leaving them idle.
   const picks: AssistMount[] = []
-  for (let progress = true; progress && totalFree > 0; ) {
+  const reserve = input.reserve
+    ? reservePlan(species, {
+        mounts,
+        obtained,
+        targetGen,
+        level,
+        room: totalFree,
+        ...input.reserve
+      })
+    : undefined
+  if (reserve) {
+    const byId = new Map(mounts.map((m) => [m.id, m]))
+    for (const id of reserve.raise) picks.push(byId.get(id)!)
+    totalFree -= picks.length
+  }
+  for (let progress = !reserve; progress && totalFree > 0; ) {
     progress = false
     for (const color of colorsByGen) {
       if (totalFree <= 0) break
@@ -284,7 +311,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
     )
     .sort((a, b) => Number(obtained.has(a.color)) - Number(obtained.has(b.color)))
   const spareSex = { M: 0, F: 0 }
-  while (totalFree > 0 && spare.length) {
+  while (!reserve && totalFree > 0 && spare.length) {
     const sex = spareSex.M <= spareSex.F ? 'M' : 'F'
     const [m] = spare.splice(
       Math.max(
@@ -352,9 +379,11 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
     for (const c of bases) if ((take[c] ?? 0) > 0) fillCaptures.push({ color: c, count: take[c] })
   }
 
-  const clone: CloneAction[] = rec.recycle
-    .filter((r) => r.kind === 'clone' && r.ids.length >= 2)
-    .map((r) => ({ aId: r.ids[0], bId: r.ids[1], color: r.color, reason: r.reason }))
+  const clone: ReadonlyArray<CloneAction> =
+    reserve?.clone ??
+    rec.recycle
+      .filter((r) => r.kind === 'clone' && r.ids.length >= 2)
+      .map((r) => ({ aId: r.ids[0], bId: r.ids[1], color: r.color, reason: r.reason }))
 
   // Stalled herd: no cross passes the "aimed colour on top" test (a lineage-polluted pair gives
   // "Ivoire 29% · Ivoire et Turquoise 21%" forever). Fall back to the best crosses without that test
@@ -362,8 +391,8 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // raises and captures do not wait for this: they only fill the NEXT wave, while the féconde mounts
   // left uncrossed stay féconde, hold their enclos slots and block that wave (sim: 59/60 runs froze
   // before gen 10 with ~35 idle féconde mounts and one clone always pending).
-  let breedList = rec.breed
-  if (!reached && !breedList.length) {
+  let breedList = reserve?.breed ?? rec.breed
+  if (!reserve && !reached && !breedList.length) {
     breedList = recommend(species, {
       mounts,
       targetGen,

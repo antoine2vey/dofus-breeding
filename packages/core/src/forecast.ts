@@ -11,7 +11,7 @@
 // twins, riders in love, Optimakinas, a bar that runs dry, parents of another level than the
 // planner's, and anything done by hand.
 
-import { assistantPlan, type CaptureNeed } from './assistant.js'
+import { assistantPlan, type CaptureNeed, type ReserveChoice } from './assistant.js'
 import { obtainedColours } from './cheptel.js'
 import type { FuelKey } from './live.js'
 import { crossOdds } from './odds.js'
@@ -37,6 +37,7 @@ export interface HerdPlannerOpts {
   /** One on every cross. */
   readonly optimakina?: boolean
   readonly achievements: ReadonlyArray<string>
+  readonly reserve?: ReserveChoice
   /** Enclos more than are free, to have the planner fill on paper. The app: 1. */
   readonly ahead: number
   /** No enclos is filled before all of them have finished, as until 2026-12-22. */
@@ -98,7 +99,8 @@ export class HerdPlanner implements Planner {
       level: this.opts.level,
       optimakina: this.opts.optimakina ?? false,
       animakina: true,
-      achievements: [...this.unlocked]
+      achievements: [...this.unlocked],
+      ...(this.opts.reserve ? { reserve: this.opts.reserve } : {})
     })
     this.cache.set(key, { sig, plan })
     return plan
@@ -201,6 +203,7 @@ export interface ForecastHerd {
   /** Every mount the planner may use: still in the game, and no keeper. */
   readonly mounts: ReadonlyArray<ForecastMount>
   readonly achievements: ReadonlyArray<string>
+  readonly reserve?: ReserveChoice
   readonly wave: Wave | null
   /** The enclos the wave may use. */
   readonly enclos: ReadonlyArray<ForecastEnclos>
@@ -260,6 +263,7 @@ export const forecastGame = (
     targetGen: herd.targetGen,
     level,
     achievements: herd.achievements,
+    ...(herd.reserve ? { reserve: herd.reserve } : {}),
     ahead: 1
   })
   const missing = new Set(forecastGoal(herd).missing)

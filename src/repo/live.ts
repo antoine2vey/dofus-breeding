@@ -336,6 +336,7 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
         const rb = inputs.find((x) => x.id === p.bId)
         const factsOf = (x: DragoRow) => ({
           name: x.name,
+          color: x.color,
           sex: x.sex as 'M' | 'F',
           level: x.level ?? null,
           xp: x.xp ?? null,
@@ -343,11 +344,13 @@ export const makeLive = (sql: SqlClient.SqlClient, { insertDrago }: Pick<Herd, '
         })
         // The window's result ride, its parent colour ids as names (the reads' own mapping).
         const shown = result.result as
-          | (CloneReport['result'] & { parentColourIds?: unknown })
+          | (CloneReport['result'] & { colourId?: unknown; parentColourIds?: unknown })
           | undefined
         const species = normalizeSpecies(ra?.species)
+        const shownColor = colourIdToName(species, Number(shown?.colourId))
         const res = shown && {
           ...shown,
+          ...(shownColor ? { color: shownColor } : {}),
           grandparents: (Array.isArray(shown.parentColourIds) ? shown.parentColourIds : [])
             .map((id) => colourIdToName(species, Number(id)))
             .filter((c): c is string => !!c)

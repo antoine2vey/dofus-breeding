@@ -20,6 +20,7 @@ import { Duration, Effect, Layer, Schedule } from 'effect'
 import { publish } from './Bus.js'
 import { cycleStatus } from './Cycle.js'
 import { BARS, bandRate, type Enclos, type Mount, PARENT_LEVEL } from './domain.js'
+import { reserveFor } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId, withUser } from './tenant.js'
 
@@ -37,7 +38,7 @@ const SLICE_MS = 8
 const REST_MS = 24
 
 /** What is stored; `v` changes with the shape of `forecast` or with what the games play. */
-const VERSION = 1
+const VERSION = 2
 interface Stored {
   readonly v: number
   readonly forecast: Forecast
@@ -129,12 +130,15 @@ const refresh = (species: Species) =>
     const last = yield* stored(species)
     if (!forecastDue(last?.at ?? null, Date.now())) return
     if (Date.now() - (startedAt.get(key) ?? 0) < RETRY_MS) return
-    const herd = forecastHerd(species, Date.now(), {
-      mounts: yield* repo.herd,
-      enclos: yield* repo.all,
-      wave: yield* repo.getWave(species),
-      achievements: yield* repo.getAchievements(species)
-    })
+    const herd = {
+      ...forecastHerd(species, Date.now(), {
+        mounts: yield* repo.herd,
+        enclos: yield* repo.all,
+        wave: yield* repo.getWave(species),
+        achievements: yield* repo.getAchievements(species)
+      }),
+      ...(yield* reserveFor(species))
+    }
     if (!herd.mounts.length || !herd.enclos.length || !forecastGoal(herd).missing.length) return
     const started = Date.now()
     startedAt.set(key, started)

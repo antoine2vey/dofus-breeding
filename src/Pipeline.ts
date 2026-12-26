@@ -8,6 +8,8 @@
 // engine simply waits for the next reads (the companion surveys every paddock each minute).
 
 import {
+  type AcrossColours,
+  acrossAllowed,
   assistantPlan,
   BRIDGE_CALIBRATION,
   type BridgeRide,
@@ -34,7 +36,7 @@ import {
   waveStep
 } from '@dd/core'
 import { Effect } from 'effect'
-import { BARS, bandRate, type Enclos, type Mount, PARENT_LEVEL } from './domain.js'
+import { BARS, bandRate, type Enclos, type Mount, PARENT_LEVEL, usesReserve } from './domain.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -198,6 +200,14 @@ export const riderCandidates = (
   return [...(crossing ? [] : ranked('feconde')), ...ranked('fertile')].map((m) => m.id)
 }
 
+/** How the planner runs this species: by price where that was simulated (core reserve.ts). */
+export const reserveFor = (species: Species, now = Date.now()) =>
+  Effect.gen(function* () {
+    if (!usesReserve(species)) return {}
+    const across = yield* (yield* Repo).getRun<AcrossColours>(species, 'across')
+    return { reserve: { acrossColours: acrossAllowed(across, now) } }
+  })
+
 /**
  * The planner as the next enclos to fill see it. Without `wave`, all the bound enclos are empty and
  * everything in them is back in the étable, so its raise list (and the captures that fill what that
@@ -240,7 +250,8 @@ export const wavePlan = (
       targetGen: opts.targetGen ?? 10,
       level: opts.level ?? PARENT_LEVEL,
       optimakina: false,
-      achievements: yield* repo.getAchievements(species)
+      achievements: yield* repo.getAchievements(species),
+      ...(yield* reserveFor(species))
     })
   })
 

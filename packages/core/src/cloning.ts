@@ -10,8 +10,8 @@
 //   2. else the cloning window's result ride, when its uuid is one of the two;
 //   3. else the input whose facts match the result ride. The game gives the kept ride a NEW uuid
 //      (seen 2026-12-15: both inputs leave the lists, the result is level 1, XP 0, fertile, with one
-//      input's name and parent colours), so level and XP say nothing; it is matched on name (when
-//      the two differ), then sex, then parent colours, then level and XP, then the first of the pair.
+//      input's name and parent colours), so level and XP say nothing; it is matched on colour, then
+//      name (when the two differ), then sex, then parent colours, then level and XP, then the first of the pair.
 
 import type { CloneAction } from './assistant.js'
 import { breedPairKey, LAB_GROUP } from './breeding.js'
@@ -33,6 +33,8 @@ export interface ClonePick {
   readonly a: string
   readonly b: string
   readonly color: string
+  /** The second one's colour when it is another: the game keeps one of the two. */
+  readonly otherColor?: string
 }
 
 export interface CloneChoice {
@@ -94,7 +96,14 @@ export function pickClone(
     if (away.length && !picks.length) return { withdraw: away, picks, passed }
     if (away.length) break // the pairs after it could use up its other ride
     used.add(a.id).add(b.id)
-    picks.push({ aId: a.id, bId: b.id, a: a.gameUuid!, b: b.gameUuid!, color: cl.color })
+    picks.push({
+      aId: a.id,
+      bId: b.id,
+      a: a.gameUuid!,
+      b: b.gameUuid!,
+      color: cl.color,
+      ...(cl.otherColor ? { otherColor: cl.otherColor } : {})
+    })
   }
   return { ...(picks[0] ? { pick: picks[0] } : {}), picks, passed }
 }
@@ -110,6 +119,7 @@ export interface CloneReport {
     readonly sex: 'M' | 'F'
     readonly level: number
     readonly xp: number
+    readonly color?: string
     /** The result ride's parent colours, as colour names. */
     readonly grandparents?: ReadonlyArray<string>
   }
@@ -117,6 +127,7 @@ export interface CloneReport {
 
 export interface CloneFacts {
   readonly name?: string | null
+  readonly color?: string
   readonly sex: 'M' | 'F'
   readonly grandparents?: ReadonlyArray<string | null>
   readonly level: number | null
@@ -154,6 +165,7 @@ export function cloneSurvivor(
       .sort()
       .join('|')
   const score = (f: CloneFacts) => [
+    r.color && f.color ? (f.color === r.color ? 0 : 1) : 0,
     r.name && f.name ? (f.name === r.name ? 0 : 1) : 0,
     f.sex === r.sex ? 0 : 1,
     r.grandparents?.length ? (gpKey(f.grandparents ?? []) === gpKey(r.grandparents) ? 0 : 1) : 0,
@@ -170,3 +182,15 @@ export function cloneSurvivor(
     }
   return pair(keepA, r.uuid, 'facts')
 }
+
+/** What the game said of clonings of two colours, when they fail (the times) and once one worked. */
+export interface AcrossColours {
+  readonly works?: boolean
+  readonly failedAt?: ReadonlyArray<number>
+}
+const ACROSS_FAILURES = 2
+const ACROSS_RETRY_MS = 24 * 3600_000
+/** Are clonings of two colours to be planned? Until one worked, two refusals stop them for a day. */
+export const acrossAllowed = (x: AcrossColours | null, now: number): boolean =>
+  !!x?.works ||
+  (x?.failedAt ?? []).filter((t) => now - t < ACROSS_RETRY_MS).length < ACROSS_FAILURES

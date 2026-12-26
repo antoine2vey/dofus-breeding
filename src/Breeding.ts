@@ -23,9 +23,9 @@ import {
   wrongSex
 } from '@dd/core'
 import { Effect } from 'effect'
-import { type Mount, PARENT_LEVEL } from './domain.js'
+import { type Mount, PARENT_LEVEL, usesReserve } from './domain.js'
 import { queueRound } from './News.js'
-import { seenAt } from './Pipeline.js'
+import { reserveFor, seenAt } from './Pipeline.js'
 import { Repo } from './Repo.js'
 import { requireUserId } from './tenant.js'
 
@@ -94,7 +94,9 @@ const planFor = (species: Species) =>
     const repo = yield* Repo
     const enclos = yield* repo.all
     const achievements = yield* repo.getAchievements(species)
-    return (mounts: ReadonlyArray<PlanMount>) =>
+    const { reserve } = yield* reserveFor(species)
+    /** `aimed`: what the crosses already decided on aim at. */
+    return (mounts: ReadonlyArray<PlanMount>, aimed: ReadonlyArray<string> = []) =>
       assistantPlan(species, {
         mounts,
         enclos: enclos.map((e) => ({
@@ -109,7 +111,8 @@ const planFor = (species: Species) =>
         // An Animakina on every cross: the planner picks each child's sex (the companion falls back
         // to a random sex when the game has none to use or refuses it for that cross).
         animakina: true,
-        achievements
+        achievements,
+        ...(reserve ? { reserve: { ...reserve, aimed } } : {})
       })
   })
 
@@ -184,7 +187,10 @@ export const planCrosses = (
     let first: BreedChoice | undefined
     const needByGen: Record<number, number> = {}
     while (crosses.length < LAB_GROUP) {
-      const plan = planOn(mounts)
+      const plan = planOn(
+        mounts,
+        crosses.map((c) => c.intended)
+      )
       const choice = pickBreed(plan.nextStep.breed, real, { now, skip })
       // The Optimakina goes to the highest target generation first (core optimakina.ts): what each
       // cross asks of the stock, given the run's other crosses the game can make and what the
@@ -212,7 +218,9 @@ export const planCrosses = (
           status: 'fertile',
           keeper: false,
           enclosId: null,
-          grandparents: [colorOf(pick.aId), colorOf(pick.bId)]
+          grandparents: [colorOf(pick.aId), colorOf(pick.bId)],
+          // Reserve lets go of what only an owned colour needed: not on a birth only hoped for.
+          ...(usesReserve(species) ? { received: true } : {})
         }
       ]
     }

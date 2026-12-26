@@ -9,6 +9,9 @@ export { bandRate }
  *  target-gen chance grows with the parents' levels), not the 60 it assumed before. */
 export const PARENT_LEVEL = 39
 
+/** The species run by core reserve.ts: the one it was simulated on. */
+export const usesReserve = (species: Species) => species === 'muldo'
+
 export const STAT_MAX = 20000 // endurance / maturite / amour cap
 export const SERENITY_MIN = -5000 // serenity scale / clamp range
 export const SERENITY_MAX = 5000

@@ -8,7 +8,7 @@
 //
 // The run is stored in the database: a backend restart resumes it.
 
-import { clonePairKey, type Species } from '@dd/core'
+import { type AcrossColours, type ClonePick, clonePairKey, type Species } from '@dd/core'
 import { Effect } from 'effect'
 import { lastDone, planNow, shownSince } from './Breeding.js'
 import { Repo } from './Repo.js'
@@ -68,6 +68,39 @@ const appliedOf = (c: Cmd) =>
     ? (JSON.parse(c.result) as { applied?: { survivorId?: number; error?: string } }).applied
     : undefined
 
+/** What the clonings of two colours among these said, kept: does the game do them? */
+const learnAcross = (species: Species, recent: ReadonlyArray<Cmd>) =>
+  Effect.gen(function* () {
+    const repo = yield* Repo
+    const known = (yield* repo.getRun<AcrossColours>(species, 'across')) ?? {}
+    if (known.works) return true
+    const tried = recent.filter(
+      (c) => (JSON.parse(c.payload) as { otherColor?: unknown }).otherColor
+    )
+    const works = tried.some((c) => c.state === 'done' && appliedOf(c)?.survivorId !== undefined)
+    const refused = tried.filter(
+      (c) => c.state === 'failed' && !c.last_error?.startsWith('expired')
+    )
+    const failedAt = [
+      ...new Set([...(known.failedAt ?? []), ...refused.flatMap((c) => c.created_at ?? [])])
+    ]
+    if (works) yield* Effect.logInfo(`cloning ${species}: the game clones two colours`)
+    else if (failedAt.length > (known.failedAt ?? []).length)
+      yield* Effect.logWarning(
+        `cloning ${species}: a cloning of two colours failed: ${refused[0]!.last_error}`
+      )
+    if (works || failedAt.length)
+      yield* repo.setRun(species, 'across', works ? { works } : { failedAt })
+    return works
+  })
+
+/** Until the game has done one, a cloning of two colours goes alone, after those of one colour. */
+const oneAtFirst = (picks: ReadonlyArray<ClonePick>, works: boolean): ReadonlyArray<ClonePick> => {
+  if (works) return picks
+  const same = picks.filter((p) => !p.otherColor)
+  return same.length ? same : picks.slice(0, 1)
+}
+
 /**
  * One step of the run. `open`: the commands not yet settled; `recent`: clone commands of the run
  * (newest first). Returns what it queued, or null.
@@ -125,6 +158,7 @@ export const runCloning = (
         cloned,
         skip: [...skip]
       })
+    const works = yield* learnAcross(species, q.recent)
     const { clone: choice } = yield* planNow(species, herd, now, new Set(), skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
@@ -151,22 +185,22 @@ export const runCloning = (
       return null
     }
     const nameOf = (id: number) => herd.find((m) => m.id === id)?.name ?? `#${id}`
+    const picks = oneAtFirst(choice.picks, works)
+    const colours = (p: ClonePick) => (p.otherColor ? `${p.color} ou ${p.otherColor}` : p.color)
     yield* repo.enqueueCommands(
       species,
-      choice.picks.map(({ aId, bId, a, b, color }) => ({
+      picks.map(({ aId, bId, a, b, color, otherColor }) => ({
         kind: 'clone',
-        payload: { a, b, aId, bId, color }
+        payload: { a, b, aId, bId, color, ...(otherColor ? { otherColor } : {}) }
       }))
     )
     yield* save({
       ...run,
       cloned,
       skip: [...skip],
-      message: choice.picks
-        .map((p) => `${nameOf(p.aId)} + ${nameOf(p.bId)} (${p.color})`)
-        .join(' · ')
+      message: picks.map((p) => `${nameOf(p.aId)} + ${nameOf(p.bId)} (${colours(p)})`).join(' · ')
     })
-    for (const p of choice.picks)
-      yield* Effect.logInfo(`cloning ${species}: cloning ${p.aId} × ${p.bId} (${p.color})`)
-    return { picks: choice.picks }
+    for (const p of picks)
+      yield* Effect.logInfo(`cloning ${species}: cloning ${p.aId} × ${p.bId} (${colours(p)})`)
+    return { picks }
   })
