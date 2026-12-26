@@ -52,6 +52,13 @@ export const LAYOUT = {
     template: 'blji',
     effects: 'bljh',
     extractType: 326,
+    /** The character's bag: slot number → slot, whose item is an `entry`. */
+    bag: {
+      service: 'fek',
+      inventory: '<cazu>k__BackingField',
+      content: '<content>k__BackingField',
+      item: 'item'
+    },
     request: 'cdw', // .ctor(List<lz> items, StorageUI, PaddockUi) — was cep
     service: 'ghd', // was gjw
     opener: 'bfgb', // ghd.bfgb(cdw) — shows the fill window with those items at their quantity (was blij)
@@ -1537,16 +1544,13 @@ export interface MakinaStack {
   readonly bonus: number | null
 }
 
-/** Every makina stack in the breeding inventory (Animakinas and Optimakinas). */
+/** Every makina stack the player carries (Animakinas and Optimakinas). */
 export async function readMakinas(client: BridgeClient): Promise<MakinaStack[]> {
   const F = LAYOUT.fill
-  const { list } = await breedingStorage(client)
   const out: MakinaStack[] = []
-  for (const it of listItems(await client.dump({ addr: list }, 2, 256))) {
-    const entry = addrOf(it)
+  for (const o of await bagEntries(client)) {
+    const entry = addrOf(o)
     if (!entry) continue
-    const o = await client.dump({ addr: entry }, 3, 1)
-    if (o.$type !== F.entry) continue
     const data = o[F.data] as Json | null
     const tpl = data?.[F.template] as Json | null
     if (tpl?.typeId !== ANIMAKINA.itemType) continue
@@ -2223,11 +2227,9 @@ export async function surveyPaddocks(
 
 // ── refuel ───────────────────────────────────────────────────────────────────
 
-/** An extract stack in the breeding window's inventory panel. */
+/** An extract stack in the bag; `data` and `ref` are its item data and display ref (read only). */
 export interface ExtractStack extends Extract {
   readonly uid: number
-  /** The client's `me` entry (read-only use: its item data and display ref). */
-  readonly entry: string
   readonly data: string
   readonly ref: string
 }
@@ -2252,18 +2254,46 @@ const breedingStorage = async (client: BridgeClient) => {
   return { storage, list }
 }
 
+const MAX_SLOTS = 5000
+
+/**
+ * The items carried, read in the bag itself. Not in the panel beside the enclos: on its cosmetics
+ * tab the client empties that list (2026-12-26: no refuel, so no pause either, for 20 min).
+ */
+const bagEntries = async (client: BridgeClient): Promise<Json[]> => {
+  const F = LAYOUT.fill
+  const B = F.bag
+  const inventory = addrOf((await client.dump({ klass: B.service }, 1, 1))[B.inventory])
+  if (!inventory) throw layoutChanged(`bag (${B.service}.${B.inventory})`)
+  const content = addrOf((await client.dump({ addr: inventory }, 1, 1))[B.content])
+  if (!content) throw layoutChanged(`bag content (${B.content})`)
+  const dict = await client.dump({ addr: content }, 2, MAX_SLOTS)
+  const raw = ((dict._entries as Json | null)?.items as Json[] | undefined) ?? []
+  const slots: string[] = []
+  for (const { $hex } of raw.slice(0, Number(dict._count) || 0)) {
+    // hash, next (below −1: a freed place), key, then the slot's address.
+    const bytes = Buffer.from(String($hex), 'hex')
+    if (bytes.length !== 24) throw layoutChanged('bag content entries')
+    const slot = bytes.readBigUInt64LE(16)
+    if (bytes.readInt32LE(4) >= -1 && slot !== 0n) slots.push(`0x${slot.toString(16)}`)
+  }
+  const items = (await client.dumpMany(slots, 1, 1)).map((slot) => addrOf(slot[B.item]))
+  const entries = await client.dumpMany(
+    items.filter((a): a is string => !!a),
+    3,
+    1
+  )
+  return entries.filter((o) => o.$type === F.entry)
+}
+
 /**
  * Every extract stack the player carries: item type 326, one paddock-gauge effect naming the bar,
  * the amount per item and the cap (2026-12-15: 36 stacks, caps 80000 / 140000 / 180000 / 0).
  */
 export async function readExtracts(client: BridgeClient): Promise<ExtractStack[]> {
   const F = LAYOUT.fill
-  const { list } = await breedingStorage(client)
   const out: ExtractStack[] = []
-  for (const it of listItems(await client.dump({ addr: list }, 2, 256))) {
-    const entry = addrOf(it)
-    if (!entry) continue
-    const o = await client.dump({ addr: entry }, 3, 1)
+  for (const o of await bagEntries(client)) {
     const data = o[F.data] as Json | null
     const tpl = data?.[F.template] as Json | null
     if (tpl?.typeId !== F.extractType) continue
@@ -2279,7 +2309,6 @@ export async function readExtracts(client: BridgeClient): Promise<ExtractStack[]
         cap: Number(e.cap) || 0,
         qty: Number(o[F.qty]) || 0,
         uid: Number(data?.[F.uid]) || 0,
-        entry,
         data: addrOf(data) as string,
         ref: addrOf(o[F.ref]) as string
       })
@@ -2290,7 +2319,7 @@ export async function readExtracts(client: BridgeClient): Promise<ExtractStack[]
 
 /**
  * Pour extracts into the OPEN paddock the way the game's fill window does: build the window's item
- * list (a copy of the inventory list holding fresh `me` entries with the wanted quantity, pointing at
+ * list (fresh `me` entries with the wanted quantity, pointing at
  * the real item data), open it with ghd.bfgb(cdw) (gjw.blij(cep) before 2026-12-15), ask the server for its simulation, then
  * PaddockGaugeFillUi.OnApply. Verified 2026-12-15 (24 fills, e.g. 1 × 6000 Slapper: 81440 → 87440).
  * The new list and entries are pinned by `newobj` (a few hundred bytes per fill).
@@ -2334,17 +2363,14 @@ export async function fillPaddock(
         calls: [...calls, { what: 'newobj', result: fake }]
       }
     if (!mine) {
-      // A copy of the inventory list gives a List of the right element type; then swap its entry.
-      const idx = listItems(await client.dump({ addr: list }, 2, 256)).findIndex(
-        (x) => addrOf(x) === s.entry
-      )
+      // An empty copy of the panel's list gives a List of the right element type, whatever it lists.
       const g = await client.rpc({
         cmd: 'call',
         klass: '@this',
         method: 'GetRange',
         this: list,
         argc: 2,
-        args: [Math.max(0, idx), 1]
+        args: [0, 0]
       })
       if (g.ok !== true || typeof g.returned !== 'string')
         return {
@@ -2353,32 +2379,17 @@ export async function fillPaddock(
           calls: [...calls, { what: 'GetRange', result: g }]
         }
       mine = g.returned
-      const r = await client.rpc({
-        cmd: 'call',
-        klass: '@this',
-        method: 'set_Item',
-        this: mine,
-        argc: 2,
-        args: [0, { obj: fake.addr }]
-      })
-      if (r.ok !== true)
-        return {
-          ok: false,
-          error: 'set_Item failed',
-          calls: [...calls, { what: 'set_Item', result: r }]
-        }
-    } else {
-      const r = await client.rpc({
-        cmd: 'call',
-        klass: '@this',
-        method: 'Add',
-        this: mine,
-        argc: 1,
-        args: [{ obj: fake.addr }]
-      })
-      if (r.ok !== true)
-        return { ok: false, error: 'Add failed', calls: [...calls, { what: 'Add', result: r }] }
     }
+    const r = await client.rpc({
+      cmd: 'call',
+      klass: '@this',
+      method: 'Add',
+      this: mine,
+      argc: 1,
+      args: [{ obj: fake.addr }]
+    })
+    if (r.ok !== true)
+      return { ok: false, error: 'Add failed', calls: [...calls, { what: 'Add', result: r }] }
     calls.push({ what: `item ${want.id} × ${want.qty}`, result: { uid: s.uid } })
   }
   if (!mine) return { ok: true, already: true, calls }
@@ -2466,7 +2477,7 @@ export interface RefuelOutcome {
     readonly to: number
   }>
   readonly short: Readonly<Record<number, number>>
-  /** The inventory panel listed no extract at all: a panel we could not read, not an empty stock. */
+  /** No extract listed at all: maybe a bag we could not read, not an empty one. */
   readonly unreadable?: boolean
   /** The open paddock's bars read before a fill that failed, by bar kind (for the log). */
   readonly before?: Readonly<Record<number, number>>
@@ -2503,7 +2514,7 @@ export async function refuelPaddock(
     if (stock.length === 0)
       return done({
         ok: false,
-        error: 'the inventory panel lists no extract at all (unreadable)',
+        error: 'the bag lists no extract at all (unreadable)',
         filled: [],
         short: {},
         unreadable: true

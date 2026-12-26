@@ -52,6 +52,8 @@ interface Listed {
 
 const UI = {
   paddock: '0x10000',
+  inventory: '0x11800',
+  bag: '0x11900',
   stableLine: '0x11000',
   paddockLine: '0x12000',
   tabs: '0x13000',
@@ -418,7 +420,20 @@ export class FakeGame {
           m_canSelectGenderValue: this.useful && !!this.makina?.sexChoice
         }
       case UI.items:
-        return list(this.makinas.filter((m) => m.qty > 0).map((m) => ref(`0x6${m.id}0`)))
+        return list([]) // the panel on its cosmetics tab: the bag alone tells what is carried
+      case UI.inventory:
+        return { [LAYOUT.fill.bag.content]: ref(UI.bag) }
+      case UI.bag: {
+        const held = this.makinas.filter((m) => m.qty > 0)
+        const place = (id: number, key: number) => {
+          const bytes = Buffer.alloc(24)
+          bytes.writeInt32LE(-1, 4)
+          bytes.writeInt32LE(key, 8)
+          bytes.writeBigUInt64LE(BigInt(`0x6${id}2`), 16)
+          return { $hex: bytes.toString('hex') }
+        }
+        return { _count: held.length, _entries: { items: held.map((m, i) => place(m.id, i)) } }
+      }
       case UI.sexSwitch:
         return {
           $type: 'Core.UILogic.Components.Figma.Switch',
@@ -432,9 +447,11 @@ export class FakeGame {
           this.timers.map((t, i) => [`t${i}`, { $type: CTS, $addr: `0x${t.toString(16)}` }])
         )
     }
-    const m = this.makinas.find((x) => addr === `0x6${x.id}0` || addr === `0x6${x.id}1`)
+    const m = this.makinas.find((x) => ['0', '1', '2'].some((end) => addr === `0x6${x.id}${end}`))
+    if (m && addr.endsWith('2')) return { [LAYOUT.fill.bag.item]: ref(`0x6${m.id}0`) }
     if (m && addr.endsWith('0'))
       return {
+        $addr: addr,
         $type: LAYOUT.fill.entry,
         [LAYOUT.fill.qty]: m.qty,
         [LAYOUT.fill.data]: {
@@ -453,6 +470,13 @@ export class FakeGame {
   private instances(klass: string): Json[] {
     const o = (addr: string) => this.object(addr) ?? { $addr: addr }
     const service = this.services.get(klass)
+    if (klass === LAYOUT.fill.bag.service)
+      return [
+        {
+          $addr: `0x${(service ?? 0n).toString(16)}`,
+          [LAYOUT.fill.bag.inventory]: ref(UI.inventory)
+        }
+      ]
     if (service) return [{ $addr: `0x${service.toString(16)}` }]
     switch (klass) {
       case LAYOUT.paddockUi:
