@@ -484,6 +484,7 @@ export const waveStatus = (species: Species) =>
         label: PHASE_FR[g.phase],
         phaseAt: g.phaseAt,
         mounts: g.mountIds.length,
+        mountIds: g.mountIds,
         eta:
           g.phase === 'done'
             ? null

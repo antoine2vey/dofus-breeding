@@ -36,6 +36,8 @@ export interface BreedingRun {
   readonly bred: number
   /** Crosses of the run in all, those left to make included; absent before the first ones. */
   readonly total?: number
+  /** The parents of its crosses give the planner clonings to make after it. */
+  readonly clones?: boolean
   readonly message: string
   /** Pairs that failed in the game during this run: never asked again in it. */
   readonly skip: ReadonlyArray<string>
@@ -179,7 +181,7 @@ export interface PlannedCross extends BreedPick {
  * The next crosses to make together, at most LAB_GROUP, no mount in two of them. Each is planned as
  * if those before it had given the child they aim for: asked for all at once, crosses toward the
  * same colour would all choose the same sex. `choice`: how the first one was picked. `left`: how many
- * there are to make in all, as the herd stands.
+ * there are to make in all, as the herd stands. `clones`: with the parents spent, there are clonings.
  */
 export const planCrosses = (
   species: Species,
@@ -195,12 +197,14 @@ export const planCrosses = (
     let mounts = planMounts(herd)
     let first: BreedChoice | undefined
     let left = 0
+    let clones = false
     const needByGen: Record<number, number> = {}
     while (crosses.length < LAB_GROUP) {
       const plan = planOn(
         mounts,
         crosses.map((c) => c.intended)
       )
+      clones = plan.nextStep.clone.length > 0
       const choice = pickBreed(plan.nextStep.breed, real, { now, skip })
       // The Optimakina goes to the highest target generation first (core optimakina.ts): what each
       // cross asks of the stock, given the run's other crosses the game can make and what the
@@ -236,7 +240,7 @@ export const planCrosses = (
         }
       ]
     }
-    return { choice: first!, crosses, left }
+    return { choice: first!, crosses, left, clones }
   })
 
 interface Cmd {
@@ -342,7 +346,7 @@ export const runBreeding = (
       return null
     }
 
-    const { choice, crosses, left } = yield* planCrosses(species, herd, now, skip)
+    const { choice, crosses, left, clones } = yield* planCrosses(species, herd, now, skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
       yield* save({
@@ -391,6 +395,7 @@ export const runBreeding = (
       ...run,
       bred,
       total: bred + Math.max(left, crosses.length),
+      clones,
       skip: [...skip],
       message: crosses
         .map((c) => `${nameOf(c.aId)} × ${nameOf(c.bId)} pour ${c.intended}${sexed(c)}`)

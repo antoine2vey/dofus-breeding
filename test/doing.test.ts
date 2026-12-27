@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { type DoingCommand, doingNow } from '../src/Doing.js'
+import { type DoingCommand, doingNow, ROUND_STARTS_MS } from '../src/Doing.js'
 
 const T = 1000
 const command = (
   kind: string,
   state: string,
   payload: Record<string, unknown> = {},
-  createdAt = T
-): DoingCommand => ({ kind, state, payload, createdAt })
+  createdAt = T,
+  species = 'muldo'
+): DoingCommand => ({ species, kind, state, payload, createdAt })
 const COLORS = new Map([
   [1, 'Doré'],
   [2, 'Ivoire'],
@@ -15,7 +16,16 @@ const COLORS = new Map([
   [4, 'Indigo']
 ])
 const now = (x: Partial<Parameters<typeof doingNow>[0]>) =>
-  doingNow({ breeding: null, cloning: null, commands: [], colorOf: (id) => COLORS.get(id), ...x })
+  doingNow({
+    species: 'muldo',
+    now: T,
+    breeding: null,
+    cloning: null,
+    commands: [],
+    rounds: [3, 5].map((enclos) => ({ enclos, phase: 'calm', phaseAt: T })),
+    colorOf: (id) => COLORS.get(id),
+    ...x
+  })
 const breeding = { on: true, startedAt: T, bred: 0 }
 
 describe('doingNow', () => {
@@ -43,7 +53,7 @@ describe('doingNow', () => {
         breeding: run,
         commands: [command('breed', 'pending', second), command('breed', 'pending', first)]
       })
-    ).toEqual({ kind: 'breed', done: 0, total: 18, pair: ['Doré', 'Ivoire'] })
+    ).toEqual({ kind: 'breed', done: 0, total: 18, pair: ['Doré', 'Ivoire'], clones: false })
     expect(
       now({
         breeding: run,
@@ -65,6 +75,8 @@ describe('doingNow', () => {
       command('breed', 'done', {}, T - 1)
     ]
     expect(now({ breeding, commands })).toMatchObject({ done: 2 })
+    const others = Array.from({ length: 5 }, () => command('breed', 'done', {}, T, 'volkorne'))
+    expect(now({ breeding, commands: [...others, ...commands] })).toMatchObject({ done: 2 })
     // The run remembers more than the latest commands show.
     expect(now({ breeding: { ...breeding, bred: 12 }, commands })).toMatchObject({ done: 12 })
   })
@@ -79,5 +91,15 @@ describe('doingNow', () => {
     const into = [5, 3, 5].map((destination) => command('move', 'sent', { destination }))
     expect(now({ commands: into })).toEqual({ kind: 'fill', enclos: [3, 5] })
     expect(now({ cloning, commands: into })).toMatchObject({ kind: 'clone' })
+  })
+
+  it('does not take mounts that go back in during a round for new ones', () => {
+    const commands = [command('move', 'sent', { destination: 3 })]
+    const at = (phase: string, phaseAt = T, time = T) =>
+      now({ commands, now: time, rounds: [{ enclos: 3, phase, phaseAt }] })
+    expect(at('calm')).toEqual({ kind: 'fill', enclos: [3] })
+    expect(at('build')).toBeNull()
+    expect(at('love')).toBeNull()
+    expect(at('calm', T, T + ROUND_STARTS_MS)).toBeNull()
   })
 })

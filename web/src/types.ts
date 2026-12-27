@@ -4,7 +4,7 @@
 import type { Forecast, FuelKey, FuelSteps, NoticeAbout } from '@dd/core'
 
 /** Time left in the phase, and until the mounts are féconde. `measured`: from the pace of this phase;
- *  else how long it usually takes. */
+ *  else how long it usually takes. The phases after this one always count for what they usually take. */
 export interface WaveEta {
   phaseMs: number
   waveMs: number
@@ -13,7 +13,14 @@ export interface WaveEta {
 
 /** `total`: null until the first of them is chosen. `enclos`: by game index. */
 export type Doing =
-  | { kind: 'breed'; done: number; total: number | null; pair: readonly [string, string] | null }
+  | {
+      kind: 'breed'
+      done: number
+      total: number | null
+      pair: readonly [string, string] | null
+      /** Clonings will follow. */
+      clones: boolean
+    }
   | { kind: 'clone'; done: number; total: number | null }
   | { kind: 'fill'; enclos: readonly number[] }
 
@@ -49,6 +56,7 @@ export interface LiveFeed {
       eta: WaveEta | null
       /** What the mounts that come after these will usually take. */
       roundMs: number
+      mountIds: readonly number[]
     }[]
   }
   /** What the app does in the game right now. */

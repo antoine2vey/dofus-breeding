@@ -109,6 +109,7 @@ export const liveFeed = (species: Species) =>
 
     const commands = (yield* repo.recentCommands(COMMANDS)).map((c) => ({
       id: c.id,
+      species: c.species,
       kind: c.kind,
       state: c.state,
       attempts: c.attempts,
@@ -123,6 +124,8 @@ export const liveFeed = (species: Species) =>
     const now = Date.now()
     const breeding = yield* breedingStatus(species)
     const cloning = yield* cloningStatus(species)
+    const wave = yield* waveStatus(species)
+    const gameIds = new Map(enclos.map((e) => [e.id, Number(e.gameId)]))
     const colors = new Map(mounts.map((m) => [m.id, m.color]))
     const born = (yield* repo.colorsAnnounced(now - BORN_MS, now + 1))
       .filter((c) => c.species === species)
@@ -155,10 +158,18 @@ export const liveFeed = (species: Species) =>
         rename: (yield* repo.getSpeciesConfig)[species].rename,
         letters: lettersOf(species)
       },
-      wave: yield* waveStatus(species),
+      wave,
       breeding,
       cloning,
-      doing: doingNow({ breeding, cloning, commands, colorOf: (id) => colors.get(id) }),
+      doing: doingNow({
+        species,
+        now,
+        breeding,
+        cloning,
+        commands,
+        rounds: wave.enclos.map((e) => ({ ...e, enclos: gameIds.get(e.enclosId) ?? 0 })),
+        colorOf: (id) => colors.get(id)
+      }),
       // The last colour born for the first time, for a few minutes.
       born: born ? { color: born.color, at: born.at } : null,
       commands,

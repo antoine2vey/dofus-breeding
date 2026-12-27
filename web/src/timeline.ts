@@ -4,7 +4,7 @@
 
 import { WAVE_STAT_MAX } from '@dd/core'
 import { atHour, day, hour, lasting } from './format.js'
-import type { LiveFeed } from './types.js'
+import type { LiveFeed, WaveEta } from './types.js'
 import { type Outlook, outlookOf } from './verdict.js'
 
 export type StepKind =
@@ -120,19 +120,25 @@ const together = (due: ReadonlyArray<Due>): Step[] => {
   })
 }
 
+/** Do the enclos take new mounts? Not while a step is held. */
+const refills = ({ cycle }: LiveFeed): boolean =>
+  !!cycle?.on && !cycle.holdSteps?.length && !cycle.hold
+
+/** Is the time an enclos is ready more than a guess? Only its last phase is all measured. */
+export const readyMeasured = (phase: string, eta: WaveEta): boolean =>
+  eta.measured && phase === 'love'
+
 /** The next change of each enclos, when its mounts are ready, and the ones after them. */
 const enclosDue = (feed: LiveFeed, now: number): Due[] => {
-  const { cycle } = feed
-  // Held, an enclos takes no new mounts.
-  const refills = !!cycle?.on && !cycle.holdSteps?.length && !cycle.hold
   const mounts = new Map(feed.mounts.map((m) => [m.id, m]))
-  return feed.wave.enclos.flatMap(({ enclosId, phase, eta, roundMs }): Due[] => {
+  return feed.wave.enclos.flatMap(({ enclosId, phase, eta, roundMs, mountIds }): Due[] => {
     if (phase === 'done' || !eta) return []
     const place = feed.enclos.find((e) => e.id === enclosId)
     const enclos = Number(place?.gameId) || enclosId
     const about = eta.measured ? {} : { about: true }
     const ready = Math.max(now, feed.now + eta.waveMs)
-    const inside = (place?.mountIds ?? []).flatMap((id) => mounts.get(id) ?? [])
+    // Its own: in calm some of them wait in the étable.
+    const inside = mountIds.flatMap((id) => mounts.get(id) ?? [])
     const tired = !inside.length || inside.some((m) => m.stats.endurance < WAVE_STAT_MAX)
     const next: StepKind | null =
       phase === 'calm'
@@ -148,8 +154,8 @@ const enclosDue = (feed: LiveFeed, now: number): Due[] => {
       ...(next
         ? [{ kind: next, enclos, at: Math.max(now, feed.now + eta.phaseMs), ...about }]
         : []),
-      { kind: 'pret', enclos, at: ready, ...about },
-      ...(refills
+      { kind: 'pret', enclos, at: ready, ...(readyMeasured(phase, eta) ? {} : { about: true }) },
+      ...(refills(feed)
         ? [{ kind: 'pret' as const, enclos, at: ready + roundMs, about: true, following: true }]
         : [])
     ]
@@ -158,6 +164,7 @@ const enclosDue = (feed: LiveFeed, now: number): Due[] => {
 
 /** An enclos is without mounts: the next ones go in as soon as they can. */
 const hasFree = (feed: LiveFeed): boolean => {
+  if (!refills(feed)) return false
   const raising = new Set(feed.wave.enclos.filter((e) => e.phase !== 'done').map((e) => e.enclosId))
   return feed.enclos.some((e) => Number(e.gameId) > 0 && !raising.has(e.id))
 }
@@ -177,7 +184,9 @@ const underWay = (feed: LiveFeed, { now, owned }: TimelineWorld): Step | null =>
     }
   const trip = feed.problems.find((p) => p.key === 'supply-trip')
   if (trip) {
-    const { craft, bars } = trip.about?.kind === 'trip' ? trip.about : { craft: false, bars: [] }
+    // Without more, it only ends one that was cut: nothing says something is bought.
+    if (trip.about?.kind !== 'trip') return { kind: 'retour', title: 'Ravitaillement', when: 'now' }
+    const { craft, bars } = trip.about
     return {
       kind: craft ? 'fabrication' : 'achat',
       title: craft ? 'Fabrication d’extraits' : 'Achat d’extraits',
@@ -226,9 +235,12 @@ const NEW_MOUNTS: Step = { kind: 'montures', title: 'Nouvelles montures', when: 
 
 /** What follows at once. */
 const following = (feed: LiveFeed): Step[] => {
-  const kind = feed.doing?.kind
-  const fill = hasFree(feed) ? [NEW_MOUNTS] : []
-  return kind === 'breed' ? [CLONINGS, ...fill] : kind === 'clone' ? fill : []
+  const { doing } = feed
+  if (doing?.kind !== 'breed' && doing?.kind !== 'clone') return []
+  return [
+    ...(doing.kind === 'breed' && doing.clones ? [CLONINGS] : []),
+    ...(hasFree(feed) ? [NEW_MOUNTS] : [])
+  ]
 }
 
 const nextRecap = (now: number): number => {

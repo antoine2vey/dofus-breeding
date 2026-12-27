@@ -32,6 +32,7 @@ export const group = (
   enclosId,
   phase,
   roundMs: ROUND,
+  mountIds: [] as readonly number[],
   eta: minutes === null ? null : { phaseMs: phaseMinutes * MIN, waveMs: minutes * MIN, measured }
 })
 export const feed = (patch: Partial<LiveFeed> = {}): LiveFeed => ({

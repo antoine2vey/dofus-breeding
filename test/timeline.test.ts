@@ -24,7 +24,15 @@ describe('nothing under way', () => {
     const t = look({
       enclos: five,
       forecast: FIRST,
-      wave: { enclos: [group(1, 14), group(2, 16), group(5, 15), group(4, 254), group(3, 400)] }
+      wave: {
+        enclos: [
+          group(1, 14),
+          group(2, 16),
+          group(5, 15),
+          group(4, 254),
+          group(3, 400, true, 'build')
+        ]
+      }
     })
     expect(hero(t.hero)).toBe('Enclos 1, 2 et 5 prêts | à 12:04, dans 16 min')
     expect(t.rows.map((s) => say(s))).toEqual(['Enclos 4 prêt | 16:02', expect.any(String)])
@@ -67,7 +75,7 @@ describe('something under way', () => {
   const free = [...feed().enclos, { id: 3, gameId: '3', focus: [], mountIds: [] }]
 
   it('crosses: how far, whose, and what follows at once', () => {
-    const doing = { kind: 'breed' as const, done: 6, total: 18, pair }
+    const doing = { kind: 'breed' as const, done: 6, total: 18, pair, clones: true }
     const t = look({ doing, enclos: free, forecast: FIRST })
     expect(hero(t.hero)).toBe('18 croisements | maintenant, 7 sur 18')
     expect(t.hero.pair).toEqual(pair)
@@ -79,6 +87,11 @@ describe('something under way', () => {
     expect(t.color).toBeNull()
   })
 
+  it('announces clonings only when some will follow', () => {
+    const doing = { kind: 'breed' as const, done: 0, total: 2, pair: null, clones: false }
+    expect(look({ doing }).rows.map((s) => s.title)).toEqual(['Enclos 2 prêt', 'Enclos 1 prêt'])
+  })
+
   it('announces new mounts only when an enclos waits for some', () => {
     const doing = { kind: 'clone' as const, done: 0, total: null }
     expect(look({ doing }).rows.map((s) => s.title)).toEqual(['Enclos 2 prêt', 'Enclos 1 prêt'])
@@ -86,6 +99,8 @@ describe('something under way', () => {
       'Nouvelles montures',
       'Enclos 2 prêt'
     ])
+    const cycle = { on: true, message: '', holdSteps: ['raise'] }
+    expect(look({ doing, enclos: free, cycle }).rows[0]!.title).toBe('Enclos 2 prêt')
     expect(hero(look({ doing }).hero)).toBe('Clonages | maintenant')
   })
 
@@ -116,7 +131,8 @@ describe('something under way', () => {
           problems: [{ key: 'supply-trip', level: 'info', text: '', ...(about ? { about } : {}) }]
         }).hero
       )
-    expect(trip()).toBe('Achat d’extraits | maintenant')
+    // One cut by a restart, which the companion only ends.
+    expect(trip()).toBe('Ravitaillement | maintenant')
     expect(trip({ kind: 'trip', craft: false, bars: [3] })).toBe(
       'Achat d’extraits | maintenant, Maturité'
     )
@@ -130,7 +146,7 @@ describe('something under way', () => {
 
   it('a colour just born, for a short while, counted once the list has it', () => {
     const born = { color: 'Doré et Ivoire', at: NOW }
-    const doing = { kind: 'breed' as const, done: 6, total: 18, pair }
+    const doing = { kind: 'breed' as const, done: 6, total: 18, pair, clones: true }
     const t = look({ born, doing, enclos: free, forecast: FIRST })
     expect(hero(t.hero)).toBe('Doré et Ivoire est né | nouvelle couleur')
     expect(t.hero.color).toBe('Doré et Ivoire')
@@ -144,7 +160,7 @@ describe('something under way', () => {
 
   it('a pause hides the rest until it is over', () => {
     const until = NOW + 292 * MIN
-    const doing = { kind: 'breed' as const, done: 6, total: 18, pair }
+    const doing = { kind: 'breed' as const, done: 6, total: 18, pair, clones: true }
     const t = look({ pausedUntil: until, doing })
     expect(hero(t.hero)).toBe('En pause | retour à 16:40')
     expect(t.rows.map((s) => s.title)).toEqual(['Enclos 2 prêt', 'Enclos 1 prêt'])
@@ -174,9 +190,9 @@ describe('the whole of it', () => {
       'Enclos 3 en amour | 11:50',
       'Enclos 1 en endurance | 12:08',
       'Enclos 2 en sérénité | 12:48',
-      'Enclos 3 prêt | 14:18',
-      'Enclos 2 prêt | 15:08',
-      'Enclos 1 prêt | 17:28',
+      'Enclos 3 prêt | vers 14:18',
+      'Enclos 2 prêt | vers 15:08',
+      'Enclos 1 prêt | vers 17:28',
       'Enclos 3 prêt | tour suivant | vers 19:48',
       'Enclos 2 prêt | tour suivant | vers 20:38',
       'Enclos 1 prêt | tour suivant | vers 22:58',
@@ -194,8 +210,11 @@ describe('the whole of it', () => {
   it('goes to maturity when the endurance of all its mounts is full', () => {
     const enter = (endurance: number[]) =>
       look({
-        wave: { enclos: [group(1, 200, true, 'calm', 20)] },
-        enclos: [{ id: 1, gameId: '1', focus: [], mountIds: endurance.map((_, i) => i) }],
+        // The enclos holds the first one only, the others wait in the étable.
+        wave: {
+          enclos: [{ ...group(1, 200, true, 'calm', 20), mountIds: endurance.map((_, i) => i) }]
+        },
+        enclos: [{ id: 1, gameId: '1', focus: [], mountIds: [0] }],
         mounts: endurance.map((e, id) => ({
           id,
           color: 'Doré',
@@ -208,7 +227,7 @@ describe('the whole of it', () => {
   })
 
   it('begins with what goes on and what follows it', () => {
-    const doing = { kind: 'breed' as const, done: 0, total: 2, pair: null }
+    const doing = { kind: 'breed' as const, done: 0, total: 2, pair: null, clones: true }
     expect(
       look({ doing })
         .today.slice(0, 2)

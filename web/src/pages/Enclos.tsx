@@ -1,5 +1,6 @@
 import type { FuelKey } from '@dd/core'
 import { hour } from '../format'
+import { readyMeasured } from '../timeline'
 import type { LiveFeed } from '../types'
 import { goesOn } from '../verdict'
 import { BARS } from './bars'
@@ -45,7 +46,7 @@ export function Enclos({ feed, now }: { feed: LiveFeed; now: number }) {
             empty.length && budget && budget.retryAt > now
               ? `rachat ${hour(budget.retryAt)}`
               : !empty.length && group?.eta && goesOn(state)
-                ? `${group.eta.measured ? '' : 'vers '}${hour(Math.max(now, feed.now + group.eta.waveMs))}`
+                ? `${readyMeasured(group.phase, group.eta) ? '' : 'vers '}${hour(Math.max(now, feed.now + group.eta.waveMs))}`
                 : 'attend'
           return (
             <div className="li enc" key={e.id}>
