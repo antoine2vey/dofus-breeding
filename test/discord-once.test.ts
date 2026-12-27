@@ -453,6 +453,78 @@ it('a game lost before a restart is neither said to answer again, nor lost twice
   expect(hook.bodies).toEqual([lost, '🐦 ✅ Le jeu répond de nouveau'])
 })
 
+describe('a dry herd', () => {
+  const DRY =
+    "🐦 ℹ️ Plus rien à accoupler, cloner ou élever : l'élevage reprendra seul après une capture"
+  const grown = (uuid: string, color: string, sex: 'M' | 'F') =>
+    ride(uuid, color, sex, { gauges: full, level: 100 })
+  const spent = ride('spent', 'Doré', 'F', { fertile: false })
+  const cycle = () => app.run(app.cycleStatus('muldo'))
+
+  it('is told once, and the player may close the game', async () => {
+    await app.run(app.startCycle('muldo'))
+    for (let i = 0; i < 3; i++) {
+      await app.read([spent])
+      await app.pass()
+      later(MINUTE)
+    }
+    expect(await cycle()).toMatchObject({ on: true, dry: true })
+    await restart()
+    for (let i = 0; i < 5; i++) {
+      later(20 * MINUTE)
+      await app.pass()
+    }
+    expect(hook.bodies).toEqual([DRY])
+    expect(await app.run(app.problemsOf('muldo'))).toHaveLength(1)
+  })
+
+  it('is told again when it runs dry after a capture', async () => {
+    await app.run(app.startCycle('muldo'))
+    await app.read([spent])
+    await app.pass()
+    later(MINUTE)
+    await app.read([spent, grown('mum', 'Doré', 'F'), grown('dad', 'Indigo', 'M')])
+    expect(await cycle()).toMatchObject({ on: true, last: { step: 'breed' } })
+    expect((await cycle())?.dry).toBeUndefined()
+    await app.pass()
+    // The player gives them away.
+    for (let i = 0; i < 6; i++) {
+      later(MINUTE)
+      await app.read([spent])
+      await app.run(app.store.expireOpenCommands('the game was closed'))
+      await app.pass()
+    }
+    expect(hook.bodies).toEqual([DRY, DRY])
+  })
+
+  it('goes on with an autopilot that stopped for want of anything to do', async () => {
+    await app.stop()
+    const db = new Database(file)
+    const state = {
+      on: false,
+      startedAt: MORNING,
+      message: 'terminé : plus rien à accoupler, cloner ou élever',
+      rounds: 7,
+      last: { step: 'breed', at: MORNING, productive: false }
+    }
+    db.prepare("UPDATE pipeline_cycle SET state = ? WHERE species = 'muldo'").run(
+      JSON.stringify(state)
+    )
+    db.close()
+    app = await boot(file, hook.layer)
+    expect(await cycle()).toEqual({
+      on: true,
+      dry: true,
+      startedAt: MORNING,
+      message: 'plus rien à accoupler, cloner ou élever',
+      rounds: 7
+    })
+    expect(await app.run(app.cycleStatus('volkorne'))).toMatchObject({ on: false })
+    await app.read([grown('mum', 'Doré', 'F'), grown('dad', 'Indigo', 'M')])
+    expect(await cycle()).toMatchObject({ on: true, last: { step: 'breed' } })
+  })
+})
+
 describe('the sender', () => {
   const say = (text: string) => app.run(app.setNotice('test', text, 'info'))
   const stateOf = () => {

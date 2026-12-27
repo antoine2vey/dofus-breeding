@@ -1,4 +1,4 @@
-import { type CycleInput, cycleNext, type Wave } from '@dd/core'
+import { type CycleInput, cycleNext, refusedAfter, type Wave } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
 const wave = (phase: Wave['phase']): Wave => ({ phase, mountIds: [1, 2], startedAt: 0, phaseAt: 0 })
@@ -38,8 +38,7 @@ describe('cycleNext', () => {
       cycleNext({
         ...base,
         wave: wave('done'),
-        toRaise: 18,
-        last: { step: 'breed', productive: true }
+        toRaise: 18
       })
     ).toEqual({
       kind: 'start',
@@ -47,26 +46,41 @@ describe('cycleNext', () => {
     })
   })
 
-  it('never restarts a step that just achieved nothing', () => {
-    expect(
-      cycleNext({ ...base, canBreed: true, last: { step: 'breed', productive: false } }).kind
-    ).toBe('complete')
-    expect(
-      cycleNext({ ...base, canBreed: true, toRaise: 3, last: { step: 'breed', productive: false } })
-    ).toEqual({
+  it('never restarts a step that achieved nothing', () => {
+    expect(cycleNext({ ...base, canBreed: true, toRaise: 3, refused: ['breed'] })).toEqual({
       kind: 'start',
       step: 'raise'
     })
+    expect(cycleNext({ ...base, toRaise: 3, refused: ['raise'] }).kind).toBe('stuck')
     expect(
-      cycleNext({ ...base, toRaise: 3, last: { step: 'raise', productive: false } }).kind
-    ).toBe('complete')
+      cycleNext({ ...base, canBreed: true, canClone: true, refused: ['breed', 'clone'] })
+    ).toEqual({ kind: 'stuck', steps: ['breed', 'clone'], raising: false })
   })
 
-  it('completes when there is nothing to cross or raise', () => {
-    expect(cycleNext(base)).toEqual({
-      kind: 'complete',
-      why: 'plus rien à accoupler, cloner ou élever'
+  it('remembers a refused step until another one achieves something', () => {
+    const breed = refusedAfter([], { step: 'breed', productive: false, refused: true })
+    expect(refusedAfter(breed, { step: 'clone' })).toEqual(['breed'])
+    expect(refusedAfter(breed, { step: 'clone', productive: false })).toEqual(['breed'])
+    const both = refusedAfter(breed, { step: 'clone', productive: false, refused: true })
+    expect(both).toEqual(['breed', 'clone'])
+    expect(refusedAfter(both, { step: 'raise', productive: true })).toEqual([])
+  })
+
+  it('does not call a step refused that merely had nothing to do', () => {
+    expect(refusedAfter([], { step: 'breed', productive: false })).toEqual([])
+    const nothing = { step: 'breed' as const, productive: false }
+    expect(cycleNext({ ...base, canBreed: true, toRaise: 3, last: nothing })).toEqual({
+      kind: 'start',
+      step: 'raise'
     })
+    expect(cycleNext({ ...base, canBreed: true, last: nothing }).kind).toBe('stuck')
+    const raising = { ...base, wave: wave('build'), waveMembersOut: false, overlap: true }
+    expect(cycleNext({ ...raising, canBreed: true, last: nothing }).kind).toBe('wait')
+  })
+
+  it('is dry when there is nothing to cross, clone or raise, whatever the steps gave', () => {
+    expect(cycleNext(base)).toEqual({ kind: 'dry' })
+    expect(cycleNext({ ...base, refused: ['breed'] }).kind).toBe('dry')
   })
 
   it('clones after the breeding run, before the next wave', () => {
@@ -74,8 +88,7 @@ describe('cycleNext', () => {
       ...base,
       wave: wave('done'),
       canClone: true,
-      toRaise: 9,
-      last: { step: 'breed' as const, productive: true }
+      toRaise: 9
     }
     expect(cycleNext(afterBreed)).toEqual({ kind: 'start', step: 'clone' })
     // a cross still possible goes first
@@ -93,16 +106,13 @@ describe('cycleNext', () => {
       cycleNext({
         ...base,
         wave: wave('done'),
-        toRaise: 9,
-        last: { step: 'clone', productive: true }
+        toRaise: 9
       })
     ).toEqual({
       kind: 'start',
       step: 'raise'
     })
-    expect(
-      cycleNext({ ...base, canClone: true, toRaise: 9, last: { step: 'clone', productive: false } })
-    ).toEqual({
+    expect(cycleNext({ ...base, canClone: true, toRaise: 9, refused: ['clone'] })).toEqual({
       kind: 'start',
       step: 'raise'
     })
@@ -124,6 +134,11 @@ describe('cycleNext with overlap', () => {
     expect(cycleNext({ ...during, breedingOn: true }).kind).toBe('wait')
     expect(cycleNext({ ...during, canBreed: false })).toEqual({ kind: 'start', step: 'clone' })
     expect(cycleNext({ ...during, canBreed: false, canClone: false }).kind).toBe('wait')
+    expect(cycleNext({ ...during, refused: ['breed', 'clone'] })).toEqual({
+      kind: 'stuck',
+      steps: ['breed', 'clone'],
+      raising: true
+    })
   })
 
   it('starts the enclos even while crosses go on, once there are mounts to fill one', () => {

@@ -289,8 +289,8 @@ export const ingest = (species: Species, state: BridgeState, build: string | nul
     const wave = yield* repo.getWave(species)
     // A cross or a cloning waits for the next read to go on: ask for it now, not in 5 s.
     const soon = !!(yield* breedingStatus(species))?.on || !!(yield* cloningStatus(species))?.on
-    const pipeline =
-      soon || (!!wave && wave.phase !== 'done') || !!(yield* cycleStatus(species))?.on
+    const cycle = yield* cycleStatus(species)
+    const pipeline = soon || (!!wave && wave.phase !== 'done') || (!!cycle?.on && !cycle.dry)
 
     // Nothing runs, waits or keeps failing: the character may log off until an enclos needs it.
     const settled =

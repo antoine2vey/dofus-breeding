@@ -79,7 +79,13 @@ const problemsIn = (species: Species, now: number) =>
       const silent = now - Math.max(lastReadAt(uid, species) ?? startedAt, startedAt)
       const until = pausedUntil()
       const away = until !== null && now < until + RETURN_MS
-      if (silent > SILENT_MS && !away && !readsPaused(notices.get(uid)?.get(TRIP), now))
+      // Dry, nothing waits for the game: the player may well have closed it.
+      if (
+        silent > SILENT_MS &&
+        !cycle.dry &&
+        !away &&
+        !readsPaused(notices.get(uid)?.get(TRIP), now)
+      )
         out.push({
           key: 'game',
           level: 'problem',
@@ -92,17 +98,24 @@ const problemsIn = (species: Species, now: number) =>
           level: 'problem',
           text: `${stuck.length} action(s) échouent à répétition et sont laissées de côté 15 min`
         })
+      if (cycle.blocked)
+        out.push({
+          key: `blocked:${cycle.startedAt}:${cycle.rounds}`,
+          level: 'problem',
+          text: `Pilote auto : ${cycle.message}`
+        })
+      if (cycle.dry)
+        out.push({
+          // A step was started between two dry spells.
+          key: `over:${cycle.startedAt}:${cycle.rounds}`,
+          level: 'info',
+          text: "Plus rien à accoupler, cloner ou élever : l'élevage reprendra seul après une capture"
+        })
     }
     if (cycle && !cycle.on && cycle.halted)
       out.push({
         key: `halted:${cycle.startedAt}`,
         level: 'problem',
-        text: `Pilote auto ${cycle.message}`
-      })
-    else if (cycle && !cycle.on && cycle.message.startsWith('terminé'))
-      out.push({
-        key: `over:${cycle.startedAt}`,
-        level: 'info',
         text: `Pilote auto ${cycle.message}`
       })
     return out

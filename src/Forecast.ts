@@ -30,6 +30,8 @@ const GAMES = 8
 const HORIZON_MS = 60 * DAY
 /** New games this long after the herd of the last ones was read. */
 export const FORECAST_EVERY_MS = 6 * 3600_000
+/** A dry herd is played in no time, and what to capture must follow each capture. */
+export const DRY_EVERY_MS = 10 * 60_000
 const CHECK_EVERY_MS = 60_000
 /** Games that failed are not played again before this long. */
 const RETRY_MS = 3600_000
@@ -93,8 +95,8 @@ export const forecastHerd = (
 })
 
 /** Are new games due? `last`: when the herd of the stored ones was read. */
-export const forecastDue = (last: number | null, now: number): boolean =>
-  last === null || now - last >= FORECAST_EVERY_MS
+export const forecastDue = (last: number | null, now: number, dry = false): boolean =>
+  last === null || now - last >= (dry ? DRY_EVERY_MS : FORECAST_EVERY_MS)
 
 const stored = (species: Species) =>
   Effect.gen(function* () {
@@ -125,11 +127,12 @@ const refresh = (species: Species) =>
     const repo = yield* Repo
     const uid = yield* requireUserId
     // Only the species the autopilot raises: the games play what it would do.
-    if (!(yield* cycleStatus(species))?.on) return
+    const cycle = yield* cycleStatus(species)
+    if (!cycle?.on) return
     const key = `${uid}:${species}`
     const last = yield* stored(species)
-    if (!forecastDue(last?.at ?? null, Date.now())) return
-    if (Date.now() - (startedAt.get(key) ?? 0) < RETRY_MS) return
+    if (!forecastDue(last?.at ?? null, Date.now(), cycle.dry)) return
+    if (Date.now() - (startedAt.get(key) ?? 0) < (cycle.dry ? DRY_EVERY_MS : RETRY_MS)) return
     const herd = {
       ...forecastHerd(species, Date.now(), {
         mounts: yield* repo.herd,

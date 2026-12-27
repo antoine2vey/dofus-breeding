@@ -139,7 +139,7 @@ export class WaveEngine implements Engine {
         ? { last: { step: last.step, productive: last.productive } }
         : {})
     })
-    this.complete = d.kind === 'complete'
+    this.complete = d.kind === 'dry' || (d.kind === 'stuck' && !d.raising)
     if (d.kind !== 'start') return
     if (d.step !== 'raise') return this.runs.start(d.step, v.now)
     this.wave = waveFrom(this.picks(v), v.enclos, v.now, { more: refill && more })

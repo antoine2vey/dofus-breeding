@@ -3,7 +3,7 @@
 // breeding run once raised mounts are out (amour and XP full), a cloning run once no cross is left, a
 // raising wave — and start it. Stored in the database, so a backend restart resumes it.
 
-import { type CycleStep, cycleNext, type Species } from '@dd/core'
+import { type CycleStep, cycleNext, refusedAfter, type Species, type StepOutcome } from '@dd/core'
 import { Effect } from 'effect'
 import { breedingStatus, planNow, startBreeding } from './Breeding.js'
 import { cloningStatus, startCloning } from './Cloning.js'
@@ -14,13 +14,19 @@ export interface CycleState {
   readonly on: boolean
   readonly startedAt: number
   readonly message: string
-  readonly last?: { readonly step: CycleStep; readonly productive?: boolean; readonly at: number }
+  readonly last?: StepOutcome & { readonly at: number }
+  /** The steps refused since one last achieved something. */
+  readonly refused?: ReadonlyArray<CycleStep>
+  /** Every step it could start is one of those: it waits for an enclos to give more to do. */
+  readonly blocked?: boolean
   /** Steps started so far, for the app. */
   readonly rounds: number
+  /** Nothing left to cross, clone or raise: it starts again by itself once the herd offers a step. */
+  readonly dry?: boolean
   /** The steps not to start until released: what runs keeps running (a wave, a breeding run), but a
    *  held step is not started (a breeding's parents are not withdrawn either), so it can be checked. */
   readonly holdSteps?: ReadonlyArray<CycleStep>
-  /** It stopped on a problem, not because it was asked to or had nothing left (Alerts.ts). */
+  /** It stopped on a problem, not because it was asked to (Alerts.ts). */
   readonly halted?: boolean
   /** Older form of holdSteps: breeding and cloning. */
   readonly hold?: boolean
@@ -46,7 +52,9 @@ export const stopCycle = (species: Species) =>
   Effect.gen(function* () {
     const repo = yield* Repo
     const prev = (yield* repo.getCycle(species)) as CycleState | null
-    if (prev) yield* repo.setCycle(species, { ...prev, on: false, message: 'arrêté' })
+    if (!prev) return
+    const { dry: _dry, halted: _halted, blocked: _blocked, ...rest } = prev
+    yield* repo.setCycle(species, { ...rest, on: false, message: 'arrêté' })
   })
 
 /** Hold the autopilot before the given steps (none: release it). */
@@ -96,7 +104,7 @@ export const runCycle = (species: Species, openCommands: number) =>
       breeding &&
       !breeding.on &&
       breeding.halted &&
-      breeding.startedAt >= (state.last?.at ?? 0)
+      breeding.startedAt >= (state.last?.at ?? state.startedAt)
     ) {
       yield* repo.setCycle(species, {
         ...state,
@@ -112,14 +120,16 @@ export const runCycle = (species: Species, openCommands: number) =>
     let last = state.last
     if (last && last.productive === undefined) {
       if (last.step === 'breed' && breeding && !breeding.on && breeding.startedAt >= last.at)
-        last = { ...last, productive: breeding.bred > 0 }
+        last = { ...last, productive: breeding.bred > 0, refused: breeding.skip.length > 0 }
       if (last.step === 'clone' && cloning && !cloning.on && cloning.startedAt >= last.at)
-        last = { ...last, productive: cloning.cloned > 0 }
+        last = { ...last, productive: cloning.cloned > 0, refused: cloning.skip.length > 0 }
       if (last.step === 'raise' && wave && wave.startedAt >= last.at)
         last = { ...last, productive: wave.mountIds.length > 0 }
     }
     // An enclos finished since: its féconde mounts are new crosses to make.
     const over = last && (wave?.releasedAt ?? 0) > last.at
+    const refused = over ? [] : refusedAfter(state.refused ?? [], last)
+    const known: CycleState = { ...state, ...(last ? { last } : {}), refused }
 
     const { choice, clone, toRaise } = yield* planNow(species, herd)
     const decision = cycleNext({
@@ -132,6 +142,7 @@ export const runCycle = (species: Species, openCommands: number) =>
       canClone: !!(clone.pick || clone.withdraw),
       toRaise,
       overlap: overlaps(state),
+      refused,
       ...(last && last.productive !== undefined && !over
         ? { last: { step: last.step, productive: last.productive } }
         : {})
@@ -139,20 +150,38 @@ export const runCycle = (species: Species, openCommands: number) =>
 
     const save = (s: CycleState) => repo.setCycle(species, s)
     if (decision.kind === 'wait') {
+      // Still the same dry spell until a step can start.
+      if (state.dry) return null
+      const { blocked: _blocked, ...going } = known
       if (state.message !== decision.why || last !== state.last)
-        yield* save({ ...state, ...(last ? { last } : {}), message: decision.why })
+        yield* save({ ...going, message: decision.why })
       return null
     }
-    if (decision.kind === 'complete') {
-      yield* save({
-        ...state,
-        ...(last ? { last } : {}),
-        on: false,
-        message: `terminé : ${decision.why}`
-      })
-      yield* Effect.logInfo(`cycle ${species}: over after ${state.rounds} step(s): ${decision.why}`)
+    if (decision.kind === 'dry') {
+      if (state.dry) return decision
+      // What the steps gave is forgotten: whatever is offered next, the herd has changed since.
+      const { last: _last, refused: _refused, blocked: _blocked, ...rest } = state
+      yield* save({ ...rest, dry: true, message: 'plus rien à accoupler, cloner ou élever' })
+      yield* Effect.logInfo(`cycle ${species}: dry after ${state.rounds} step(s)`)
       return decision
     }
+    if (decision.kind === 'stuck') {
+      const why = `rien n'a abouti (${decision.steps.map((s) => STEP_NAME[s]).join(', ')})`
+      if (decision.raising) {
+        if (state.blocked) return null
+        yield* save({
+          ...known,
+          blocked: true,
+          message: `${why} : nouvel essai au prochain enclos`
+        })
+      } else {
+        const { blocked: _blocked, ...rest } = known
+        yield* save({ ...rest, on: false, halted: true, message: `arrêté : ${why}` })
+      }
+      yield* Effect.logError(`cycle ${species}: nothing came of ${decision.steps.join(', ')}`)
+      return decision
+    }
+    const { dry: _dry, blocked: _blocked, ...awake } = known
     if (heldSteps(state).includes(decision.step)) {
       const bp = choice.pick
       const cp = clone.pick
@@ -170,8 +199,8 @@ export const runCycle = (species: Species, openCommands: number) =>
                 ? `ramener d'abord ${withdraw.map(name).join(', ')}`
                 : '—'
       const why = `en pause avant ${STEP_NAME[decision.step]} : ${what}`
-      if (state.message !== why || last !== state.last) {
-        yield* save({ ...state, ...(last ? { last } : {}), message: why })
+      if (state.dry || state.message !== why || last !== state.last) {
+        yield* save({ ...awake, message: why })
         yield* Effect.logInfo(`cycle ${species}: ${why}`)
       }
       return null
@@ -180,8 +209,7 @@ export const runCycle = (species: Species, openCommands: number) =>
     if (decision.step === 'breed') {
       yield* startBreeding(species)
       yield* save({
-        ...state,
-        on: true,
+        ...awake,
         rounds: state.rounds + 1,
         last: { step: 'breed', at: now },
         message: 'accouplements démarrés'
@@ -190,8 +218,7 @@ export const runCycle = (species: Species, openCommands: number) =>
     } else if (decision.step === 'clone') {
       yield* startCloning(species)
       yield* save({
-        ...state,
-        on: true,
+        ...awake,
         rounds: state.rounds + 1,
         last: { step: 'clone', at: now },
         message: 'clonages démarrés'
@@ -203,8 +230,7 @@ export const runCycle = (species: Species, openCommands: number) =>
       const started = yield* startWave(species, { more })
       if (started.picked === 0) yield* repo.setWave(species, null)
       yield* save({
-        ...state,
-        on: true,
+        ...awake,
         rounds: state.rounds + 1,
         last: { step: 'raise', at: now, ...(started.picked === 0 ? { productive: false } : {}) },
         message: `vague démarrée avec ${started.picked} monture(s)`

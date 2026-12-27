@@ -217,6 +217,12 @@ export const migrate = (sql: SqlClient.SqlClient) =>
     yield* sql`CREATE TABLE IF NOT EXISTS pipeline_run (user_id TEXT NOT NULL, species TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, species, kind))`
     // The autopilot (src/Cycle.ts): raise → breed → raise …, one row per species.
     yield* sql`CREATE TABLE IF NOT EXISTS pipeline_cycle (user_id TEXT NOT NULL, species TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, species))`
+    // An autopilot with nothing left to do used to stop: it now stays on, dry.
+    yield* sql`
+      UPDATE pipeline_cycle
+      SET state = json_set(json_remove(state, '$.last'), '$.on', json('true'), '$.dry', json('true'),
+                           '$.message', 'plus rien à accoupler, cloner ou élever')
+      WHERE state ->> '$.message' = 'terminé : plus rien à accoupler, cloner ou élever'`
     // A mount no longer in the game is in no paddock either (it used to keep its enclos and a slot).
     yield* sql`UPDATE mount SET enclos_id = NULL WHERE gone = 1 AND enclos_id IS NOT NULL`
 

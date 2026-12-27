@@ -11,8 +11,9 @@ import { expect, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { afterEach, beforeEach, vi } from 'vitest'
 import { colourIdToName, nameToColourId } from '../packages/protocol/src/colors.js'
+import { problemsOf } from '../src/Alerts.js'
 import { breedingStatus, startBreeding } from '../src/Breeding.js'
-import { cycleStatus, holdCycle, startCycle } from '../src/Cycle.js'
+import { cycleStatus, holdCycle, startCycle, stopCycle } from '../src/Cycle.js'
 import { ingest } from '../src/Engine.js'
 import { reserveFor } from '../src/Pipeline.js'
 import { Repo } from '../src/Repo.js'
@@ -572,6 +573,11 @@ it.effect('one wrong sex anywhere in a group of crosses stops the run before it 
       expect(yield* read).toEqual([])
       expect(yield* breedingStatus('muldo')).toMatchObject({ on: false })
       expect((yield* breedingStatus('muldo'))?.halted).toMatch(/animakina/)
+      // Started by the player after a look: that halt is behind it.
+      vi.setSystemTime(Date.now() + 1000)
+      yield* startCycle('muldo')
+      yield* read
+      expect(yield* cycleStatus('muldo')).toMatchObject({ on: true })
     })
   ).pipe(
     Effect.provide(Repo.Default.pipe(Layer.provide(SqliteClient.layer({ filename: ':memory:' }))))
@@ -669,6 +675,143 @@ it.effect('a birth whose cross was never confirmed still counts, a mount given t
         ['Doré', 'Doré et Indigo', 'Indigo'].sort()
       )
       expect((yield* repo.herd).filter((m) => m.received).map((m) => m.gameUuid)).toEqual(['given'])
+    })
+  )
+)
+
+/** A pair the game refuses to cross; `then` runs once the engine has given up on it. */
+const refusedPair = (game: Game, then = () => {}) => {
+  game.add({ sex: 'F', colourId: doree!, s: { ...full } })
+  game.add({ sex: 'M', colourId: indigo!, s: { ...full } })
+  const run = game.run.bind(game)
+  let refused = 0
+  game.run = (kind, p) => {
+    if (kind !== 'breed') return run(kind, p)
+    if (++refused === 2) then()
+    return { error: 'refused' }
+  }
+  return { refused: () => refused, accept: () => (game.run = run) }
+}
+
+it.effect('a dry herd starts again by itself with a capture, whatever the last step gave', () =>
+  withStore(
+    'u-dry',
+    Effect.gen(function* () {
+      const game = new Game(2)
+      // The first cross gives nothing, and leaves nothing to cross.
+      const pair = refusedPair(game, () => {
+        game.rides[1]!.fertile = false
+      })
+      yield* play(game)
+      yield* startCycle('muldo')
+      for (let i = 0; i < 15; i++) yield* play(game)
+      expect(pair.refused()).toBe(2)
+      expect(yield* cycleStatus('muldo')).toMatchObject({ on: true, dry: true })
+      const { pipeline, idle } = yield* ingest('muldo', game.read(), null)
+      expect({ pipeline, idle }).toEqual({ pipeline: false, idle: null })
+
+      // Held, the step the capture allows waits, and is not lost.
+      pair.accept()
+      yield* holdCycle('muldo', ['breed'])
+      game.add({ sex: 'M', colourId: indigo!, s: { ...full } })
+      for (let i = 0; i < 3; i++) yield* play(game)
+      expect(yield* cycleStatus('muldo')).toMatchObject({ on: true })
+      expect((yield* cycleStatus('muldo'))?.dry).toBeUndefined()
+      expect(game.born).toEqual([])
+      yield* holdCycle('muldo', [])
+      for (let i = 0; i < 4; i++) yield* play(game)
+      expect(game.born).toHaveLength(1)
+    })
+  )
+)
+
+/** Crosses and clonings the game refuses, with something for each to do. */
+const allRefused = () => {
+  const game = new Game(2)
+  const pair = refusedPair(game)
+  const run = game.run.bind(game)
+  let clonings = 0
+  game.run = (kind, p) => {
+    if (kind !== 'clone') return run(kind, p)
+    clonings++
+    return { error: 'refused' }
+  }
+  for (const sex of ['F', 'M'] as const)
+    game.add({ sex, colourId: doree!, s: { ...full }, fertile: false })
+  return { game, tried: () => ({ crosses: pair.refused(), clonings }) }
+}
+
+it.effect('crosses and clonings all refused stop the autopilot, it does not go round them', () =>
+  withStore(
+    'u-refused',
+    Effect.gen(function* () {
+      const { game, tried } = allRefused()
+      yield* play(game)
+      yield* startCycle('muldo')
+      for (let i = 0; i < 40; i++) yield* play(game)
+      expect(yield* cycleStatus('muldo')).toMatchObject({
+        on: false,
+        halted: true,
+        rounds: 2,
+        message: "arrêté : rien n'a abouti (les accouplements, les clonages)"
+      })
+      expect(tried()).toEqual({ crosses: 2, clonings: 1 })
+    })
+  )
+)
+
+it.effect('all refused while an enclos raises: said, and tried again only once it is done', () =>
+  withStore(
+    'u-refused-raising',
+    Effect.gen(function* () {
+      const { game, tried } = allRefused()
+      for (let i = 0; i < 10; i++) game.add({ sex: i % 2 ? 'M' : 'F', colourId: indigo! })
+      yield* play(game)
+      yield* startCycle('muldo')
+      const total = () => tried().crosses + tried().clonings
+      const keys = Effect.map(problemsOf('muldo'), (ps) => ps.map((p) => p.key.split(':')[0]))
+      let wave = yield* play(game)
+      for (let i = 0; i < 20 && !(yield* cycleStatus('muldo'))?.blocked; i++)
+        wave = yield* play(game)
+      expect(wave?.phase).not.toBe('done')
+      const before = total()
+      expect(before).toBeGreaterThan(0)
+      for (let i = 0; i < 60 && wave?.phase !== 'done'; i++) {
+        expect(yield* keys).toEqual(['blocked'])
+        expect(total()).toBe(before)
+        wave = yield* play(game)
+      }
+      for (let i = 0; i < 6; i++) yield* play(game)
+      expect(total()).toBeGreaterThan(before)
+      expect(yield* keys).toEqual(['halted'])
+    })
+  )
+)
+
+it.effect('an autopilot whose last step gave nothing stops on a problem, once', () =>
+  withStore(
+    'u-nothing',
+    Effect.gen(function* () {
+      const game = new Game(2)
+      const pair = refusedPair(game)
+      yield* play(game)
+      yield* startCycle('muldo')
+      for (let i = 0; i < 20; i++) yield* play(game)
+      expect(yield* cycleStatus('muldo')).toMatchObject({
+        on: false,
+        halted: true,
+        rounds: 1,
+        message: "arrêté : rien n'a abouti (les accouplements)"
+      })
+      expect(pair.refused()).toBe(2)
+      yield* stopCycle('muldo')
+      expect((yield* cycleStatus('muldo'))?.halted).toBeUndefined()
+
+      // Started again by the player, it tries once more.
+      pair.accept()
+      yield* startCycle('muldo')
+      for (let i = 0; i < 5; i++) yield* play(game)
+      expect(game.born.length).toBeGreaterThan(0)
     })
   )
 )

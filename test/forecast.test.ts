@@ -8,7 +8,7 @@ import {
   waveOnClock
 } from '../packages/core/src/forecast.js'
 import type { Enclos, Mount } from '../src/domain.js'
-import { FORECAST_EVERY_MS, forecastDue, forecastHerd } from '../src/Forecast.js'
+import { DRY_EVERY_MS, FORECAST_EVERY_MS, forecastDue, forecastHerd } from '../src/Forecast.js'
 
 const HOUR = 3600_000
 const DAY = 24 * HOUR
@@ -297,5 +297,8 @@ describe('the herd the games start from', () => {
     expect(forecastDue(null, 0)).toBe(true)
     expect(forecastDue(1000, 1000 + FORECAST_EVERY_MS - 1)).toBe(false)
     expect(forecastDue(1000, 1000 + FORECAST_EVERY_MS)).toBe(true)
+    // Dry, sooner: what to capture changes with each capture.
+    expect(forecastDue(1000, 1000 + DRY_EVERY_MS - 1, true)).toBe(false)
+    expect(forecastDue(1000, 1000 + DRY_EVERY_MS, true)).toBe(true)
   })
 })
