@@ -155,6 +155,14 @@ const serveStatic = (rel: string) =>
     )
   )
 
+/** One file of a folder, by its plain name. */
+const serveFrom = (dir: string) =>
+  Effect.gen(function* () {
+    const { name = '' } = yield* HttpRouter.params
+    if (!/^[\w-][\w.-]*$/.test(name)) return HttpServerResponse.text('Not found', { status: 404 })
+    return yield* serveStatic(`${dir}/${name}`)
+  })
+
 const readBody = HttpServerRequest.HttpServerRequest.pipe(
   Effect.flatMap((req) => req.json),
   Effect.catchAll(() => Effect.succeed<unknown>({}))
@@ -219,20 +227,8 @@ export const authGate = HttpMiddleware.make((app) =>
 // Split across two pipes: HttpRouter.pipe is typed for at most 20 combinators.
 const router1 = HttpRouter.empty.pipe(
   HttpRouter.get('/', serveStatic('index.html')),
-  HttpRouter.get(
-    '/assets/:name',
-    Effect.gen(function* () {
-      const p = yield* HttpRouter.params
-      return yield* serveStatic(`assets/${p['name'] ?? ''}`)
-    })
-  ),
-  HttpRouter.get(
-    '/rewards/:name',
-    Effect.gen(function* () {
-      const p = yield* HttpRouter.params
-      return yield* serveStatic(`rewards/${p['name'] ?? ''}`)
-    })
-  ),
+  HttpRouter.get('/assets/:name', serveFrom('assets')),
+  HttpRouter.get('/rewards/:name', serveFrom('rewards')),
 
   HttpRouter.get(
     '/api/state',
