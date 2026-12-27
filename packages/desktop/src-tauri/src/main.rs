@@ -22,10 +22,12 @@ use services::{Job, Launch, Service, ServiceStatus};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
+use watchdog::Watchdog;
 
 struct Desktop {
     config: Arc<Mutex<Config>>,
     game: Arc<Mutex<GameStatus>>,
+    watchdog: Watchdog,
     engine: Service,
     companion: Service,
 }
@@ -106,6 +108,13 @@ fn restart(service: String, d: State<'_, Desktop>) -> Result<(), String> {
         _ => return Err(format!("service inconnu : {service}")),
     }
     Ok(())
+}
+
+/// Close the game if it hangs or never logged in, and start it again.
+// async: the watchdog may first have to end closing a game.
+#[tauri::command(async)]
+fn relaunch_game(d: State<'_, Desktop>) -> Result<(), String> {
+    d.watchdog.relaunch()
 }
 
 #[tauri::command]
@@ -207,7 +216,7 @@ fn plain(p: &Path) -> PathBuf {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .invoke_handler(tauri::generate_handler![info, status, set_options, restart, open_data_dir])
+        .invoke_handler(tauri::generate_handler![info, status, set_options, restart, relaunch_game, open_data_dir])
         .setup(|app| {
             let config = Arc::new(Mutex::new(config::load()));
             let game = Arc::new(Mutex::new(GameStatus::default()));
@@ -217,14 +226,14 @@ fn main() {
                 let config = config.clone();
                 injector::start(game.clone(), move || config.lock().unwrap().options.auto_inject);
             }
-            {
+            let watchdog = {
                 let config = config.clone();
                 watchdog::start(game.clone(), move || {
                     let o = &config.lock().unwrap().options;
                     watchdog::Allowed { automate: o.automate, restart: o.auto_restart, pause: o.auto_pause && o.auto_inject }
-                });
-            }
-            app.manage(Desktop { config, game, engine, companion });
+                })
+            };
+            app.manage(Desktop { config, game, watchdog, engine, companion });
 
             let open = MenuItem::with_id(app, "open", "Ouvrir", true, None::<&str>)?;
             let data = MenuItem::with_id(app, "data", "Dossier des données", true, None::<&str>)?;

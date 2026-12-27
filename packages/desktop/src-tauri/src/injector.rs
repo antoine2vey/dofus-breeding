@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use dofus_inject::{find_dofus_pid, inject_and_wait, probe, uptime, Bridge};
 use serde::Serialize;
 
-use crate::watchdog::game_hung;
+use crate::watchdog::{game_hung, GameRestart};
 
 static PLUGIN: &[u8] =
     include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bridge/target/release/dofus_plugin.dll"));
@@ -24,8 +24,7 @@ pub struct GameStatus {
     pub bridge: bool,
     /// Why the bridge is not there, or how the last attempt went.
     pub note: Option<String>,
-    /// What the watchdog is doing to bring the game back, after a freeze or a pause.
-    pub restart: Option<String>,
+    pub restart: Option<GameRestart>,
 }
 
 pub fn start(status: Arc<Mutex<GameStatus>>, allowed: impl Fn() -> bool + Send + 'static) {
