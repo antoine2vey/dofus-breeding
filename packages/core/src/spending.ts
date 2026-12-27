@@ -65,6 +65,8 @@ export type Authorisation =
   | { readonly ok: false; readonly refusal: SpendingRefusal }
 
 const DAY_MS = 24 * 3600 * 1000
+/** What was spent is kept this long: the whole calendar day before today, whatever the hour. */
+const KEPT_MS = 3 * DAY_MS
 
 const lastDay = (ledger: Ledger, now: number) => ledger.spent.filter((s) => !(now - s.at >= DAY_MS))
 
@@ -109,7 +111,7 @@ export function authorise(
     pending,
     ledger: {
       nextId: ledger.nextId + 1,
-      spent: lastDay(ledger, now),
+      spent: ledger.spent.filter((s) => !(now - s.at >= KEPT_MS)),
       state: { kind: 'pending', purchase: pending }
     }
   }

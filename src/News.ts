@@ -141,6 +141,15 @@ const kamasSpent = (file: string | undefined, from: number, to: number): number 
   }
 }
 
+/** Kamas spent on the calendar day before today, on this PC's clock; null when not known. */
+export const spentYesterday = (now: number): number | null => {
+  const to = new Date(now)
+  to.setHours(0, 0, 0, 0)
+  const from = new Date(to)
+  from.setDate(from.getDate() - 1)
+  return kamasSpent(process.env.SPENDING_FILE, from.getTime(), to.getTime())
+}
+
 export const queueRecap = (now: number) =>
   Effect.gen(function* () {
     const repo = yield* Repo

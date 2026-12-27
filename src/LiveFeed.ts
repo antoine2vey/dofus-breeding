@@ -19,6 +19,7 @@ import { breedingStatus } from './Breeding.js'
 import { cloningStatus } from './Cloning.js'
 import { cycleStatus } from './Cycle.js'
 import { forecastStatus } from './Forecast.js'
+import { spentYesterday } from './News.js'
 import { pausedUntil } from './Pause.js'
 import { waveStatus } from './Pipeline.js'
 import { Repo } from './Repo.js'
@@ -116,10 +117,11 @@ export const liveFeed = (species: Species) =>
       result: parse<Record<string, unknown>>(c.result)
     }))
     const bridge = lastBridge.get(`${uid}:${species}`)
+    const now = Date.now()
     const backups = process.env.BACKUP_DIR ? listBackups(process.env.BACKUP_DIR) : null
 
     return {
-      now: Date.now(),
+      now,
       species,
       live: yield* repo.liveStatus(),
       // Of the read, only what the enclos cards show: the rides are already in `mounts`.
@@ -134,6 +136,7 @@ export const liveFeed = (species: Species) =>
         : null,
       pausedUntil: pausedUntil(),
       problems: yield* problemsOf(species),
+      spentYesterday: spentYesterday(now),
       backup: backups && { last: backups[0]?.at ?? null, count: backups.length },
       cycle: yield* cycleStatus(species),
       // What the herd as it stands will give, and when.

@@ -1,7 +1,15 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authorise, DEFAULT_SPENDING_LIMITS, EMPTY_LEDGER, everyBarAt, FUELS } from '@dd/core'
+import {
+  authorise,
+  DEFAULT_SPENDING_LIMITS,
+  EMPTY_LEDGER,
+  everyBarAt,
+  FUELS,
+  type NoticeAbout,
+  type SpendingLimits
+} from '@dd/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   createFileStore,
@@ -93,12 +101,17 @@ describe('the spending file', () => {
 })
 
 /** Stands at home, and sells nothing: any purchase here is a bug. */
-const setUp = (state: SupplyState, over: Partial<World> = {}) => {
+const setUp = (
+  state: SupplyState,
+  over: Partial<World> = {},
+  limits: Partial<SpendingLimits> = {}
+) => {
   let clock = AT
   let here = HOME
   let saved = state
   const did: string[] = []
   const said: Array<[string, string | null, string | undefined]> = []
+  const abouts: Array<NoticeAbout | undefined> = []
   const world: World = {
     place: async () => here,
     busy: async () => undefined,
@@ -132,7 +145,7 @@ const setUp = (state: SupplyState, over: Partial<World> = {}) => {
         saved = s
       }
     },
-    limits: DEFAULT_SPENDING_LIMITS,
+    limits: { ...DEFAULT_SPENDING_LIMITS, ...limits },
     sleep: async (ms) => {
       clock += ms
     },
@@ -144,7 +157,10 @@ const setUp = (state: SupplyState, over: Partial<World> = {}) => {
     deps,
     steps: everyBarAt(STEP),
     craft: true,
-    notice: async (key, text, level) => void said.push([key, text, level])
+    notice: async (key, text, level, about) => {
+      said.push([key, text, level])
+      abouts.push(about)
+    }
   })
   restock.observe([{ index: 1, bars: [{ kind: LOVE, value: 80_000 }], checked: [LOVE] }])
   return {
@@ -152,6 +168,7 @@ const setUp = (state: SupplyState, over: Partial<World> = {}) => {
     restock,
     did,
     said,
+    abouts,
     saved: () => saved,
     wait: (ms: number) => {
       clock += ms
@@ -338,6 +355,62 @@ describe('createRestock', () => {
     t.restock.askNow()
     expect((await t.restock.trip()).kind).toBe('stayed')
     expect(heard(t.said)).toEqual([expect.stringContaining('Achats bloqués')])
+  })
+
+  describe('held back by the budget of the day', () => {
+    const DAY = 24 * 3600_000
+    const cheapest = FUELS.filter((f) => f.bar === LOVE && f.step === STEP)
+      .map((f) => f.add)
+      .sort((a, b) => a - b)[0]!
+    /** `at`: when all but `left` kamas of the budget were spent. */
+    const broke = (left: number, over: Partial<World> = {}, at = AT - 500_000) => {
+      const { perDay } = DEFAULT_SPENDING_LIMITS
+      const spent = [{ at, kamas: perDay - left }]
+      return setUp({ ...EMPTY_SUPPLY, ledger: { ...EMPTY_LEDGER, spent } }, over)
+    }
+
+    it('says how many kamas are short and when the trip can pay, which is when it goes', async () => {
+      const t = broke(100)
+      await t.restock.recover()
+      t.restock.want()
+      expect((await t.restock.trip()).kind).toBe('stayed')
+      expect(t.said.at(-1)).toEqual(['supply', expect.stringContaining('budget'), undefined])
+      const retryAt = AT - 500_000 + DAY
+      expect(t.abouts.at(-1)).toEqual({ kind: 'budget', short: cheapest - 100, retryAt })
+      t.wait(retryAt - t.deps.now() - 1)
+      expect(t.restock.due()).toBe(false)
+      t.wait(1)
+      expect(t.restock.due()).toBe(true)
+    })
+
+    it('does not take a trip tried sooner for another bar for the end of it', async () => {
+      const dearLots = { offers: async (id: number) => (fuelOf(id)?.bar === LOVE ? TENS(id) : []) }
+      const TENS = (id: number) => [{ lot: 10, price: 10 * fuelOf(id)!.add }]
+      const t = broke(cheapest + 100, dearLots)
+      t.restock.observe([
+        { index: 2, bars: [{ kind: LOVE - 1, value: 80_000 }], checked: [LOVE - 1] }
+      ])
+      await t.restock.recover()
+      t.restock.want()
+      const out = await t.restock.trip()
+      expect(out).toMatchObject({ kind: 'back', cut: { reason: 'limit', limit: 'per-day' } })
+      expect(out.restMs).toBeLessThan(DAY / 2)
+      const short = 10 * cheapest - (cheapest + 100)
+      expect(t.abouts.at(-1)).toEqual({ kind: 'budget', short, retryAt: AT - 500_000 + DAY })
+    })
+
+    it('promises no time when waiting is not enough', async () => {
+      const { reserve } = DEFAULT_SPENDING_LIMITS
+      const poor = broke(100, { kamas: async () => reserve + 100 })
+      const never = setUp(EMPTY_SUPPLY, {}, { perDay: 100 })
+      for (const t of [poor, never]) {
+        await t.restock.recover()
+        t.restock.want()
+        await t.restock.trip()
+        expect(t.said.at(-1)).toEqual(['supply', expect.stringContaining('budget'), undefined])
+        expect(t.abouts.at(-1)).toBeUndefined()
+      }
+    })
   })
 
   it('tells an empty stock from a bag it could not read', async () => {

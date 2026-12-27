@@ -135,6 +135,9 @@ export type Cut =
       readonly limit: 'per-purchase' | 'per-day' | 'reserve'
       readonly available: number
       readonly price: number
+      /** Of 'per-day': when enough of the last 24 h's spending is forgotten (Unix ms). Absent: waiting
+       *  is not enough, the price is above the whole budget or the kamas are too few as well. */
+      readonly freeAt?: number
     }
   | { readonly reason: 'bound'; readonly bound: 'purchases' | 'reads' | 'duration' }
   | { readonly reason: 'craft-unconfirmed'; readonly fuelId: number; readonly count: number }
@@ -484,13 +487,22 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
     return { reason: 'window', window }
   }
 
-  /** The rest that follows the ledger: until enough of the last 24 h's spending is forgotten. */
-  const untilSpendable = (price: number, kamas: number) => {
-    const freed = state.ledger.spent
+  /** When enough of the last 24 h's spending is forgotten; undefined: never by waiting. */
+  const freedAt = (price: number, kamas: number, limits: SpendingLimits) =>
+    state.ledger.spent
       .map(({ at }) => at + DAY)
       .sort((a, b) => a - b)
-      .find((at) => at > now() && spendable(state.ledger, deps.limits, kamas, at) >= price)
+      .find((at) => at > now() && spendable(state.ledger, limits, kamas, at) >= price)
+  /** The rest that follows the ledger. */
+  const untilSpendable = (price: number, kamas: number) => {
+    const freed = freedAt(price, kamas, deps.limits)
     return freed === undefined ? REST_BROKE : freed - now()
+  }
+  const withFreeAt = (cut: Cut | null, kamas: number): Cut | null => {
+    if (cut?.reason !== 'limit' || cut.limit !== 'per-day') return cut
+    // A whole craft may cost more than one lot is allowed to.
+    const freeAt = freedAt(cut.price, kamas, withoutLotLimit(deps.limits))
+    return freeAt === undefined ? cut : { ...cut, freeAt }
   }
   const restAfter = (cut: Cut | null, missing: ReadonlyArray<BarRestock>, kamas: number) => {
     if (cut?.reason === 'unanswered' && cut.since !== 'released') return REST_SERVED
@@ -525,7 +537,14 @@ const openSession = (deps: SupplyDeps, loaded: SupplyState) => {
       [...from].map(([itemId, count]) => ({ itemId, count }))
     const kamas = await world.kamas().catch(() => 0)
     const restMs = restAfter(cut, missing, kamas)
-    return { bought: items(bought), crafted: items(crafted), spent, cut, missing, restMs }
+    return {
+      bought: items(bought),
+      crafted: items(crafted),
+      spent,
+      cut: withFreeAt(cut, kamas),
+      missing,
+      restMs
+    }
   }
 
   /** Home whatever happened, stop or not, then settles what the trip left pending. */
@@ -1128,7 +1147,7 @@ const haltText = ({ purchase, kamasAfter }: Halt) => {
     paid === purchase.price
       ? `${lotText(purchase)} payé ${kamasText(paid)} mais pas reçu`
       : `${kamasText(paid)} partis pour ${lotText(purchase)} à ${kamasText(purchase.price)}`
-  return `Achats bloqués, à vérifier en jeu : ${what}. Pour reprendre, coupe puis rallume l'achat automatique.`
+  return `Achats bloqués, à vérifier en jeu : ${what}. Pour reprendre, mets le budget par jour à 0, puis remets-le.`
 }
 
 const WINDOW_NAMES: Readonly<Record<Window, string>> = {

@@ -75,6 +75,7 @@ import {
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
 import { createWorld } from './market.js'
+import { BAR_NAMES, createNotices, extractsNotice } from './notice.js'
 import { createPause, TRIP_SOON_MS } from './pause.js'
 import { createReopen } from './reopen.js'
 import {
@@ -123,8 +124,6 @@ const fuelStepsOrExit = (): FuelSteps => {
   process.exit(1)
 }
 const fuelSteps = fuelStepsOrExit()
-/** By bridge bar kind. */
-const BAR_NAMES = ['Sérénité −', 'Sérénité +', 'Endurance', 'Maturité', 'Amour', 'XP']
 const spendingFile = opt('spending-file', '')
 const reopenFile = opt('reopen-file', '')
 const pauseFile = opt('pause-file', '')
@@ -287,20 +286,8 @@ const runBridge = async () => {
     }
   }
 
-  /** Say it to the player through the app and Discord; the backend may be away, so never throws. */
-  const said = new Map<string, string | null>([
-    // A companion before this one may have left these up.
-    ['keep-alive', ''],
-    ['extracts', ''],
-    ...NOTICE_KEYS.map((key) => [key, ''] as const)
-  ])
-  const notice = async (key: string, text: string | null, level?: 'info') => {
-    if ((said.get(key) ?? null) === text) return
-    await backend.notice(key, text, level).then(
-      () => said.set(key, text),
-      (err: Error) => console.error(`notice failed: ${err.message}`)
-    )
-  }
+  const noticeKeys = ['keep-alive', 'extracts', ...NOTICE_KEYS]
+  const notice = createNotices(backend.notice, noticeKeys)
 
   /** Parse a leased command into what to run and how to see it landed; null = unsupported.
    *  `proven`: the action itself waits until the client shows it done, so no later read is needed. */
@@ -327,7 +314,7 @@ const runBridge = async () => {
     return null
   }
 
-  for (const key of [...said.keys()]) await notice(key, null)
+  for (const key of noticeKeys) await notice(key, null)
 
   // Keep the character out of the inactive state ("Vous êtes en état inactif"): our calls are not
   // player input, so the client's idle detector is reset from inside the game (keepalive.ts):
@@ -784,13 +771,10 @@ const runBridge = async () => {
   // restart clears the rests.
   const refuelRest = new Map<number, number>()
   /** Bars each enclos lacks extracts for: they run on at a slower step, or stop. */
-  const lacking = new Map<number, string[]>()
+  const lacking = new Map<number, number[]>()
   const sayLacking = () => {
-    const byBar = new Map<string, number[]>()
-    for (const [paddock, bars] of [...lacking].sort(([a], [b]) => a - b))
-      for (const b of bars) byBar.set(b, [...(byBar.get(b) ?? []), paddock])
-    const list = [...byBar].map(([bar, ps]) => `${bar} (enclos ${ps.join(', ')})`).join(' · ')
-    return notice('extracts', list ? `Extraits manquants, jauges ralenties : ${list}` : null)
+    const said = extractsNotice(lacking)
+    return notice('extracts', said?.text ?? null, undefined, said?.about)
   }
   const refuelDue = (state: ReadState): number | undefined => {
     if (!execute || !refuel || dryRun || inFlight || keep?.dead) return undefined
@@ -818,7 +802,7 @@ const runBridge = async () => {
       if (shortBars.length)
         lacking.set(
           paddock,
-          shortBars.map(([k]) => BAR_NAMES[Number(k)] ?? k)
+          shortBars.map(([k]) => Number(k))
         )
       else lacking.delete(paddock)
       await sayLacking()

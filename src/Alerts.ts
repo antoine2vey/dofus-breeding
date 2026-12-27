@@ -5,7 +5,7 @@
 // queued.
 
 import { randomUUID } from 'node:crypto'
-import { SPECIES, SPECIES_LIST, type Species } from '@dd/core'
+import { type NoticeAbout, SPECIES, SPECIES_LIST, type Species } from '@dd/core'
 import { Duration, Effect, Layer, Schedule } from 'effect'
 import { cycleStatus } from './Cycle.js'
 import { guard, stuckNow } from './Engine.js'
@@ -21,6 +21,7 @@ export interface Problem {
   readonly key: string
   readonly level: 'problem' | 'info'
   readonly text: string
+  readonly about?: NoticeAbout
 }
 
 /** No read for this long while the autopilot runs: the game or the companion is gone. */
@@ -35,7 +36,7 @@ const ICON = { problem: '⚠️', info: 'ℹ️' } as const
 
 const startedAt = Date.now()
 /** What the companion said, by user, until it says it is over. */
-interface Notice extends Pick<Problem, 'level' | 'text'> {
+interface Notice extends Omit<Problem, 'key'> {
   readonly at: number
 }
 const notices = new Map<string, Map<string, Notice>>()
@@ -48,7 +49,12 @@ export const readsPaused = (trip: { readonly at: number } | undefined, now: numb
   trip !== undefined && now - trip.at < TRIP_MAX_MS
 
 /** `text` null: over. An 'info' is queued for Discord here: by the next pass it may be gone. */
-export const setNotice = (key: string, text: string | null, level: Problem['level'] = 'problem') =>
+export const setNotice = (
+  key: string,
+  text: string | null,
+  level: Problem['level'] = 'problem',
+  about?: NoticeAbout
+) =>
   Effect.gen(function* () {
     const uid = yield* requireUserId
     const mine = notices.get(uid) ?? new Map<string, Notice>()
@@ -56,12 +62,12 @@ export const setNotice = (key: string, text: string | null, level: Problem['leve
     const was = mine.get(key)
     if (text && level === 'info' && was?.text !== text)
       yield* (yield* Repo).queueMessage(`notice:${key}:${randomUUID()}`, `${ICON.info} ${text}`)
-    if (text) mine.set(key, { text, level, at: Date.now() })
+    if (text) mine.set(key, { text, level, at: Date.now(), ...(about ? { about } : {}) })
     else mine.delete(key)
   })
 
 const noticesOf = (uid: string): Problem[] =>
-  [...(notices.get(uid) ?? [])].map(([key, { level, text }]) => ({ key, level, text }))
+  [...(notices.get(uid) ?? [])].map(([key, { at: _at, ...said }]) => ({ key, ...said }))
 
 /** The engine's own, for one species. */
 const problemsIn = (species: Species, now: number) =>

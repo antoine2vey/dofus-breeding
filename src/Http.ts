@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import {
   type BridgeState,
   normalizeSpecies,
+  parseNoticeAbout,
   purchasePlan,
   SPECIES,
   SPECIES_LIST,
@@ -58,6 +59,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.ico': 'image/x-icon',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.woff2': 'font/woff2'
 }
 const contentTypeFor = (p: string): string =>
@@ -557,13 +559,19 @@ const router4 = router3.pipe(
   HttpRouter.post(
     '/api/live/notice',
     Effect.gen(function* () {
-      const body = (yield* readBody) as { key?: unknown; text?: unknown; level?: unknown }
+      const body = (yield* readBody) as {
+        key?: unknown
+        text?: unknown
+        level?: unknown
+        about?: unknown
+      }
       if (typeof body.key !== 'string' || !/^[a-z-]{1,40}$/.test(body.key))
         return HttpServerResponse.unsafeJson({ error: 'key required' }, { status: 400 })
       yield* setNotice(
         body.key,
         typeof body.text === 'string' ? body.text.slice(0, 400) : null,
-        body.level === 'info' ? 'info' : 'problem'
+        body.level === 'info' ? 'info' : 'problem',
+        parseNoticeAbout(body.about)
       )
       return HttpServerResponse.unsafeJson({ ok: true })
     }).pipe(publishAfter)

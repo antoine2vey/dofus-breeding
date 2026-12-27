@@ -79,6 +79,15 @@ describe('authorise', () => {
   })
 })
 
+it('still knows all that was spent on the calendar day before, after a purchase', () => {
+  const midnight = new Date(2026, 11, 22).getTime()
+  let ledger = buy(EMPTY_LEDGER, 1000, midnight)
+  ledger = buy(ledger, 200, midnight + 47 * HOUR)
+  expect(ledger.spent.map((s) => s.kamas)).toEqual([1000, 200])
+  ledger = buy(ledger, 30, midnight + 100 * HOUR)
+  expect(ledger.spent.map((s) => s.kamas)).toEqual([200, 30])
+})
+
 describe('spendable', () => {
   it('is the dearest purchase authorise accepts', () => {
     const spent = buy(buy(EMPTY_LEDGER, 1_000_000, NOW), 1_000_000, NOW)

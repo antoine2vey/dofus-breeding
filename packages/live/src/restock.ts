@@ -9,11 +9,13 @@ import {
   isLot,
   isPrice,
   isUsedAt,
+  type NoticeAbout,
   type Purchase,
   refillNeed,
   resume,
   type TripPreview
 } from '@dd/core'
+import type { Notices } from './notice.js'
 import {
   EMPTY_SUPPLY,
   previewTrip,
@@ -100,7 +102,16 @@ export const fuelsOf = (carried: ReadonlyMap<number, number>): Extract[] =>
     return qty > 0 ? [{ id, bar, add, cap, qty }] : []
   })
 
-export type Notices = (key: string, text: string | null, level?: 'info') => Promise<void>
+/** Only when time alone frees enough of the budget. The trip may rest longer than that, or be tried
+ *  sooner for another bar: `retryAt` is when it can both go and pay. */
+const budgetOf = ({ kind, cut, restMs }: SupplyOutcome, now: number): NoticeAbout | undefined =>
+  kind !== 'stranded' && cut?.reason === 'limit' && cut.freeAt !== undefined
+    ? {
+        kind: 'budget',
+        short: Math.max(1, Math.ceil(cut.price - cut.available)),
+        retryAt: Math.max(cut.freeAt, now + restMs)
+      }
+    : undefined
 
 /** The backend knows this key: no game read is expected while it is up. */
 export const TRIP_NOTICE = 'supply-trip'
@@ -134,7 +145,7 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
         : 'supply'
     await notice(TRIP_NOTICE, null)
     for (const k of ['supply-halt', 'supply', 'supply-done']) if (k !== key) await notice(k, null)
-    await notice(key, text, key === 'supply-done' ? 'info' : undefined)
+    await notice(key, text, key === 'supply-done' ? 'info' : undefined, budgetOf(out, deps.now()))
     if (text) deps.log(`supply: ${text}`)
   }
   /** The last trip's result is over too: the same one again is news. */

@@ -1,6 +1,7 @@
 // Backend client. Every call is token-scoped; nothing here knows about the game protocol.
 
 import type { BridgeState, Idle, TripPreview } from '@dd/core'
+import type { Notices } from './notice.js'
 
 export interface Backend {
   lease(limit: number): Promise<LeasedCommand[]>
@@ -10,7 +11,7 @@ export interface Backend {
   expire(reason: string): Promise<number>
   status(): Promise<unknown>
   /** Tell the player about a problem only the companion sees; null: it is over. */
-  notice(key: string, text: string | null, level?: 'info'): Promise<void>
+  notice: Notices
   /** Average prices of the fuels and their ingredients, and what a trip would do, when `bridge` asked. */
   prices(prices: Prices): Promise<void>
   /** `pipeline`: something is running, survey more often. `soon`: it waits on the next read.
@@ -115,8 +116,11 @@ export const createBackend = (base: string, token: string): Backend => {
     async status() {
       return (await call('/api/live/status')).json()
     },
-    async notice(key, text, level) {
-      await call('/api/live/notice', { method: 'POST', body: JSON.stringify({ key, text, level }) })
+    async notice(key, text, level, about) {
+      await call('/api/live/notice', {
+        method: 'POST',
+        body: JSON.stringify({ key, text, level, about })
+      })
     },
     async prices(prices) {
       await call('/api/live/prices', { method: 'POST', body: JSON.stringify(prices) })
