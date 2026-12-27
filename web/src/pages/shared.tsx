@@ -3,7 +3,7 @@ import { nameToColourId } from '@dd/protocol'
 import { type CSSProperties, createContext, type ReactNode, useContext, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { DesktopOptions } from '../types'
-import { titleOf, toneOf, type Verdict } from '../verdict'
+import { type Outlook, titleOf, toneOf, type Verdict } from '../verdict'
 
 const FILES = import.meta.glob<string>('../icons/*.webp', {
   eager: true,
@@ -35,6 +35,27 @@ export function MountPic({
       alt={color}
       loading="lazy"
     />
+  )
+}
+
+/** « 36 couleurs sur 120, toutes vers le 13 janvier », at the bottom. */
+export function Owned({
+  owned,
+  total,
+  outlook
+}: {
+  owned: number
+  total: number
+  outlook: Outlook | null
+}) {
+  return (
+    <>
+      <Icon name="success" size={15} />
+      <Link to="/couleurs" className="u">
+        {owned} couleurs sur {total}
+      </Link>
+      {outlook && `, ${outlook.result}`}
+    </>
   )
 }
 
@@ -91,10 +112,12 @@ export const useShell = (): Shell => {
 export function Page({
   title,
   back = '/',
+  footer,
   children
 }: {
   title?: string
   back?: string
+  footer?: ReactNode
   children: ReactNode
 }) {
   const { verdict, error } = useShell()
@@ -124,6 +147,7 @@ export function Page({
             </p>
           )}
         </div>
+        {footer && <footer className="under">{footer}</footer>}
         <Link to={back} className="corner" aria-label="Fermer">
           <Icon name="cross" size={12} />
         </Link>

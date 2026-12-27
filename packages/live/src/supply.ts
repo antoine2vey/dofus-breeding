@@ -104,8 +104,12 @@ export interface SupplyDeps {
   readonly now: () => number
   readonly log: (line: string) => void
   readonly stopped: () => boolean
-  /** The character is about to leave the paddocks. */
-  readonly leaving?: () => Promise<void>
+  /** The character is about to leave the paddocks, for these bars. `craft`: only to buy what their
+   *  extracts are made of. */
+  readonly leaving?: (trip: {
+    readonly craft: boolean
+    readonly bars: ReadonlyArray<number>
+  }) => Promise<void>
 }
 
 export interface SupplyOrder {
@@ -1113,7 +1117,10 @@ async function supplyTrip(deps: SupplyDeps, order: SupplyOrder): Promise<SupplyO
     const noPaddock = await session.open('paddocks')
     if (noPaddock) return await stay(noPaddock)
     if (!(await session.leave(home))) return await stay({ reason: 'save-failed' })
-    await deps.leaving?.()
+    await deps.leaving?.({
+      craft: routed.every(({ route }) => route?.kind === 'craft'),
+      bars: routed.map(({ bar }) => bar)
+    })
     log(`supply: leaving ${home.x},${home.y} for ${routed.length} bar(s)`)
     let cut: Cut | null = null
     let missing: ReadonlyArray<BarRestock> = []

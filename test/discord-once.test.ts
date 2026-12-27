@@ -265,6 +265,7 @@ describe('a finished round of births', () => {
     expect((await breed({ children: ['kid', 'twin'] })).intended).toBe('Doré et Indigo')
     await app.cross({ children: ['other'] }, 'volkorne') // none of this run's
     const running = (await app.run(app.breedingStatus('muldo')))!
+    expect(running.total).toBe(1)
     later(1000)
     await app.read([...ready(true), ...born])
     expect(await app.run(app.breedingStatus('muldo'))).toMatchObject({ on: false, bred: 1 })
@@ -399,6 +400,13 @@ describe('what the companion says', () => {
     await restart()
     await app.pass()
     expect(hook.bodies).toEqual([`ℹ️ ${TRIP}`])
+  })
+
+  it('does not tell Discord of a recharge, which the page alone shows', async () => {
+    const about = { kind: 'refuel', paddock: 3 } as const
+    await app.run(app.setNotice('refuel', 'Recharge des jauges', 'info', about))
+    await app.pass()
+    expect(hook.bodies).toEqual([])
   })
 
   it('tells the same event again when it happens again within 6 h', async () => {

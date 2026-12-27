@@ -255,6 +255,7 @@ describe('createRestock', () => {
     expect(t.did.slice(0, 2)).toEqual(['open paddocks', 'travel -19,1'])
     expect(t.did.slice(-2)).toEqual(['travel -19,2', 'open paddocks'])
     expect(t.said[0]).toEqual(['supply-trip', expect.any(String), 'info'])
+    expect(t.abouts[0]).toEqual({ kind: 'trip', craft: expect.any(Boolean), bars: [LOVE] })
     expect(t.said).toContainEqual(['supply-trip', null, undefined])
     expect(t.said.at(-1)).toEqual(['supply', expect.stringContaining('pas en vente'), undefined])
     expect(t.restock.due()).toBe(false)

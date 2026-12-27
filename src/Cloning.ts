@@ -18,6 +18,8 @@ export interface CloningRun {
   readonly on: boolean
   readonly startedAt: number
   readonly cloned: number
+  /** Clonings of the run in all, those left to make included; absent before the first ones. */
+  readonly total?: number
   readonly message: string
   /** Pairs that failed in the game during this run: never asked again in it. */
   readonly skip: ReadonlyArray<string>
@@ -159,7 +161,7 @@ export const runCloning = (
         skip: [...skip]
       })
     const works = yield* learnAcross(species, q.recent)
-    const { clone: choice } = yield* planNow(species, herd, now, new Set(), skip)
+    const { clone: choice, toClone } = yield* planNow(species, herd, now, new Set(), skip)
     if (choice.withdraw) {
       for (const id of choice.withdraw) yield* repo.moveDrago(id, null)
       yield* save({
@@ -197,6 +199,7 @@ export const runCloning = (
     yield* save({
       ...run,
       cloned,
+      total: cloned + toClone,
       skip: [...skip],
       message: picks.map((p) => `${nameOf(p.aId)} + ${nameOf(p.bId)} (${colours(p)})`).join(' · ')
     })

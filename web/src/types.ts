@@ -11,6 +11,12 @@ export interface WaveEta {
   measured: boolean
 }
 
+/** `total`: null until the first of them is chosen. `enclos`: by game index. */
+export type Doing =
+  | { kind: 'breed'; done: number; total: number | null; pair: readonly [string, string] | null }
+  | { kind: 'clone'; done: number; total: number | null }
+  | { kind: 'fill'; enclos: readonly number[] }
+
 /** One snapshot of the engine, pushed by /api/live/stream on every change. */
 export interface LiveFeed {
   now: number
@@ -37,12 +43,20 @@ export interface LiveFeed {
   forecast: Forecast | null
   wave: {
     /** Each enclos goes through the phases by itself. */
-    enclos: { enclosId: number; phase: string; eta: WaveEta | null }[]
+    enclos: {
+      enclosId: number
+      phase: string
+      eta: WaveEta | null
+      /** What the mounts that come after these will usually take. */
+      roundMs: number
+    }[]
   }
-  breeding: { on: boolean } | null
-  cloning: { on: boolean } | null
+  /** What the app does in the game right now. */
+  doing: Doing | null
+  /** The last colour born for the first time, for a few minutes. */
+  born: { color: string; at: number } | null
   enclos: { id: number; gameId: string | null; focus: FuelKey[]; mountIds: number[] }[]
-  mounts: { color: string; status: string }[]
+  mounts: { id: number; color: string; status: string; stats: { endurance: number } }[]
 }
 
 /** GET /api/live/detail: the ends of the logs; null where they are not kept. */

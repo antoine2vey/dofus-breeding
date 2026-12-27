@@ -23,6 +23,7 @@ import {
   type PhaseSample,
   raisingIds,
   type Species,
+  usualRoundMs,
   type Wave,
   type WaveEnclos,
   type WaveMount,
@@ -487,6 +488,8 @@ export const waveStatus = (species: Species) =>
           g.phase === 'done'
             ? null
             : waveEta(g.phase, g.phaseAt, list, now, rateOf.get(g.enclosId)),
+        /** What the mounts that come after these will usually take. */
+        roundMs: usualRoundMs(rateOf.get(g.enclosId)),
         waiting: last?.step?.waits.find((w) => w.enclosId === g.enclosId)?.why ?? null
       }
     })

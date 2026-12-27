@@ -75,7 +75,7 @@ import {
 import { createInjector } from './inject.js'
 import { createKeepAlive } from './keepalive.js'
 import { createWorld } from './market.js'
-import { BAR_NAMES, createNotices, extractsNotice } from './notice.js'
+import { BAR_NAMES, createNotices, extractsNotice, REFUEL_NOTICE } from './notice.js'
 import { createPause, TRIP_SOON_MS } from './pause.js'
 import { createReopen } from './reopen.js'
 import {
@@ -286,7 +286,7 @@ const runBridge = async () => {
     }
   }
 
-  const noticeKeys = ['keep-alive', 'extracts', ...NOTICE_KEYS]
+  const noticeKeys = ['keep-alive', 'extracts', REFUEL_NOTICE, ...NOTICE_KEYS]
   const notice = createNotices(backend.notice, noticeKeys)
 
   /** Parse a leased command into what to run and how to see it landed; null = unsupported.
@@ -793,7 +793,10 @@ const runBridge = async () => {
     also: ReadonlyArray<number> = []
   ): Promise<number | undefined> => {
     if (!(await alive())) return undefined
-    const out = await refuelPaddock(client, paddock, { steps: fuelSteps, also })
+    await notice(REFUEL_NOTICE, 'Recharge des jauges', 'info', { kind: 'refuel', paddock })
+    const out = await refuelPaddock(client, paddock, { steps: fuelSteps, also }).finally(() =>
+      notice(REFUEL_NOTICE, null)
+    )
     lastCall = Date.now()
     const shortBars = Object.entries(out.short)
     const outOfFuel = !!out.unreadable && !!(await restock?.outOfFuel().catch(() => false))

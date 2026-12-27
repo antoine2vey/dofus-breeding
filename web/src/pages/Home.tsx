@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api'
 import { desktop, isDesktop } from '../desktop'
 import { atHour, grouped, hour, lasting, sentence } from '../format'
+import type { Timeline } from '../timeline'
 import type { DesktopStatus, LiveFeed } from '../types'
 import {
   lackingText,
@@ -14,7 +15,8 @@ import {
   titleOf,
   toneOf
 } from '../verdict'
-import { Icon, MountPic, useShell } from './shared'
+import { Icon, MountPic, Owned, useShell } from './shared'
+import { Hero, StepRow } from './steps'
 
 const ICON: Record<State['kind'], string> = {
   lost: 'triangleWarning',
@@ -113,6 +115,7 @@ const detail = (state: State, now: number): ReactNode => {
         ? 'Capture ces montures, l’élevage reprendra seul.'
         : 'Capture des montures, l’élevage reprendra seul.'
     case 'complete':
+    case 'calm':
       return null
     case 'restarting':
       return (
@@ -126,18 +129,6 @@ const detail = (state: State, now: number): ReactNode => {
           Rien à faire.
         </>
       )
-    case 'calm':
-      if (state.enclos)
-        return (
-          <EnclosLink>
-            Prochain enclos {atHour(Math.max(now, state.enclos.at), now, state.enclos.measured)}
-          </EnclosLink>
-        )
-      if (state.doing === 'trip') return 'Achat de carburant en cours.'
-      if (state.doing === 'breeding') return 'Croisements en cours.'
-      if (state.doing === 'cloning') return 'Clonages en cours.'
-      if (state.doing) return `En pause jusqu’à ${hour(state.doing.pausedUntil)}.`
-      return 'Rien à faire.'
   }
 }
 
@@ -169,9 +160,36 @@ interface Action {
   do: () => Promise<unknown>
 }
 
+/** All is well: what goes on, and what comes next. */
+function Calm({ timeline, now }: { timeline: Timeline; now: number }) {
+  const { hero, rows, color, today, later } = timeline
+  const more = today.length + later.length > 0
+  return (
+    <div className="calm">
+      <h1>{titleOf({ kind: 'calm' })}</h1>
+      <Hero step={hero} now={now} />
+      {(rows.length > 0 || color || more) && (
+        <div className="steps">
+          {rows.map((s, i) => (
+            <StepRow key={`${s.kind}${s.title}${s.note ?? ''}`} step={s} now={now} first={!i} />
+          ))}
+          {more && (
+            <Link to="/suite" className="more">
+              <span className="dots" />
+              <span className="u">toute la suite</span>
+            </Link>
+          )}
+          {color && <StepRow step={color} now={now} first />}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Home({
   species,
   feed,
+  timeline,
   status,
   owned,
   total,
@@ -182,6 +200,7 @@ export function Home({
 }: {
   species: Species
   feed: LiveFeed | null
+  timeline: Timeline | null
   status: DesktopStatus | null
   owned: number
   total: number
@@ -242,44 +261,47 @@ export function Home({
   }
   const tone = toneOf(state)
   const under = detail(state, now)
-  const outlook = outlookOf(state, feed?.forecast, now)
   return (
     <main className="sheet home">
       <Link to="/reglages" className="corner" aria-label="Réglages">
         <Icon name="cog" size={20} />
       </Link>
-      <div className="say">
-        <span className={tone}>
-          <Icon name={ICON[state.kind]} size={ICON[state.kind] === 'triangleWarning' ? 44 : 40} />
-        </span>
-        <div role="status">
-          <h1 className={tone}>{titleOf(state)}</h1>
-          {under && <p>{under}</p>}
-        </div>
-        {next && <p className="next">Ensuite : {nextLine(next)}</p>}
-        {state.kind === 'dry' && (
-          <div className="mounts">
-            {state.captures.map((c) => (
-              <span key={c.color}>
-                <MountPic species={species} color={c.color} size={72} />
-                <br />
-                {c.count} {c.color}
-              </span>
-            ))}
+      {state.kind === 'calm' && timeline ? (
+        <Calm timeline={timeline} now={now} />
+      ) : (
+        <div className="say">
+          <span className={tone}>
+            <Icon name={ICON[state.kind]} size={ICON[state.kind] === 'triangleWarning' ? 44 : 40} />
+          </span>
+          <div role="status">
+            <h1 className={tone}>{titleOf(state)}</h1>
+            {under && <p>{under}</p>}
           </div>
-        )}
-        {action && (
-          <button type="button" className="go" disabled={!!waits} onClick={() => press(action)}>
-            <Icon name={action.icon} size={16} />
-            {waits?.label ?? action.label}
-          </button>
-        )}
-        {error && (
-          <p role="alert" className="red s">
-            {error}
-          </p>
-        )}
-      </div>
+          {next && <p className="next">Ensuite : {nextLine(next)}</p>}
+          {state.kind === 'dry' && (
+            <div className="mounts">
+              {state.captures.map((c) => (
+                <span key={c.color}>
+                  <MountPic species={species} color={c.color} size={72} />
+                  <br />
+                  {c.count} {c.color}
+                </span>
+              ))}
+            </div>
+          )}
+          {action && (
+            <button type="button" className="go" disabled={!!waits} onClick={() => press(action)}>
+              <Icon name={action.icon} size={16} />
+              {waits?.label ?? action.label}
+            </button>
+          )}
+          {error && (
+            <p role="alert" className="red s">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
       <footer>
         {tone === 'red' ? (
           <>
@@ -289,13 +311,7 @@ export function Home({
             </Link>
           </>
         ) : (
-          <>
-            <Icon name="success" size={15} />
-            <Link to="/couleurs" className="u">
-              {owned} couleurs sur {total}
-            </Link>
-            {outlook && `, ${outlook.result}`}
-          </>
+          <Owned owned={owned} total={total} outlook={outlookOf(state, feed?.forecast, now)} />
         )}
       </footer>
     </main>

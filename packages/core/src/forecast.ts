@@ -378,6 +378,9 @@ export interface Forecast {
   readonly gained: Spread
   /** What a dry herd asks to be captured, most first: the middle game for each colour. */
   readonly captures: ReadonlyArray<{ readonly color: string; readonly count: number }>
+  /** The missing colours that come first, at the time of the middle game for each; several, for one
+   *  may be born before the next games. */
+  readonly first: ReadonlyArray<{ readonly color: string; readonly ms: number }>
   /** When every game gets every colour: the ones that come last, latest first, at the time of the
    *  middle game for each. */
   readonly last: ReadonlyArray<{ readonly color: string; readonly ms: number }>
@@ -394,6 +397,7 @@ const spread = (xs: ReadonlyArray<number>): Spread => ({
   high: Math.round(Math.max(...xs))
 })
 
+const FIRST_COLOURS = 8
 const LAST_COLOURS = 5
 
 /** `games`: one at least. */
@@ -404,14 +408,17 @@ export const summariseForecast = (
 ): Forecast => {
   const { goal, missing } = forecastGoal(herd)
   const all = games.filter((g) => g.end === 'all')
+  const times = missing.flatMap((color) => {
+    const ms = middle(games.map((g) => g.unlocked.find((u) => u.color === color)?.ms ?? null))
+    return ms === null ? [] : [{ color, ms: Math.round(ms) }]
+  })
+  const first = [...times]
+    .sort((a, b) => a.ms - b.ms || a.color.localeCompare(b.color))
+    .slice(0, FIRST_COLOURS)
   const last =
     all.length < games.length
       ? []
-      : missing
-          .map((color) => ({
-            color,
-            ms: Math.round(middle(games.map((g) => g.unlocked.find((u) => u.color === color)!.ms))!)
-          }))
+      : [...times]
           .sort(
             (a, b) =>
               b.ms - a.ms ||
@@ -438,6 +445,7 @@ export const summariseForecast = (
     endMs: spread(games.map((g) => g.endMs)),
     gained: spread(games.map((g) => g.unlocked.length)),
     captures,
+    first,
     last
   }
 }
