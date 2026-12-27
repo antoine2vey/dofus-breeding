@@ -15,11 +15,14 @@ import {
 
 describe('bandRate', () => {
   it('picks the rate from the fuel band', () => {
-    expect(bandRate(100000)).toBe(40)
-    expect(bandRate(90001)).toBe(40)
-    expect(bandRate(90000)).toBe(30) // boundary: not > 90000
-    expect(bandRate(70000)).toBe(20)
-    expect(bandRate(40000)).toBe(10)
+    expect(bandRate(200000)).toBe(40)
+    expect(bandRate(180001)).toBe(40)
+    expect(bandRate(180000)).toBe(30) // boundary: steps are inclusive upper bounds
+    expect(bandRate(140001)).toBe(30)
+    expect(bandRate(140000)).toBe(20)
+    expect(bandRate(80001)).toBe(20)
+    expect(bandRate(80000)).toBe(10)
+    expect(bandRate(1)).toBe(10)
     expect(bandRate(0)).toBe(0)
   })
 })
@@ -31,17 +34,20 @@ const enclos = (
 ): Enclos => ({
   id: 1,
   name: 'Enclos 1',
-  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 0, maturite: 0, amour: 0, ...fuel },
+  fuel: { serenityMinus: 0, serenityPlus: 0, endurance: 0, maturite: 0, amour: 0, xp: 0, ...fuel },
   focus,
   mounts
 })
 
 describe('tickEnclos', () => {
-  it('matches the amour example: 80k band gives +30/tick to every dragodinde', () => {
-    let e = enclos({ amour: 80000 }, [makeDragodinde(1)])
+  it('matches the amour example: 160k band gives +30/tick to every dragodinde', () => {
+    // Amour only grows while serenity is above 0 (growsAt).
+    const e = enclos({ amour: 160000 }, [
+      { ...makeDragodinde(1), stats: { endurance: 0, maturite: 0, amour: 0, serenity: 100 } }
+    ])
     let r = tickEnclos(e)
     expect(r.enclos.mounts[0].stats.amour).toBe(30)
-    expect(r.enclos.fuel.amour).toBe(79970)
+    expect(r.enclos.fuel.amour).toBe(159970)
     r = tickEnclos(r.enclos)
     expect(r.enclos.mounts[0].stats.amour).toBe(60)
   })
@@ -49,13 +55,13 @@ describe('tickEnclos', () => {
   it('feeds all dragodindes from the shared fuel', () => {
     const a = {
       ...makeDragodinde(1),
-      stats: { endurance: 0, maturite: 0, amour: 100, serenity: 0 }
+      stats: { endurance: 0, maturite: 0, amour: 100, serenity: 100 }
     }
     const b = {
       ...makeDragodinde(2),
-      stats: { endurance: 0, maturite: 0, amour: 500, serenity: 0 }
+      stats: { endurance: 0, maturite: 0, amour: 500, serenity: 100 }
     }
-    const r = tickEnclos(enclos({ amour: 95000 }, [a, b]))
+    const r = tickEnclos(enclos({ amour: 190000 }, [a, b]))
     expect(r.enclos.mounts[0].stats.amour).toBe(140) // +40
     expect(r.enclos.mounts[1].stats.amour).toBe(540) // +40
   })
@@ -63,22 +69,22 @@ describe('tickEnclos', () => {
   it('caps stats at STAT_MAX and clamps serenity', () => {
     const d: Dragodinde = {
       ...makeDragodinde(1),
-      stats: { endurance: 0, maturite: 0, amour: 19990, serenity: -4990 }
+      stats: { endurance: 0, maturite: 0, amour: 19990, serenity: 4990 }
     }
-    // both checked (max 2): amour + serenityMinus
+    // both checked (max 2): amour + serenityPlus
     const r = tickEnclos(
-      enclos({ amour: 95000, serenityMinus: 95000 }, [d], ['amour', 'serenityMinus'])
+      enclos({ amour: 190000, serenityPlus: 190000 }, [d], ['amour', 'serenityPlus'])
     )
     expect(r.enclos.mounts[0].stats.amour).toBe(STAT_MAX)
-    expect(r.enclos.mounts[0].stats.serenity).toBe(-5000) // clamped to SERENITY_MIN
+    expect(r.enclos.mounts[0].stats.serenity).toBe(5000) // clamped to SERENITY_MAX
   })
 
   it('completes per dragodinde using the enclos focus, once', () => {
     const d: Dragodinde = {
       ...makeDragodinde(1),
-      stats: { endurance: STAT_MAX, maturite: 0, amour: 19990, serenity: 0 }
+      stats: { endurance: STAT_MAX, maturite: 0, amour: 19990, serenity: 100 }
     }
-    const e = enclos({ amour: 95000 }, [d], ['endurance', 'amour']) // focus on enclos
+    const e = enclos({ amour: 190000 }, [d], ['endurance', 'amour']) // focus on enclos
     const first = tickEnclos(e)
     expect(first.completed.length).toBe(1)
     expect(first.completed[0].notified).toBe(true)
@@ -91,29 +97,29 @@ describe('tickEnclos', () => {
   it('only ticks checked bars — serenity included, gated by its own checkbox', () => {
     const d: Dragodinde = {
       ...makeDragodinde(1),
-      stats: { endurance: 0, maturite: 0, amour: 0, serenity: -300 } // out of band so the bar runs
+      stats: { endurance: 0, maturite: 0, amour: 0, serenity: 300 } // out of band so the bar runs
     }
     const e = enclos(
       {
-        endurance: 95000,
-        maturite: 95000,
-        amour: 95000,
-        serenityPlus: 95000,
-        serenityMinus: 95000
+        endurance: 190000,
+        maturite: 190000,
+        amour: 190000,
+        serenityPlus: 190000,
+        serenityMinus: 190000
       },
       [d],
-      ['amour', 'serenityPlus']
+      ['amour', 'serenityMinus']
     )
     const r = tickEnclos(e)
-    // checked -> drains + feeds
+    // checked -> drains + feeds (amour grows: serenity is above 0)
     expect(r.enclos.mounts[0].stats.amour).toBe(40)
-    expect(r.enclos.fuel.amour).toBe(95000 - 40)
-    expect(r.enclos.mounts[0].stats.serenity).toBe(-260) // serenityPlus raises -300 -> -260
-    expect(r.enclos.fuel.serenityPlus).toBe(95000 - 40)
-    // unchecked -> untouched (serenityMinus too)
+    expect(r.enclos.fuel.amour).toBe(190000 - 40)
+    expect(r.enclos.mounts[0].stats.serenity).toBe(260) // serenityMinus lowers 300 -> 260
+    expect(r.enclos.fuel.serenityMinus).toBe(190000 - 40)
+    // unchecked -> untouched (serenityPlus too)
     expect(r.enclos.mounts[0].stats.endurance).toBe(0)
-    expect(r.enclos.fuel.endurance).toBe(95000)
-    expect(r.enclos.fuel.serenityMinus).toBe(95000)
+    expect(r.enclos.fuel.endurance).toBe(190000)
+    expect(r.enclos.fuel.serenityPlus).toBe(190000)
   })
 
   it('a checked serenityPlus bar completes when serenity enters the [-200,200] band', () => {
@@ -121,7 +127,7 @@ describe('tickEnclos', () => {
       ...makeDragodinde(1),
       stats: { endurance: 0, maturite: 0, amour: 0, serenity: -230 }
     }
-    const first = tickEnclos(enclos({ serenityPlus: 95000 }, [d], ['serenityPlus']))
+    const first = tickEnclos(enclos({ serenityPlus: 190000 }, [d], ['serenityPlus']))
     expect(first.enclos.mounts[0].stats.serenity).toBe(-190) // entered the band
     expect(first.completed.length).toBe(1)
   })
@@ -132,9 +138,9 @@ describe('tickEnclos', () => {
       notified: true, // already satisfied -> set up as done
       stats: { endurance: 0, maturite: 0, amour: 0, serenity: 0 }
     }
-    const r = tickEnclos(enclos({ serenityPlus: 95000 }, [d], ['serenityPlus']))
+    const r = tickEnclos(enclos({ serenityPlus: 190000 }, [d], ['serenityPlus']))
     expect(r.completed.length).toBe(0)
-    expect(r.enclos.fuel.serenityPlus).toBe(95000) // frozen — nobody needs it
+    expect(r.enclos.fuel.serenityPlus).toBe(190000) // frozen — nobody needs it
   })
 
   it('freezes a focused bar once EVERY dragodinde maxed its goal', () => {
@@ -146,8 +152,8 @@ describe('tickEnclos', () => {
       ...makeDragodinde(2),
       stats: { endurance: 0, maturite: 0, amour: STAT_MAX, serenity: 0 }
     }
-    const r = tickEnclos(enclos({ amour: 95000 }, [a, b], ['amour']))
-    expect(r.enclos.fuel.amour).toBe(95000) // no drain — all dragodindes done with amour
+    const r = tickEnclos(enclos({ amour: 190000 }, [a, b], ['amour']))
+    expect(r.enclos.fuel.amour).toBe(190000) // no drain — all dragodindes done with amour
   })
 
   it('auto-unchecks a focused bar once every dragodinde reaches its goal', () => {
@@ -159,8 +165,14 @@ describe('tickEnclos', () => {
       ...makeDragodinde(2),
       stats: { endurance: 0, maturite: 0, amour: STAT_MAX, serenity: 0 }
     }
-    const r = tickEnclos(enclos({ amour: 95000 }, [a, b], ['endurance', 'amour']))
+    const r = tickEnclos(enclos({ amour: 190000 }, [a, b], ['endurance', 'amour']))
     expect(r.enclos.focus).toEqual(['endurance']) // amour reached by all -> unchecked; endurance stays
+  })
+
+  it('keeps every bar of an enclos bound to the game, which never unchecks one', () => {
+    const full = { endurance: STAT_MAX, maturite: 0, amour: 0, serenity: -500 }
+    const pen = enclos({}, [{ ...makeDragodinde(1), stats: full }], ['endurance', 'maturite'])
+    expect(tickEnclos({ ...pen, gameId: '3' }).enclos.focus).toEqual(['endurance', 'maturite'])
   })
 
   it('keeps draining while at least one dragodinde still needs the stat', () => {
@@ -170,10 +182,10 @@ describe('tickEnclos', () => {
     }
     const lagging = {
       ...makeDragodinde(2),
-      stats: { endurance: 0, maturite: 0, amour: 0, serenity: 0 }
+      stats: { endurance: 0, maturite: 0, amour: 0, serenity: 100 }
     }
-    const r = tickEnclos(enclos({ amour: 95000 }, [maxed, lagging], ['amour']))
-    expect(r.enclos.fuel.amour).toBe(95000 - 40) // still draining
+    const r = tickEnclos(enclos({ amour: 190000 }, [maxed, lagging], ['amour']))
+    expect(r.enclos.fuel.amour).toBe(190000 - 40) // still draining
     expect(r.enclos.mounts[1].stats.amour).toBe(40) // lagging one gains
     expect(r.enclos.mounts[0].stats.amour).toBe(STAT_MAX) // maxed one stays
   })
@@ -184,7 +196,7 @@ describe('tickEnclos', () => {
       stats: { endurance: STAT_MAX, maturite: 100, amour: 0, serenity: 0 }
     }
     // focus requires maturite too, but only amour fuel is set -> maturite never maxes
-    const r = tickEnclos(enclos({ amour: 95000 }, [d], ['endurance', 'maturite']))
+    const r = tickEnclos(enclos({ amour: 190000 }, [d], ['endurance', 'maturite']))
     expect(r.completed.length).toBe(0)
   })
 })
@@ -215,5 +227,21 @@ describe('resolveColor', () => {
         keeper: false
       })
     ).toBe('a-m')
+  })
+})
+
+describe('tickEnclos — serenity windows', () => {
+  it('a checked bar moves its stat only inside the game window of that stat', () => {
+    const at = (serenity: number) => ({
+      ...makeDragodinde(1),
+      stats: { endurance: 0, maturite: 0, amour: 0, serenity }
+    })
+    const fuel = { endurance: 190000, maturite: 190000, amour: 190000 }
+    const gains = (serenity: number, focus: FocusKey[]) =>
+      tickEnclos(enclos(fuel, [at(serenity)], focus)).enclos.mounts[0].stats
+    expect(gains(-500, ['endurance', 'maturite'])).toMatchObject({ endurance: 40, maturite: 40 })
+    expect(gains(-2000, ['endurance', 'maturite'])).toMatchObject({ endurance: 40, maturite: 0 }) // maturité's edge
+    expect(gains(300, ['endurance', 'amour'])).toMatchObject({ endurance: 0, amour: 40 })
+    expect(gains(0, ['amour'])).toMatchObject({ amour: 0 })
   })
 })

@@ -4,6 +4,9 @@ node_modules
 web/node_modules
 dist
 web/dist
+packages/*/dist
+packages/bridge
+packages/desktop/src-tauri
 test
 coverage
 *.tsbuildinfo

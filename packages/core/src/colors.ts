@@ -3,6 +3,7 @@
 // ColorDef shape + the pure planner. The drago-named exports below are back-compat aliases (= the
 // dragodinde species) for code not yet threaded with an explicit species.
 import { DRAGODINDE_COLORS } from './colors.dragodinde.js'
+import { OPTIMAKINA_BONUS } from './odds.js'
 import {
   baseColorsOf,
   byNameOf,
@@ -52,17 +53,17 @@ export const resolveColor = resolveColorOf
 /** Per-generation breeding policy: the level BOTH parents are raised to + optimakina. */
 export interface GenPolicy {
   readonly level: number // 1..200, assumed for both parents of this cross
-  readonly optima: boolean // optimakina (+10%)
+  readonly optima: boolean // optimakina (+OPTIMAKINA_BONUS)
 }
 
 /**
  * Target-generation success rate for a single cross.
- * Base 30% + 0.15%/level per parent (both at `level` => +0.30%×level) + 10% optimakina,
+ * Base 30% + 0.15%/level per parent (both at `level` => +0.30%×level) + OPTIMAKINA_BONUS optimakina,
  * capped at 100%. Source: guide-de-l-eleveur, section "Génération cible".
  */
 export function successForLevel(level: number, optima: boolean): number {
   const lvl = Math.min(200, Math.max(1, Math.round(level)))
-  const raw = 0.3 + 0.0015 * (2 * lvl) + (optima ? 0.1 : 0)
+  const raw = 0.3 + 0.0015 * (2 * lvl) + (optima ? OPTIMAKINA_BONUS : 0)
   return Math.min(1, Math.round(raw * 1e6) / 1e6) // round away float noise (0.3+0.6+0.1 != 1)
 }
 
@@ -96,6 +97,9 @@ export interface PlanOptions {
   /** TOTAL owned per colour (any state, incl. keepers/steriles) — satisfies the "own >=1" sink.
    *  Defaults to `inventory` when omitted (back-compat). */
   readonly ownedAny?: Readonly<Record<string, number>>
+  /** Colours held only as received mounts, so never born here: a birth is still owed. True when a
+   *  usable ♂ and ♀ of the colour can be crossed together for it. */
+  readonly unborn?: ReadonlyMap<string, boolean>
   /** Recycle pairs of same-colour sterile parents into one fresh fertile via Clonage. */
   readonly clonage: boolean
   /** Model the gender constraint (each cross needs ♂+♀; bred babies are random gender). */
@@ -123,6 +127,8 @@ export interface Plan {
   readonly groups: ReadonlyArray<GenGroup>
   readonly demand: Readonly<Record<string, number>> // fresh per colour (floor)
   readonly consumed: Readonly<Record<string, number>> // times each colour is used as a parent (floor)
+  /** Colours whose birth comes from two mounts of the colour itself (`unborn`), not its recipe. */
+  readonly reborn: ReadonlySet<string>
   readonly baseCaptures: Readonly<Record<string, number>>
   readonly totalCaptures: number
   readonly totalCrosses: number
@@ -147,6 +153,7 @@ interface SolveResult {
   readonly cloned: Record<string, number> // recovered via Clonage of a same-colour sterile pair
   readonly genderBuffer: Record<string, number> // extra bred to guarantee both genders
   readonly consumed: Record<string, number> // times this colour is used as a parent across the plan
+  readonly reborn: Set<string>
 }
 
 /**
@@ -182,12 +189,14 @@ function solve(
   gender: boolean,
   pForGen: (gen: number) => number,
   inventory: Readonly<Record<string, number>>,
-  ownedAny: Readonly<Record<string, number>>
+  ownedAny: Readonly<Record<string, number>>,
+  unborn: ReadonlyMap<string, boolean>
 ): SolveResult {
   const consumed: Record<string, number> = {}
   const fresh: Record<string, number> = {}
   const cloned: Record<string, number> = {}
   const genderBuffer: Record<string, number> = {}
+  const reborn = new Set<string>()
   for (const c of targets) consumed[c.name] = 0
 
   for (const c of [...targets].sort((a, b) => b.gen - a.gen)) {
@@ -206,19 +215,28 @@ function solve(
     let fr = Math.max(0, need - clUsed)
     // Gender hedge: only for BRED colours that are reused as a parent (base colours are
     // captured at the gender you want, sinks are kept regardless of gender).
-    const buf = gender && c.parents && consumed[n] > 0 && fr > 0 ? genderHedge(fr) : 0
+    let buf = gender && c.parents && consumed[n] > 0 && fr > 0 ? genderHedge(fr) : 0
     fr += buf
+    if (unborn.has(n)) {
+      // Two of the colour the plan has no other use for give the birth owed; else its recipe does.
+      if (unborn.get(n) && (inventory[n] ?? 0) >= consumed[n] + 2) {
+        reborn.add(n)
+        buf = 0
+        consumed[n] += 2 / Math.max(0.05, pForGen(c.gen))
+      }
+      fr = reborn.has(n) ? 1 : Math.max(1, fr)
+    }
     fresh[n] = fr
     cloned[n] = clUsed
     genderBuffer[n] = buf
-    if (c.parents && fr > 0) {
+    if (c.parents && fr > 0 && !reborn.has(n)) {
       const p = Math.max(0.05, pForGen(c.gen))
       const attempts = Math.ceil(fr / babies) / p // crosses incl. retries; each eats 1 of each parent
       consumed[c.parents[0]] += attempts
       consumed[c.parents[1]] += attempts
     }
   }
-  return { fresh, cloned, genderBuffer, consumed }
+  return { fresh, cloned, genderBuffer, consumed, reborn }
 }
 
 /** Compute the cumulative breeding plan for "own >=1 of every colour <= maxGen" for a species. */
@@ -226,7 +244,7 @@ export function computePlan(species: Species, opts: PlanOptions): Plan {
   const byName = byNameOf(species)
   const targets = colorsOf(species).filter((c) => c.gen <= opts.maxGen)
   const used = new Set<string>()
-  for (const c of targets) if (c.parents) used.add(c.parents[0]), used.add(c.parents[1])
+  for (const p of targets.flatMap((c) => c.parents ?? [])) used.add(p)
   const babies = babiesPerCross(opts.reproducteur)
 
   const genSuccess: Record<number, number> = {}
@@ -237,6 +255,7 @@ export function computePlan(species: Species, opts: PlanOptions): Plan {
 
   // Floor: success = 100% everywhere. Expected: per-generation policy success.
   const ownedAny = opts.ownedAny ?? opts.inventory
+  const unborn = opts.unborn ?? new Map<string, boolean>()
   const floor = solve(
     targets,
     used,
@@ -245,7 +264,8 @@ export function computePlan(species: Species, opts: PlanOptions): Plan {
     opts.gender,
     () => 1,
     opts.inventory,
-    ownedAny
+    ownedAny,
+    unborn
   )
   const exp = solve(
     targets,
@@ -255,7 +275,8 @@ export function computePlan(species: Species, opts: PlanOptions): Plan {
     opts.gender,
     (g) => genSuccess[g] ?? 1,
     opts.inventory,
-    ownedAny
+    ownedAny,
+    unborn
   )
 
   const req = floor.fresh
@@ -308,6 +329,7 @@ export function computePlan(species: Species, opts: PlanOptions): Plan {
     groups,
     demand: req,
     consumed: floor.consumed,
+    reborn: floor.reborn,
     baseCaptures,
     totalCaptures,
     totalCrosses,

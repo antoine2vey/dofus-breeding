@@ -4,16 +4,11 @@
 // /api/recommend endpoint, the cross-species arbiter, and exposed as a tool to the AI agent.
 
 import { type Cheptel, cheptelAccounting } from './cheptel.js'
+import { maxWeightMatching } from './matching.js'
+import type { Sex } from './naming.js'
 import { crossOdds } from './odds.js'
-import {
-  baseColorsOf,
-  byNameOf,
-  colorsOf,
-  genOf,
-  potentialOf,
-  type Species,
-  speciesDef
-} from './species.js'
+import { childSexFor } from './sex.js'
+import { baseColorsOf, colorsOf, genOf, potentialOf, type Species, speciesDef } from './species.js'
 
 /** In-game reproduction state: sterile (used up) → fertile (not yet ready) → feconde (ready now). */
 export type ReproStatus = 'sterile' | 'fertile' | 'feconde'
@@ -26,6 +21,7 @@ export interface InvMount {
   readonly status: ReproStatus
   readonly keeper: boolean
   readonly grandparents: readonly string[] // parent colours, for odds genealogy
+  readonly received?: boolean // from another player: see cheptel StockMount
 }
 
 export interface RecommendInput {
@@ -34,14 +30,25 @@ export interface RecommendInput {
   readonly freeSlots: number // how many breedings to recommend this round
   readonly level: number // assumed parent level for odds
   readonly optimakina: boolean
+  /** An Animakina is used on each cross: the child's sex is chosen (each BreedAction gets `sex`). */
+  readonly animakina?: boolean
+  /** With `animakina`: the Animakina only goes on a cross whose aimed colour is still needed as a
+   *  parent (more consumed by the plan than usable in stock) — the child's sex then matters. Every
+   *  other cross aims at a colour needed once (its succès), so its sex is irrelevant: it gets an
+   *  Optimakina instead (+10% on the target generation) and no sex. */
+  readonly optimakinaWhenSexFree?: boolean
   /** Colours whose achievement is already unlocked (succès). They satisfy the GOAL (sink/
    *  coverage) even if no mount is owned — but NOT breeding supply, so a done colour that's a
    *  parent of the target is still produced. */
-  readonly achievements?: ReadonlyArray<string>
+  readonly achievements?: ReadonlyArray<string> | undefined
   /** Pre-built cheptel accounting (stock sets + plan). When omitted, recommend builds its own from
    *  mounts + achievements; assistantPlan passes the one it already computed so the plan isn't
    *  derived twice. */
   readonly accounting?: Cheptel
+  /** Fallback for a stalled herd: accept a cross whose aimed colour is not the most probable
+   *  outcome, or not of the cross's target generation (a lineage-polluted pair). assistantPlan sets
+   *  it only when nothing else (cross, clone, raise, capture) is left. */
+  readonly relaxTop?: boolean
 }
 
 export interface BreedAction {
@@ -56,10 +63,17 @@ export interface BreedAction {
   readonly intended: string
   readonly score: number
   readonly rationale: string
+  /** With an Animakina: the sex to ask for the child (childSexFor), and why. */
+  readonly sex?: Sex
+  readonly sexWhy?: string
+  /** The makina to equip for this cross (only set with `animakina`). */
+  readonly makina?: 'animakina' | 'optimakina'
 }
 export interface CaptureAction {
   readonly color: string
   readonly count: number
+  /** The sex wanted for one of them: its stock is all of the other sex (cheptel `sexNeed`). */
+  readonly sex?: Sex
   readonly reason: string
 }
 export interface RecycleAction {
@@ -85,12 +99,11 @@ const label = (m: InvMount) => m.name || `${m.color || '?'} ${m.sex === 'F' ? '�
 export function recommend(species: Species, input: RecommendInput): Recommendation {
   const { mounts, targetGen, freeSlots, level, optimakina } = input
   const POTENTIAL = potentialOf(species)
-  const byName = byNameOf(species)
   const gen = (color: string) => genOf(species, color)
 
   // The stock sets + plan come from one cheptel accounting (built here when called standalone, or
   // reused from assistantPlan). `obtained` = own OR succès; `plan.demand` = what's still needed.
-  const { obtained, plan, usableStock } =
+  const { obtained, plan, usableStock, sexNeed } =
     input.accounting ??
     cheptelAccounting(species, {
       mounts,
@@ -112,13 +125,22 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
   // cloning refreshes a sterile's fertility but never climbs a generation, so the climb itself must
   // still be bred. A goal colour we still lack also gets a coverage bonus (done colours are
   // `obtained` → excluded from coverage, so we don't re-breed an already-achieved terminal colour).
-  const value = (race: string) => {
+  const spine = (race: string) => {
     const pot = POTENTIAL[race] ?? gen(race)
     const short = (plan.consumed[race] ?? 0) > (usableStock[race] ?? 0)
-    let v = pot >= targetGen && short ? Math.pow(3, gen(race)) : 0.001
-    if (!obtained.has(race)) v += 1e6
-    return v
+    return pot >= targetGen && short ? 3 ** gen(race) : 0.001
   }
+  const value = (race: string) => spine(race) + (obtained.has(race) ? 0 : 1e6)
+  // What a cross uses up. No coverage bonus: a parent of a colour not obtained was received, and
+  // only a birth obtains it, so two of them are worth crossing for one.
+  const parentsWorth = (m: InvMount, f: InvMount) => Math.max(spine(m.color), spine(f.color))
+
+  // A colour still needed as a PARENT (its child's sex matters): the plan consumes more of it than the
+  // usable stock holds. Same test as the spine bonus in `value`.
+  const neededAsParent = (race: string) =>
+    (POTENTIAL[race] ?? gen(race)) >= targetGen &&
+    (plan.consumed[race] ?? 0) > (usableStock[race] ?? 0)
+  const split = !!input.animakina && !!input.optimakinaWhenSexFree
 
   // The outcome a cross is really FOR: the one contributing the most to its score (prob × value),
   // not necessarily the most probable. Reused for the self-cross filter and the rationale/label.
@@ -127,22 +149,42 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       .filter((o) => o.prob > 0.02)
       .sort((a, b) => b.prob * value(b.race) - a.prob * value(a.race))[0]
 
-  // ── Breed: only FÉCONDE mounts can pair now. Score every opposite-sex pair, greedily
-  //    pick non-overlapping best. (Merely-fertile mounts are future capacity, not pairable.) ──
+  // ── Breed: only FÉCONDE mounts can pair now. Score every opposite-sex pair, then choose the set
+  //    of non-overlapping pairs with the highest total score (a max-weight matching, not best-first:
+  //    best-first leaves the polluted leftovers to the last pairs). Merely-fertile mounts are future
+  //    capacity, not pairable. ──
   const feconde = mounts.filter((m) => m.status === 'feconde' && m.color && !m.keeper)
   const males = feconde.filter((m) => m.sex === 'M')
   const females = feconde.filter((m) => m.sex === 'F')
-  type Scored = { m: InvMount; f: InvMount; score: number; r: ReturnType<typeof crossOdds> }
+  type Scored = {
+    m: InvMount
+    f: InvMount
+    score: number
+    r: ReturnType<typeof crossOdds>
+    optima: boolean
+  }
   const scored: Scored[] = []
   for (const m of males) {
     for (const f of females) {
-      const r = crossOdds(
-        species,
-        { race: m.color, grandparents: m.grandparents },
-        { race: f.color, grandparents: f.grandparents },
-        2 * level,
-        optimakina
-      )
+      const odds = (optima: boolean) =>
+        crossOdds(
+          species,
+          { race: m.color, grandparents: m.grandparents },
+          { race: f.color, grandparents: f.grandparents },
+          2 * level,
+          optima
+        )
+      let r = odds(optimakina)
+      // Split makinas: a cross aimed at a colour not needed as a parent is scored (and played) with
+      // an Optimakina.
+      let optima = optimakina
+      if (split && !optimakina) {
+        const aim = driverOf(r.outcomes)
+        if (aim && !neededAsParent(aim.race)) {
+          r = odds(true)
+          optima = true
+        }
+      }
       let score = 0
       let maxOutVal = 0 // value of the best (most valuable) meaningfully-probable outcome
       for (const o of r.outcomes) {
@@ -157,7 +199,8 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       // real recipe yields a child of strictly higher generation — hence higher value — than BOTH
       // parents, so this never drops legitimate progress; it just stops cannibalising a scarce
       // colour to remake an equal/cheaper one.
-      if (maxOutVal <= Math.max(value(m.color), value(f.color))) continue
+      const parentVal = parentsWorth(m, f)
+      if (maxOutVal <= parentVal) continue
       // A cross is only worth a féconde mount's life if its VISÉ colour (the one it's scored for)
       // sits at the TOP of the probability table — never a sub-top longshot the value-bonus
       // inflated (a 3% missing colour while 70% is junk) or a visé that loses to a more probable
@@ -168,23 +211,33 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       // just remake a parent/junk — still a bad bet).
       const driver = driverOf(r.outcomes)
       if (!driver) continue
-      const parentVal = Math.max(value(m.color), value(f.color))
+      // The aimed colour must be of the cross's target generation. Aiming below it (a parent is
+      // already of a higher generation) leaves the aimed colour in the leftover share: the
+      // target-generation odds go to copies of that parent and its cousins instead.
+      if (!input.relaxTop && driver.gen !== r.targetGen) continue
       const probMax = r.outcomes.reduce((best, o) => (o.prob > best.prob ? o : best))
       const topOutcomes = r.outcomes.filter((o) => o.prob >= probMax.prob)
-      if (!topOutcomes.some((o) => o.race === driver.race)) continue
-      if (topOutcomes.some((o) => value(o.race) <= parentVal)) continue
-      scored.push({ m, f, score, r })
+      if (!input.relaxTop) {
+        if (!topOutcomes.some((o) => o.race === driver.race)) continue
+        if (topOutcomes.some((o) => value(o.race) <= parentVal)) continue
+      }
+      scored.push({ m, f, score, r, optima })
     }
   }
-  scored.sort((a, b) => b.score - a.score)
+  const mi = new Map(males.map((m, i) => [m.id, i]))
+  const fi = new Map(females.map((f, j) => [f.id, j]))
+  const chosen = maxWeightMatching(
+    males.length,
+    females.length,
+    scored.map((s) => ({ i: mi.get(s.m.id)!, j: fi.get(s.f.id)!, w: s.score }))
+  )
+  const picked = scored
+    .filter((s) => chosen.get(mi.get(s.m.id)!) === fi.get(s.f.id))
+    .sort((a, b) => b.score - a.score)
 
-  const used = new Set<number>()
   const breed: BreedAction[] = []
-  for (const s of scored) {
+  for (const s of picked) {
     if (breed.length >= Math.max(1, freeSlots)) break
-    if (used.has(s.m.id) || used.has(s.f.id)) continue
-    used.add(s.m.id)
-    used.add(s.f.id)
     // The outcome list stays sorted by probability (honest odds). But the RATIONALE must name the
     // outcome that actually EARNED the cross its score (max prob × value), not the most likely one.
     const top = s.r.outcomes
@@ -193,7 +246,15 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
       .map((o) => ({ race: o.race, prob: o.prob, gen: o.gen }))
     const driver = driverOf(s.r.outcomes)
     const isNew = driver && !obtained.has(driver.race)
+    const sexed =
+      input.animakina && !(split && s.optima)
+        ? childSexFor(species, s.r.outcomes, mounts, [s.m.id, s.f.id], (c) => value(c) >= 1)
+        : undefined
     breed.push({
+      ...(sexed ? { sex: sexed.sex, sexWhy: sexed.why } : {}),
+      ...(input.animakina
+        ? { makina: split && s.optima ? ('optimakina' as const) : ('animakina' as const) }
+        : {}),
       aId: s.m.id,
       bId: s.f.id,
       aLabel: label(s.m),
@@ -218,7 +279,15 @@ export function recommend(species: Species, input: RecommendInput): Recommendati
   const capture: CaptureAction[] = []
   for (const c of baseColorsOf(species)) {
     const n = Math.round(plan.baseCaptures[c] ?? 0)
-    if (n > 0) capture.push({ color: c, count: n, reason: capReason })
+    if (n > 0)
+      capture.push({
+        color: c,
+        count: n,
+        ...(sexNeed[c] ? { sex: sexNeed[c] } : {}),
+        reason: sexNeed[c]
+          ? `${capReason} — au moins un${sexNeed[c] === 'F' ? 'e ♀' : ' ♂'} (le stock n'a que l'autre sexe)`
+          : capReason
+      })
   }
 
   // ── Recycle: clone same-colour sterile pairs; extract dead-weight steriles ──

@@ -1,140 +1,103 @@
-import type { Species, SpeciesConfig } from '@dd/core'
+// What the engine and the desktop app send, as far as the page reads it. Types only: the tests at the
+// repo's root read this file without a browser.
 
-export type { Species, SpeciesConfig }
+import type { Forecast, FuelKey, FuelSteps, NoticeAbout } from '@dd/core'
 
-export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour'
-export type StatKey = 'endurance' | 'maturite' | 'amour' | 'serenity'
-// Focus is keyed by the bar now — every bar (serenity included) is checkable.
-export type FocusKey = FuelKey
-
-export interface Bar {
-  key: FuelKey
-  label: string
-  target: StatKey
-  sign: 1 | -1
-  color: string
+/** Time left in the phase, and until the mounts are féconde. `measured`: from the pace of this phase;
+ *  else how long it usually takes. */
+export interface WaveEta {
+  phaseMs: number
+  waveMs: number
+  measured: boolean
 }
 
-export interface Stats {
-  endurance: number
-  maturite: number
-  amour: number
-  serenity: number
+/** One snapshot of the engine, pushed by /api/live/stream on every change. */
+export interface LiveFeed {
+  now: number
+  species: string
+  /** The character is out of the game until then (Unix ms). */
+  pausedUntil: number | null
+  problems: { key: string; level: 'problem' | 'info'; text: string; about?: NoticeAbout }[]
+  /** Kamas spent yesterday by the supply trips; null where the accounts are not known. */
+  spentYesterday: number | null
+  cycle: {
+    on: boolean
+    message: string
+    /** Nothing left to cross or raise: it goes on by itself once there is. */
+    dry?: boolean
+    /** Stopped by a problem only a fix can solve. */
+    halted?: boolean
+    /** Steps the autopilot does not start until released. */
+    holdSteps?: string[]
+    /** Older form of holdSteps: breeding and cloning. */
+    hold?: boolean
+  } | null
+  /** What the herd as it stands will give, and when: the engine's last games; null before the
+   *  first ones. */
+  forecast: Forecast | null
+  wave: {
+    /** Each enclos goes through the phases by itself. */
+    enclos: { enclosId: number; phase: string; eta: WaveEta | null }[]
+  }
+  breeding: { on: boolean } | null
+  cloning: { on: boolean } | null
+  enclos: { id: number; gameId: string | null; focus: FuelKey[]; mountIds: number[] }[]
+  mounts: { color: string; status: string }[]
 }
 
-export type Sex = 'M' | 'F'
-export type ReproStatus = 'sterile' | 'fertile' | 'feconde'
-
-export interface Mount {
-  id: number
-  species: Species
-  name: string
-  stats: Stats
-  notified: boolean
-  color: string
-  sex: Sex
-  status: ReproStatus
-  keeper: boolean
-  enclosId: number | null // null = in the stable (étable)
-  /** Game UUID once linked by the live agent. */
-  gameUuid?: string | null
-  parentA: number | null
-  parentB: number | null
-  grandparents: string[]
-}
-
-/** Back-compat alias — `Mount` is the generic type; existing code may still say `Dragodinde`. */
-export type Dragodinde = Mount
-
-export interface Enclos {
-  id: number
-  name: string
-  fuel: Record<FuelKey, number>
-  focus: FocusKey[]
-  /** Game enclos index once bound (move commands need it). */
-  gameId?: string | null
-  mounts: Mount[]
-}
-
-export interface SpeciesMeta {
-  species: Species
-  label: string
-  icon: string
-  accent: string
-}
-
-export interface Meta {
-  fuelBars: Bar[]
-  focusable: FocusKey[]
-  maxFocus: number
-  statMax: number
-  serenityMin: number
-  serenityMax: number
-  serenityGoal: number
-  tickMs: number
-  maxEnclos: number
-  maxMounts: number
-  maxDragodindes: number // back-compat alias
-  species: SpeciesMeta[]
+/** GET /api/live/detail: the ends of the logs; null where they are not kept. */
+export interface LiveDetail {
+  logs: { companion: string[]; errors: string[] } | null
 }
 
 export interface AppState {
-  enclos: Enclos[]
-  stable: Mount[]
-  achievements: Record<Species, string[]>
+  achievements: Record<string, string[]>
   settings: {
-    webhookConfigured: boolean
-    aiConfigured: boolean
     webhookUrl: string
-    /** An agent token exists, i.e. live sync is set up for this user. */
+    /** An agent token exists. */
     liveConfigured: boolean
-    speciesConfig: SpeciesConfig
   }
-  meta: Meta
 }
 
-export interface EnclosPatch {
-  name?: string
-  fuel?: Partial<Record<FuelKey, number>>
-  focus?: FocusKey[]
+export interface Me {
+  id: string
 }
 
-export interface DragoPatch {
-  name?: string
-  stats?: Partial<Record<StatKey, number>>
-  color?: string
-  sex?: Sex
-  status?: ReproStatus
-  keeper?: boolean
-  grandparents?: string[]
+export interface DesktopOptions {
+  species: string
+  automate: boolean
+  refuel: boolean
+  /** The step of each bar, by bridge bar kind. */
+  fuelSteps: FuelSteps
+  restock: boolean
+  craft: boolean
+  dailyBudget: number
+  kamasReserve: number
+  optimakina: boolean
+  autoInject: boolean
+  autoRestart: boolean
+  autoPause: boolean
 }
-
-export interface ImportRow {
-  name?: string
-  color: string
-  sex: Sex
-  status?: ReproStatus
-  keeper?: boolean
-  grandparents?: string[]
+export interface ServiceStatus {
+  running: boolean
+  startedAt: number | null
+  crashes: number
+  lastError: string | null
 }
-
-export interface SeedInput {
-  species?: Species
-  color?: string
-  sex?: Sex
-  status?: ReproStatus
-  name?: string
+/** What the app does to bring the game back. */
+export interface GameRestart {
+  /** `frozen`: closed and started again after a freeze. `returning`: after a planned pause. `asked`:
+   *  from the page. `will-not-close`, `failed`: only the player can help. `return-failed`: tried
+   *  again 30 min after `since`. */
+  kind: 'frozen' | 'returning' | 'asked' | 'will-not-close' | 'failed' | 'return-failed'
+  /** When the game stopped answering, or this began (Unix ms). */
+  since: number
 }
-
-export interface CrossInput {
-  parentAId: number
-  parentBId: number
-  color: string
-  sex: Sex
-  name?: string
-}
-
-export interface CloneInput {
-  survivorId: number // the mount kept (refreshed to fertile, keeps its sex/colour/lineage)
-  consumedId: number // the mount destroyed by the clonage
+export interface DesktopStatus {
+  options: DesktopOptions
+  game: { running: boolean; bridge: boolean; note: string | null; restart: GameRestart | null }
+  engine: ServiceStatus
+  engineAnswers: boolean
+  companion: ServiceStatus
+  dataDir: string
 }

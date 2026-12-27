@@ -16,8 +16,16 @@ dependencies = [
 name = "dofus-host"
 version = "0.1.0"
 dependencies = [
+ "dofus-inject",
  "dofus-plugin",
  "serde_json",
+ "windows-sys",
+]
+
+[[package]]
+name = "dofus-inject"
+version = "0.1.0"
+dependencies = [
  "windows-sys",
 ]
 

@@ -1,333 +1,269 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { api, type Me, setUnauthorizedHandler } from './api'
-import { AssistantTab } from './components/AssistantTab'
-import { BreedingTree } from './components/BreedingTree'
-import { EnclosWorkspace } from './components/EnclosWorkspace'
-import { HerdTab } from './components/HerdTab'
-import { LiveBar } from './components/LiveBar'
-import { NamingTab } from './components/NamingTab'
-import { OddsCalculator } from './components/OddsCalculator'
-import { OnboardingWizard } from './components/OnboardingWizard'
-import { SettingsDialog } from './components/SettingsDialog'
-import { SuccesTab } from './components/SuccesTab'
-import type { AppState, DragoPatch, EnclosPatch, Species } from './types'
+import { colorsOf, normalizeSpecies, type Species } from '@dd/core'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { api, setUnauthorizedHandler } from './api'
+import { desktop, isDesktop } from './desktop'
+import { Colour, Colours } from './pages/Colours'
+import { Discord } from './pages/Discord'
+import { Enclos } from './pages/Enclos'
+import { Home, type Pressed } from './pages/Home'
+import { Journal } from './pages/Journal'
+import { FuelSteps, Settings } from './pages/Settings'
+import { type Shell, ShellContext } from './pages/shared'
+import type { AppState, DesktopOptions, DesktopStatus, LiveFeed, Me } from './types'
+import { verdictOf } from './verdict'
 
-type SettingsSection = 'webhook' | 'ai' | 'species' | 'live'
+const NOW_EVERY_MS = 5000
+const STATUS_EVERY_MS = 3000
+/** Colours born meanwhile show up this late at most. */
+const STATE_EVERY_MS = 60_000
+/** A reconnection says nothing; a start takes longer. */
+const LOST_AFTER_MS = 5000
+const START_MS = 30_000
+/** The companion restarts by itself after a crash, and each time the options change. */
+const DOWN_AFTER_MS = 20_000
+const CRASHED_AGAIN_MS = 15_000
 
-// Each tab is a real route, so a refresh / deep link lands back on the same tab. Paths are the
-// source of truth for "which tab is active"; per-page filters live in the query string (see the
-// individual tab components + useSearchParamState).
-const TABS = [
-  { path: '/enclos', label: 'Enclos' },
-  { path: '/etable', label: 'Étable' },
-  { path: '/assistant', label: 'Assistant' },
-  { path: '/succes', label: 'Succès' },
-  { path: '/planificateur', label: 'Planificateur' },
-  { path: '/probabilites', label: 'Probabilités' },
-  { path: '/nommage', label: 'Nommage' }
-] as const
+/** Has `bad` been true for this long? */
+const useLasting = (bad: boolean, ms: number): boolean => {
+  const [lasted, setLasted] = useState(false)
+  useEffect(() => {
+    if (!bad) return
+    const t = setTimeout(() => setLasted(true), ms)
+    return () => {
+      clearTimeout(t)
+      setLasted(false)
+    }
+  }, [bad, ms])
+  return bad && lasted
+}
 
-/** Logged-out landing — the only thing reachable without a Better Auth session. */
+/** Logged-out landing: the only thing reachable without a session. */
 function LoginWall() {
   return (
-    <div className="login-wall">
-      <h1>🐉 Élevage</h1>
-      <p>
-        Suis ta reproduction de montures (dragodinde · muldo · volkorne). Connecte-toi avec Discord
-        pour commencer.
-      </p>
-      <button className="discord-btn" onClick={() => api.signInDiscord()}>
-        Se connecter avec Discord
-      </button>
-    </div>
+    <main className="sheet home">
+      <div className="say">
+        <h1>Élevage</h1>
+        <p>Connecte-toi pour voir ton troupeau.</p>
+        <button type="button" className="go" onClick={() => void api.signInDiscord()}>
+          Se connecter avec Discord
+        </button>
+      </div>
+    </main>
   )
 }
 
-export default function App() {
-  const [state, setState] = useState<AppState | null>(null)
-  const [me, setMe] = useState<Me | null | undefined>(undefined) // undefined = checking
-  const [activeId, setActiveId] = useState<number | null>(null)
-  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null)
-  const [wizardOpen, setWizardOpen] = useState(false)
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
-  const onboardChecked = useRef(false)
-  // The globally-selected species drives the per-species reference tabs (Succès/Naming/Roster/Odds/
-  // Tree). The herd/enclos + assistant stay cross-species. Persisted across reloads.
-  const [species, setSpecies] = useState<Species>(
-    () => (localStorage.getItem('dd-species') as Species) || 'dragodinde'
-  )
+/** Who is signed in: undefined while checking, null for nobody. Any later 401 is nobody again. The
+ *  desktop app has no sign-in: it only waits for its engine to answer. */
+const useSession = (): Me | null | undefined => {
+  const [me, setMe] = useState<Me | null | undefined>(undefined)
   useEffect(() => {
-    localStorage.setItem('dd-species', species)
-  }, [species])
-
-  // Resolve auth once on mount; any later 401 (expired session) flips back to the login wall.
-  useEffect(() => {
-    setUnauthorizedHandler(() => setMe(null))
-    api
-      .me()
-      .then(setMe)
-      .catch(() => setMe(null))
+    let timer = 0
+    const check = () =>
+      api
+        .me()
+        .then((m) => {
+          if (!m && isDesktop) throw new Error('refused')
+          setMe(m)
+        })
+        .catch(() => {
+          if (isDesktop) timer = window.setTimeout(check, 1000)
+          else setMe(null)
+        })
+    if (!isDesktop) setUnauthorizedHandler(() => setMe(null))
+    void check()
+    return () => clearTimeout(timer)
   }, [])
+  return me
+}
 
-  // Monotonic guard: drop out-of-order /api/state responses so a slow poll can't clobber a fresh
-  // optimistic edit (e.g. a Succès toggle) with stale data.
-  const reqSeq = useRef(0)
-  const refresh = useCallback(async () => {
-    const seq = ++reqSeq.current
-    try {
-      const data = await api.getState()
-      if (seq !== reqSeq.current) return // a newer refresh superseded this one
-      setState(data)
-      setActiveId((cur) =>
-        cur != null && data.enclos.some((e) => e.id === cur) ? cur : (data.enclos[0]?.id ?? null)
-      )
-    } catch {
-      /* transient: keep last state */
-    }
+/** The app's own processes, its options and the game; null on the hosted version. */
+const useDesktop = () => {
+  const [status, setStatus] = useState<DesktopStatus | null>(null)
+  const latest = useRef(status)
+  latest.current = status
+  // An answer asked for before a save still holds the old options.
+  const saves = useRef(0)
+  const load = useCallback(async () => {
+    const before = saves.current
+    const s = await desktop.status().catch(() => null)
+    if (s && before === saves.current) setStatus(s)
   }, [])
-
   useEffect(() => {
-    if (!me) return // only poll once signed in
-    refresh()
-    const t = setInterval(refresh, 3000)
+    if (!isDesktop) return
+    void load()
+    const t = setInterval(load, STATUS_EVERY_MS)
     return () => clearInterval(t)
-  }, [refresh, me])
+  }, [load])
+  /** Shown at once. A change restarts the companion, so what is already so is not sent. */
+  const saveOptions = useCallback(
+    async (patch: Partial<DesktopOptions>) => {
+      const was = latest.current
+      if (!was) return
+      const options = { ...was.options, ...patch }
+      if (JSON.stringify(options) === JSON.stringify(was.options)) return
+      saves.current++
+      latest.current = { ...was, options }
+      setStatus(latest.current)
+      try {
+        await desktop.setOptions(options)
+      } finally {
+        saves.current++
+        await load()
+      }
+    },
+    [load]
+  )
+  return { status, saveOptions }
+}
 
-  // Keep the active species valid — if the persisted one is disabled, fall back to dragodinde.
-  useEffect(() => {
-    if (state && !state.settings.speciesConfig[species]?.enabled) setSpecies('dragodinde')
-  }, [state, species])
+export default function App() {
+  const me = useSession()
+  const { status, saveOptions } = useDesktop()
+  const [state, setState] = useState<AppState | null>(null)
+  const [feed, setFeed] = useState<LiveFeed | null>(null)
+  const [broken, setBroken] = useState(false)
+  const [error, setError] = useState('')
+  const [now, setNow] = useState(Date.now())
+  const [pressed, setPressed] = useState<Pressed | null>(null)
+  const { pathname } = useLocation()
 
-  // First-run: auto-open onboarding once, when an empty stock meets a not-yet-dismissed user.
-  useEffect(() => {
-    if (!state || onboardChecked.current) return
-    const empty = state.stable.length === 0 && state.enclos.every((e) => e.mounts.length === 0)
-    if (empty && !localStorage.getItem('dd-onboarded')) {
-      onboardChecked.current = true
-      setWizardOpen(true)
-    }
-  }, [state])
-  const closeWizard = () => {
-    localStorage.setItem('dd-onboarded', '1')
-    setWizardOpen(false)
+  const [chosen, setChosen] = useState(() => normalizeSpecies(localStorage.getItem('dd-species')))
+  // The desktop app raises one species: its options say which.
+  const species = isDesktop ? status && normalizeSpecies(status.options.species) : chosen
+  const setSpecies = (s: Species) => {
+    if (isDesktop) return void run(() => saveOptions({ species: s }))
+    localStorage.setItem('dd-species', s)
+    setChosen(s)
   }
 
-  const onEnclosPatch = useCallback(
-    async (id: number, body: EnclosPatch) => {
-      await api.patchEnclos(id, body)
-      refresh()
-    },
-    [refresh]
-  )
-  const onDragoPatch = useCallback(
-    async (id: number, body: DragoPatch) => {
-      await api.patchDragodinde(id, body)
-      refresh()
-    },
-    [refresh]
-  )
-  const onEnclosAdd = useCallback(async () => {
-    const created = await api.addEnclos()
-    if ('id' in created) setActiveId(created.id)
-    refresh()
-  }, [refresh])
-  const onEnclosDelete = useCallback(
-    async (id: number) => {
-      await api.removeEnclos(id)
-      setActiveId(null)
-      refresh()
-    },
-    [refresh]
-  )
-  const onDragoMove = useCallback(
-    async (id: number, enclosId: number | null) => {
-      await api.moveDragodinde(id, enclosId)
-      refresh()
-    },
-    [refresh]
-  )
-  const onDragoDelete = useCallback(
-    async (id: number) => {
-      await api.removeDragodinde(id)
-      refresh()
-    },
-    [refresh]
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), NOW_EVERY_MS)
+    return () => clearInterval(t)
+  }, [])
+
+  useEffect(() => {
+    if (!me || !species) return
+    setFeed(null)
+    return api.liveStream(
+      species,
+      (f) => {
+        setFeed(f)
+        setNow(Date.now())
+        setBroken(false)
+      },
+      () => setBroken(true)
+    )
+  }, [me, species])
+
+  // Out-of-order answers are dropped, so a slow one cannot undo what was just changed.
+  const asked = useRef(0)
+  const reload = useCallback(async () => {
+    const mine = ++asked.current
+    const s = await api.getState().catch(() => null)
+    if (s && mine === asked.current) setState(s)
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each page opened looks again
+  useEffect(() => {
+    if (!me) return
+    void reload()
+    const t = setInterval(reload, STATE_EVERY_MS)
+    return () => clearInterval(t)
+  }, [me, reload, pathname])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another page starts without it
+  useEffect(() => setError(''), [pathname])
+  const run = useCallback(async (what: () => Promise<unknown>) => {
+    setError('')
+    try {
+      await what()
+    } catch (e) {
+      setError(`Ça n’a pas marché : ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }, [])
+  const setCycle = (cycle: LiveFeed['cycle']) => setFeed((f) => f && { ...f, cycle })
+  const setOwned = async (color: string, has: boolean) => {
+    if (!species) return
+    // The whole list is sent: the one to change is the engine's, which adds to it at each birth.
+    const { achievements } = await api.getState()
+    const others = (achievements[species] ?? []).filter((c) => c !== color)
+    await api.setAchievements(species, has ? [...others, color] : others)
+    await reload()
+  }
+
+  const lost = useLasting(me !== null && (broken || !feed), feed ? LOST_AFTER_MS : START_MS)
+  const companion = status?.companion
+  const justCrashed = !!companion?.crashes && now - (companion.startedAt ?? now) < CRASHED_AGAIN_MS
+  const companionDown = useLasting(
+    !!companion && (!companion.running || justCrashed),
+    DOWN_AFTER_MS
   )
 
-  if (me === undefined) return <div className="loading">Loading…</div>
+  const owned = useMemo(
+    () => new Set(species ? (state?.achievements[species] ?? []) : []),
+    [state, species]
+  )
   if (me === null) return <LoginWall />
-  if (!state) return <div className="loading">Loading…</div>
-
-  const { enclos, stable, achievements, meta, settings } = state
-  const allMounts = [...stable, ...enclos.flatMap((e) => e.mounts)]
-  // Species available in the selector: those enabled in settings (dragodinde is always present).
-  const enabledSpecies = meta.species.filter(
-    (s) => s.species === 'dragodinde' || settings.speciesConfig[s.species]?.enabled
-  )
-
-  return (
-    <>
-      <header>
-        <h1>🐉 Élevage</h1>
-        {enabledSpecies.length > 1 && (
-          <select
-            className="species-selector"
-            value={species}
-            onChange={(e) => setSpecies(e.target.value as Species)}
-            title="Espèce active"
-          >
-            {enabledSpecies.map((s) => (
-              <option key={s.species} value={s.species}>
-                {s.icon} {s.label}
-              </option>
-            ))}
-          </select>
-        )}
-        <nav className="tabs">
-          {TABS.map((t) => (
-            <button
-              key={t.path}
-              className={'tab' + (pathname === t.path ? ' active' : '')}
-              onClick={() => navigate(t.path)}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
-        <div className="settings">
-          <LiveBar mounts={allMounts} enclos={enclos} onChanged={refresh} />
-          <button className="ghost" title="Tutoriel" onClick={() => setWizardOpen(true)}>
-            ?
-          </button>
-          <button
-            className="ghost"
-            title="Agent live (dofus)"
-            onClick={() => setSettingsSection('live')}
-          >
-            📡 Live {settings.liveConfigured && <span className="cfg-check">✓</span>}
-          </button>
-          <button className="ghost" title="Espèces" onClick={() => setSettingsSection('species')}>
-            🧬 Espèces
-          </button>
-          <button
-            className="ghost"
-            title="Webhook Discord"
-            onClick={() => setSettingsSection('webhook')}
-          >
-            🔔 Webhook {settings.webhookConfigured && <span className="cfg-check">✓</span>}
-          </button>
-          <button className="ghost" title="Clé IA (BYOK)" onClick={() => setSettingsSection('ai')}>
-            🤖 IA {settings.aiConfigured && <span className="cfg-check">✓</span>}
-          </button>
-          {me && <span className="pill">{me.name ?? 'connecté'}</span>}
-          <button className="ghost" onClick={() => api.signOut()}>
-            Déconnexion
-          </button>
+  if (!species || (!lost && !(feed && state)))
+    return (
+      <main className="sheet home">
+        <div className="say">
+          <p>{isDesktop ? 'Démarrage du moteur…' : 'Chargement…'}</p>
+          {status?.engine.lastError && <p className="s">{status.engine.lastError}</p>}
         </div>
-      </header>
+      </main>
+    )
 
+  const total = colorsOf(species).length
+  const verdict = verdictOf({ feed, status, lost, companionDown, owned: owned.size, total, now })
+  const shell: Shell = { species, setSpecies, verdict, run, error, saveOptions }
+  const home = (
+    <Home
+      species={species}
+      feed={feed}
+      status={status}
+      owned={owned.size}
+      total={total}
+      now={now}
+      setCycle={setCycle}
+      pressed={pressed}
+      setPressed={setPressed}
+    />
+  )
+  return (
+    <ShellContext.Provider value={shell}>
       <Routes>
-        <Route
-          path="/enclos"
-          element={
-            <EnclosWorkspace
-              enclos={enclos}
-              stable={stable}
-              activeId={activeId}
-              meta={meta}
-              onSelect={setActiveId}
-              onEnclosPatch={onEnclosPatch}
-              onEnclosAdd={onEnclosAdd}
-              onEnclosDelete={onEnclosDelete}
-              onDragoPatch={onDragoPatch}
-              onDragoMove={onDragoMove}
-              onDragoDelete={onDragoDelete}
+        <Route path="/" element={home} />
+        <Route path="/journal" element={<Journal />} />
+        {feed && state && (
+          <>
+            <Route path="/enclos" element={<Enclos feed={feed} now={now} />} />
+            <Route path="/couleurs" element={<Colours feed={feed} owned={owned} now={now} />} />
+            <Route
+              path="/couleurs/:id"
+              element={<Colour feed={feed} owned={owned} setOwned={setOwned} />}
             />
-          }
-        />
-        <Route
-          path="/etable"
-          element={
-            <div className="split">
-              <HerdTab enclos={enclos} stable={stable} onChanged={refresh} />
-            </div>
-          }
-        />
-        <Route
-          path="/assistant"
-          element={
-            <div className="split">
-              <AssistantTab
-                enclos={enclos}
-                stable={stable}
-                speciesConfig={settings.speciesConfig}
-                onChanged={refresh}
-              />
-            </div>
-          }
-        />
-        <Route
-          path="/succes"
-          element={
-            <div className="split">
-              <SuccesTab
-                species={species}
-                achievements={achievements[species] ?? []}
-                onChanged={refresh}
-              />
-            </div>
-          }
-        />
-        <Route
-          path="/planificateur"
-          element={
-            <div className="split">
-              <BreedingTree species={species} mounts={allMounts} />
-            </div>
-          }
-        />
-        <Route
-          path="/probabilites"
-          element={
-            <div className="split">
-              <OddsCalculator species={species} />
-            </div>
-          }
-        />
-        <Route
-          path="/nommage"
-          element={
-            <div className="split">
-              <NamingTab species={species} />
-            </div>
-          }
-        />
-        <Route path="*" element={<Navigate to="/enclos" replace />} />
+            <Route
+              path="/reglages"
+              element={
+                <Settings
+                  feed={feed}
+                  options={status?.options ?? null}
+                  agent={state.settings.liveConfigured}
+                  reload={reload}
+                  setCycle={setCycle}
+                />
+              }
+            />
+            {status && <Route path="/paliers" element={<FuelSteps options={status.options} />} />}
+            <Route
+              path="/discord"
+              element={<Discord saved={state.settings.webhookUrl} reload={reload} />}
+            />
+          </>
+        )}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-
-      <SettingsDialog
-        open={settingsSection !== null}
-        section={settingsSection ?? 'webhook'}
-        onClose={() => setSettingsSection(null)}
-        onConfigured={() => refresh()}
-        aiConfigured={settings.aiConfigured}
-        webhookUrl={settings.webhookUrl}
-        speciesConfig={settings.speciesConfig}
-        speciesMeta={meta.species}
-      />
-
-      <OnboardingWizard
-        open={wizardOpen}
-        onClose={closeWizard}
-        species={species}
-        enclos={enclos}
-        onImported={() => {
-          refresh()
-          setWizardOpen(false)
-        }}
-      />
-    </>
+    </ShellContext.Provider>
   )
 }

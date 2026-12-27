@@ -30,7 +30,8 @@ describe('assistantPlan', () => {
     const { roadmap } = plan(
       [
         m({ id: 1, color: 'Amande', status: 'feconde' }),
-        m({ id: 2, color: 'Dorée', status: 'feconde' })
+        // ♂: an Amande ♀ and a Dorée ♀ could not cross, and the plan would ask for another Amande
+        m({ id: 2, color: 'Dorée', sex: 'M', status: 'feconde' })
       ],
       baseEnclos
     )
@@ -188,7 +189,7 @@ describe('assistantPlan', () => {
     expect(need['Ebène et Indigo'] ?? 0).toBeGreaterThan(0) // parent of Pourpre + Orchidée
     expect(need['Amande et Rousse'] ?? 0).toBeGreaterThan(0) // parent of Pourpre
     // The gen-5 targets themselves (not done) → needed.
-    expect((need['Pourpre'] ?? 0) + (need['Orchidée'] ?? 0)).toBeGreaterThan(0)
+    expect((need.Pourpre ?? 0) + (need.Orchidée ?? 0)).toBeGreaterThan(0)
 
     // Control: WITHOUT the succès, the same gen-4 dead-end IS required (it's a sink ≤ target).
     const ctl = assistantPlan('dragodinde', {
@@ -222,5 +223,74 @@ describe('assistantPlan', () => {
     expect(roadmap.totalCrosses).toBe(0) // was 3 before
     expect(nextStep.capture).toHaveLength(0)
     expect(nextStep.done).toBe(true)
+  })
+
+  it('stalled herd: falls back to a cross whose aimed colour is not the most probable', () => {
+    // Everything up to gen 8 done but Ivoire et Turquoise. The only pair left is lineage-polluted
+    // ("Ivoire 29% · Ivoire et Turquoise 21%"), refused by the strict test; nothing else to do.
+    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map(
+      (c) => c.name
+    )
+    const { nextStep } = assistantPlan('dragodinde', {
+      mounts: [
+        m({
+          id: 1,
+          color: 'Ivoire',
+          sex: 'M',
+          status: 'feconde',
+          grandparents: ['Orchidée', 'Indigo et Pourpre']
+        }),
+        m({
+          id: 2,
+          color: 'Turquoise',
+          sex: 'F',
+          status: 'feconde',
+          grandparents: ['Ivoire', 'Ivoire']
+        })
+      ],
+      enclos: baseEnclos,
+      targetGen: 8,
+      level: 60,
+      optimakina: false,
+      achievements
+    })
+    expect(nextStep.done).toBe(false)
+    expect(nextStep.raise).toEqual([])
+    expect(nextStep.breed).toHaveLength(1)
+    expect(nextStep.breed[0].intended).toBe('Ivoire et Turquoise')
+    expect(nextStep.breed[0].rationale).toContain('repli')
+  })
+  it('stalled herd: falls back even with a clone pending (cloning only fills the next wave)', () => {
+    const achievements = COLORS.filter((c) => c.gen <= 8 && c.name !== 'Ivoire et Turquoise').map(
+      (c) => c.name
+    )
+    const { nextStep } = assistantPlan('dragodinde', {
+      mounts: [
+        m({
+          id: 1,
+          color: 'Ivoire',
+          sex: 'M',
+          status: 'feconde',
+          grandparents: ['Orchidée', 'Indigo et Pourpre']
+        }),
+        m({
+          id: 2,
+          color: 'Turquoise',
+          sex: 'F',
+          status: 'feconde',
+          grandparents: ['Ivoire', 'Ivoire']
+        }),
+        m({ id: 3, color: 'Ivoire', sex: 'F', status: 'sterile' }),
+        m({ id: 4, color: 'Ivoire', sex: 'M', status: 'sterile' })
+      ],
+      enclos: baseEnclos,
+      targetGen: 8,
+      level: 60,
+      optimakina: false,
+      achievements
+    })
+    expect(nextStep.clone.length).toBeGreaterThan(0)
+    expect(nextStep.breed).toHaveLength(1)
+    expect(nextStep.breed[0].rationale).toContain('repli')
   })
 })

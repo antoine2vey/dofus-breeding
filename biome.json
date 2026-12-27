@@ -6,7 +6,17 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["src/**", "packages/core/src/**", "web/src/**", "test/**"]
+    "includes": [
+      "src/**",
+      "test/**",
+      "packages/*/src/**",
+      "packages/desktop/scripts/**",
+      "scripts/**",
+      "web/src/**",
+      "web/vite.config.ts",
+      "!packages/bridge",
+      "!packages/desktop/src-tauri"
+    ]
   },
   "formatter": {
     "enabled": true,
@@ -23,7 +33,14 @@
     }
   },
   "linter": {
-    "enabled": false
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "style": {
+        "noNonNullAssertion": "off",
+        "noDescendingSpecificity": "off"
+      }
+    }
   },
   "assist": {
     "enabled": true,

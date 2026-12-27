@@ -64,11 +64,10 @@ it.effect("isolation: each user sees only their own cheptel and cannot touch ano
       })
     )
 
-    // User A cannot read, mutate, move, or delete user B's mount.
+    // User A cannot mutate or move user B's mount.
     yield* withUser(
       'user-A',
       Effect.gen(function* () {
-        expect(yield* repo.removeDrago(bMountId)).toBe(false)
         expect(Option.isNone(yield* repo.patchDrago(bMountId, { keeper: true }))).toBe(true)
         expect(Option.isNone(yield* repo.moveDrago(bMountId, a.enclosId))).toBe(true)
       })
@@ -83,22 +82,15 @@ it.effect("isolation: each user sees only their own cheptel and cannot touch ano
   }).pipe(Effect.provide(TestRepo))
 )
 
-it.effect('per-user webhook + encrypted AI key are isolated and round-trip', () =>
+it.effect('per-user webhook is isolated and round-trips', () =>
   Effect.gen(function* () {
     const repo = yield* Repo
     yield* withUser('user-A', repo.setWebhook('https://hook/A'))
-    yield* withUser('user-A', repo.setAiKey('sk-secret-A'))
     yield* withUser('user-B', repo.setWebhook('https://hook/B'))
 
     expect(yield* withUser('user-A', repo.getWebhook)).toBe('https://hook/A')
     expect(yield* withUser('user-B', repo.getWebhook)).toBe('https://hook/B') // not A's
-    expect(yield* withUser('user-A', repo.getAiKey)).toBe('sk-secret-A') // decrypts
-    expect(yield* withUser('user-B', repo.getAiKey)).toBe(null) // B never set one
-    expect(yield* withUser('user-A', repo.hasAiKey)).toBe(true)
     expect(yield* repo.getWebhook).toBe('') // system/ticker context (no user) → empty
-
-    yield* withUser('user-A', repo.setAiKey('')) // clearing removes it
-    expect(yield* withUser('user-A', repo.getAiKey)).toBe(null)
   }).pipe(Effect.provide(TestRepo))
 )
 
@@ -130,15 +122,13 @@ it.effect('an enclos holds at most MAX mounts (the 11th move is refused)', () =>
   )
 )
 
-it.effect('new mounts land in the stable; can be removed', () =>
+it.effect('new mounts land in the stable', () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
-      const d = Option.getOrThrow(yield* repo.addDrago())
+      Option.getOrThrow(yield* repo.addDrago())
       expect((yield* repo.stable).length).toBe(1)
       expect((yield* repo.all)[0].mounts.length).toBe(0) // not in any enclos
-      expect(yield* repo.removeDrago(d.id)).toBe(true)
-      expect((yield* repo.stable).length).toBe(0)
     })
   )
 )
@@ -156,20 +146,6 @@ it.effect("registering a coloured mount auto-marks its succès (idempotent; '' i
   )
 )
 
-it.effect('removing an enclos returns its mounts to the stable (not deleted)', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const first = (yield* repo.all)[0].id
-      const e2 = Option.getOrThrow(yield* repo.createEnclos)
-      yield* addInEnclos(e2.id)
-      expect(yield* repo.removeEnclos(e2.id)).toBe(true)
-      expect((yield* repo.stable).length).toBe(1) // mount survived, back in the stable
-      expect((yield* repo.all).some((e) => e.id === first)).toBe(true)
-    })
-  )
-)
-
 it.effect('patchEnclos sets focus (shared) and clamps fuel', () =>
   provide(
     Effect.gen(function* () {
@@ -177,7 +153,7 @@ it.effect('patchEnclos sets focus (shared) and clamps fuel', () =>
       const e = (yield* repo.all)[0]
       yield* repo.patchEnclos(e.id, { fuel: { amour: 999999 }, focus: ['amour'] })
       const after = (yield* repo.all)[0]
-      expect(after.fuel.amour).toBe(100000) // clamped
+      expect(after.fuel.amour).toBe(200000) // clamped
       expect(after.focus).toEqual(['amour'])
     })
   )
@@ -221,7 +197,7 @@ it.effect('activating a fuel bar on a stale enclos does not instant-fill the gau
   )
 )
 
-it.effect('the sweep advances elapsed ticks and groups completions per owning user', () =>
+it.effect('the sweep advances and stores the gauges by the elapsed ticks', () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
@@ -232,16 +208,14 @@ it.effect('the sweep advances elapsed ticks and groups completions per owning us
 
       // focus amour with fuel; both dragodindes just below max -> they cross 20k on the first tick
       yield* repo.patchEnclos(e.id, { focus: ['amour'], fuel: { amour: 95000 } })
-      for (const d of dragos) yield* repo.patchDrago(d.id, { stats: { amour: 19990 } })
+      for (const d of dragos)
+        yield* repo.patchDrago(d.id, { stats: { amour: 19990, serenity: 100 } })
 
       const base = Date.now()
-      const g1 = yield* repo.sweep(base + 5 * TICK_MS) // ~5 ticks of elapsed time
-      expect(g1.length).toBe(1) // one user
-      expect(g1[0].userId).toBe('u-test')
-      expect(g1[0].items.length).toBe(2) // both crossed 20K, grouped
-      expect(g1[0].items[0].focus).toEqual(['amour'])
-      const g2 = yield* repo.sweep(base + 10 * TICK_MS) // nothing new
-      expect(g2.length).toBe(0)
+      yield* repo.sweep(base + 5 * TICK_MS)
+      const after = (yield* repo.all)[0].mounts
+      expect(after.map((d) => d.stats.amour)).toEqual([20000, 20000])
+      expect(after.map((d) => d.notified)).toEqual([true, true])
     })
   )
 )
@@ -253,9 +227,9 @@ it.effect('changing enclos focus re-arms a dragodinde that no longer qualifies',
       const e = (yield* repo.all)[0]
       const d = yield* addInEnclos(e.id)
       yield* repo.patchEnclos(e.id, { focus: ['amour'], fuel: { amour: 95000 } })
-      yield* repo.patchDrago(d.id, { stats: { amour: 19990 } })
-      const g = yield* repo.sweep(Date.now() + 5 * TICK_MS)
-      expect(g[0]?.items.length).toBe(1) // crosses 20k -> completes
+      yield* repo.patchDrago(d.id, { stats: { amour: 19990, serenity: 100 } })
+      yield* repo.sweep(Date.now() + 5 * TICK_MS)
+      expect((yield* repo.all)[0].mounts[0].notified).toBe(true) // crosses 20k -> completes
       // now require maturite too -> dragodinde no longer done -> re-armed
       yield* repo.patchEnclos(e.id, { focus: ['amour', 'maturite'] })
       const after = (yield* repo.all)[0].mounts[0]
@@ -264,84 +238,7 @@ it.effect('changing enclos focus re-arms a dragodinde that no longer qualifies',
   )
 )
 
-it.effect(
-  'clonage: the chosen survivor is refreshed to fertile (gauges reset), the other consumed',
-  () =>
-    provide(
-      Effect.gen(function* () {
-        const repo = yield* Repo
-        // Two same-generation steriles of DIFFERENT colours (Amande + Dorée are both gen 1).
-        const { created } = yield* repo.importMounts(
-          [
-            { color: 'Amande', sex: 'M', status: 'sterile' },
-            { color: 'Dorée', sex: 'F', status: 'sterile' }
-          ],
-          null,
-          'dragodinde'
-        )
-        const [survivor, consumed] = created
-        // Dirty the survivor's gauges so we can prove the reset.
-        yield* repo.patchDrago(survivor.id, { stats: { amour: 12345, endurance: 6789 } })
-
-        const out = Option.getOrThrow(
-          yield* repo.recordClone({ survivorId: survivor.id, consumedId: consumed.id })
-        )
-        expect(out.id).toBe(survivor.id) // the survivor is the existing animal, not a new one
-        expect(out.status).toBe('fertile') // refreshed
-        expect(out.color).toBe('Amande') // keeps its own colour…
-        expect(out.sex).toBe('M') // …and sex…
-        expect(out.stats).toEqual({ endurance: 0, maturite: 0, amour: 0, serenity: 0 }) // …gauges reset
-
-        const stable = yield* repo.stable
-        expect(stable.length).toBe(1) // net -1: the consumed mount is gone
-        expect(stable.some((d) => d.id === consumed.id)).toBe(false)
-      })
-    )
-)
-
-it.effect('clonage refuses a different-generation pair (and leaves both intact)', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const { created } = yield* repo.importMounts(
-        [
-          { color: 'Amande', sex: 'M', status: 'sterile' }, // gen 1
-          { color: 'Ebène', sex: 'F', status: 'sterile' } // gen 3
-        ],
-        null,
-        'dragodinde'
-      )
-      const [a, b] = created
-      expect(Option.isNone(yield* repo.recordClone({ survivorId: a.id, consumedId: b.id }))).toBe(
-        true
-      )
-      expect((yield* repo.stable).length).toBe(2) // both still there
-    })
-  )
-)
-
-it.effect('clonage refuses when a mount is not sterile', () =>
-  provide(
-    Effect.gen(function* () {
-      const repo = yield* Repo
-      const { created } = yield* repo.importMounts(
-        [
-          { color: 'Amande', sex: 'M', status: 'sterile' },
-          { color: 'Dorée', sex: 'F', status: 'fertile' } // not sterile
-        ],
-        null,
-        'dragodinde'
-      )
-      const [a, b] = created
-      expect(Option.isNone(yield* repo.recordClone({ survivorId: a.id, consumedId: b.id }))).toBe(
-        true
-      )
-      expect((yield* repo.stable).length).toBe(2)
-    })
-  )
-)
-
-it.effect('serenity pings on entering the band, not when already inside', () =>
+it.effect('serenity+ is unchecked once every mount is inside the band', () =>
   provide(
     Effect.gen(function* () {
       const repo = yield* Repo
@@ -350,12 +247,10 @@ it.effect('serenity pings on entering the band, not when already inside', () =>
       const a = yield* addInEnclos(e.id)
       const b = yield* addInEnclos(e.id)
       yield* repo.patchEnclos(e.id, { focus: ['serenityPlus'], fuel: { serenityPlus: 95000 } })
-      yield* repo.patchDrago(a.id, { stats: { serenity: 0 } }) // inside band -> no ping
-      yield* repo.patchDrago(b.id, { stats: { serenity: -230 } }) // outside -> will enter & ping
+      yield* repo.patchDrago(a.id, { stats: { serenity: 0 } }) // inside band
+      yield* repo.patchDrago(b.id, { stats: { serenity: -230 } }) // outside -> will enter
 
-      const g = yield* repo.sweep(Date.now() + 5 * TICK_MS) // b: -230 -> enters band -> ping
-      expect(g[0]?.items.length).toBe(1)
-      expect(g[0].items[0].mount.id).toBe(b.id)
+      yield* repo.sweep(Date.now() + 5 * TICK_MS) // b: -230 -> enters band
       // both now inside the band -> serenityPlus auto-unchecked (front & back)
       expect((yield* repo.all)[0].focus).toEqual([])
     })

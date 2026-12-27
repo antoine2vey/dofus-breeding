@@ -1,8 +1,6 @@
-import { SPECIES } from '@dd/core'
-import { HttpClient, HttpClientRequest } from '@effect/platform'
+import { HttpClient, type HttpClientError, HttpClientRequest } from '@effect/platform'
 import { Config, Effect } from 'effect'
-import { BARS, type FocusKey } from './domain.js'
-import { type CompletedItem, Repo } from './Repo.js'
+import { Repo } from './Repo.js'
 
 export interface DiscordEmbed {
   readonly title?: string
@@ -13,9 +11,25 @@ export interface DiscordEmbed {
 export interface SendResult {
   readonly ok: boolean
   readonly reason?: string
+  /** Not ok, but it may have arrived all the same: sending it again could show it twice. */
+  readonly unsure?: true
 }
 
-const labelFor = (key: FocusKey): string => BARS.find((b) => b.key === key)?.label ?? key
+/** Longer than Windows takes to give up on a connection (21 s): that one certainly sent nothing. */
+const SEND_MS = 30_000
+
+/** The name was not found or no connection was made: nothing left this PC. */
+const neverConnected = (cause: unknown): boolean => {
+  if (cause instanceof AggregateError) return cause.errors.every(neverConnected)
+  const at = (cause as NodeJS.ErrnoException | undefined)?.syscall
+  return at === 'connect' || at === 'getaddrinfo'
+}
+const mayHaveArrived = (err: { readonly _tag: string }): boolean => {
+  if (err._tag === 'HttpBodyError') return false
+  if (err._tag !== 'RequestError') return true
+  const { reason, cause } = err as HttpClientError.RequestError
+  return reason === 'Transport' && !neverConnected(cause)
+}
 
 export class Discord extends Effect.Service<Discord>()('app/Discord', {
   effect: Effect.gen(function* () {
@@ -41,17 +55,20 @@ export class Discord extends Effect.Service<Discord>()('app/Discord', {
           yield* Effect.logWarning('No Discord webhook configured — skipping notification.')
           return { ok: false, reason: 'no-webhook' } satisfies SendResult
         }
+        if (!/^https?:/.test(url)) return { ok: false, reason: 'invalid-url' } satisfies SendResult
         const req = yield* HttpClientRequest.post(url).pipe(
           HttpClientRequest.bodyJson({ content, embeds })
         )
-        const res = yield* client.execute(req)
+        const res = yield* client.execute(req).pipe(Effect.timeout(SEND_MS))
         if (res.status >= 200 && res.status < 300) return { ok: true } satisfies SendResult
         return { ok: false, reason: `http-${res.status}` } satisfies SendResult
       }).pipe(
         Effect.catchAll((err) =>
-          Effect.as(Effect.logError(`Discord webhook failed: ${String(err)}`), {
+          // The address is a secret, and the page shows the log.
+          Effect.as(Effect.logError(`Discord webhook failed: ${String(err).replace(url, '…')}`), {
             ok: false,
-            reason: 'request-failed'
+            reason: 'request-failed',
+            ...(mayHaveArrived(err) ? { unsure: true } : {})
           } satisfies SendResult)
         )
       )
@@ -68,32 +85,6 @@ export class Discord extends Effect.Service<Discord>()('app/Discord', {
         )
       )
 
-    const icon = (it: CompletedItem) => SPECIES[it.mount.species]?.icon ?? '🐉'
-    const completedEmbed = (items: ReadonlyArray<CompletedItem>) => {
-      const lines = items.map((it) =>
-        it.kind === 'feconde'
-          ? `• ${icon(it)} 💗 **${it.mount.name}** _(${it.enclosName})_ — féconde, prête à reproduire !`
-          : `• ${icon(it)} **${it.mount.name}** _(${it.enclosName})_ — ${it.focus.map(labelFor).join(' + ') || '—'} maxed`
-      )
-      const content =
-        items.length === 1
-          ? `${icon(items[0])} Une monture est prête !`
-          : `🔔 ${items.length} montures sont prêtes !`
-      return {
-        content,
-        embeds: [{ title: 'Élevage terminé', color: 0x57f287, description: lines.join('\n') }]
-      }
-    }
-
-    /** One grouped message for a user's completions, to THEIR webhook — used by the sweep. */
-    const notifyCompletedTo = (url: string, items: ReadonlyArray<CompletedItem>) =>
-      Effect.gen(function* () {
-        if (items.length === 0 || !url) return
-        const { content, embeds } = completedEmbed(items)
-        yield* Effect.logInfo(`${content} ${items.map((i) => i.mount.name).join(', ')}`)
-        yield* post(url, content, embeds)
-      })
-
-    return { send, notifyCompletedTo, isConfigured } as const
+    return { send, post, isConfigured } as const
   })
 }) {}

@@ -1,51 +1,25 @@
-import type { ArbiterResult, AssistantPlan, Recommendation, Species, SpeciesConfig } from '@dd/core'
-import type {
-  AppState,
-  CloneInput,
-  CrossInput,
-  Dragodinde,
-  DragoPatch,
-  Enclos,
-  EnclosPatch,
-  ImportRow,
-  ReproStatus,
-  SeedInput
-} from './types'
-
-export interface RecommendBody {
-  species: Species
-  targetGen?: number
-  level?: number
-  optimakina?: boolean
-  freeSlots?: number
-}
-
-export interface SettingsResult {
-  webhookConfigured: boolean
-  aiConfigured: boolean
-  speciesConfig?: SpeciesConfig
-}
-
-export interface LiveStatus {
-  linked: boolean
-  lastSeenAt: number | null
-  lastEventAt: number | null
-  unmatched: number
-  pendingCommands: number
-}
-
-export interface LiveCommand {
-  id: number
-  kind: string
-  payload: string
-  state: string
-  last_error: string | null
-}
+import type { Species } from '@dd/core'
+import { desktop, isDesktop } from './desktop'
+import type { AppState, LiveDetail, LiveFeed, Me } from './types'
 
 // A 401 from any API call means the session is gone — let the app flip to the login wall.
 let onUnauthorized: () => void = () => {}
 export const setUnauthorizedHandler = (fn: () => void): void => {
   onUnauthorized = fn
+}
+
+/** Where the engine is, and the key to it: in the desktop app its own, else the page's server and
+ *  the session cookie. */
+const target: Promise<{ url: string; headers: Record<string, string> }> = isDesktop
+  ? desktop.info().then((i) => ({ url: i.url, headers: { authorization: `Bearer ${i.token}` } }))
+  : Promise.resolve({ url: '', headers: {} })
+
+const request = async (path: string, init: RequestInit = {}): Promise<Response> => {
+  const { url, headers } = await target
+  return fetch(url + path, {
+    ...init,
+    headers: { ...(init.headers as Record<string, string>), ...headers }
+  })
 }
 
 async function json<T>(res: Response): Promise<T> {
@@ -57,214 +31,101 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export interface Me {
-  id: string
-  name?: string
-  image?: string | null
-}
+const post = (path: string, body: unknown): Promise<Response> =>
+  request(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  })
 
 export const api = {
-  getState: () => fetch('/api/state').then((r) => json<AppState>(r)),
+  getState: () => request('/api/state').then((r) => json<AppState>(r)),
 
-  // ── auth (Better Auth) ──────────────────────────────────────────────
   /** The current user, or null when signed out (200/401 — never throws to the global handler). */
   me: (): Promise<Me | null> =>
-    fetch('/api/me').then((r) => (r.ok ? (r.json() as Promise<Me>) : null)),
+    request('/api/me').then((r) => (r.ok ? (r.json() as Promise<Me>) : null)),
   signInDiscord: (): Promise<void> =>
-    fetch('/api/auth/sign-in/social', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ provider: 'discord', callbackURL: window.location.origin })
-    })
+    post('/api/auth/sign-in/social', { provider: 'discord', callbackURL: window.location.origin })
       .then((r) => r.json() as Promise<{ url?: string }>)
       .then((d) => {
         if (d.url) window.location.href = d.url
       }),
   signOut: (): Promise<void> =>
-    fetch('/api/auth/sign-out', { method: 'POST' }).then(() => {
+    request('/api/auth/sign-out', { method: 'POST' }).then(() => {
       window.location.reload()
     }),
 
-  addEnclos: () =>
-    fetch('/api/enclos', { method: 'POST' }).then((r) => json<Enclos | { error: string }>(r)),
-  removeEnclos: (id: number) =>
-    fetch(`/api/enclos/${id}`, { method: 'DELETE' }).then((r) =>
-      json<{ ok?: boolean; error?: string }>(r)
-    ),
-  patchEnclos: (id: number, body: EnclosPatch) =>
-    fetch(`/api/enclos/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
-
-  addDragodinde: (seed?: SeedInput) =>
-    fetch(`/api/dragodinde`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(seed ?? {})
-    }).then((r) => json<Dragodinde | { error: string }>(r)),
-  moveDragodinde: (id: number, enclosId: number | null) =>
-    fetch(`/api/dragodinde/${id}/move`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enclosId })
-    }).then((r) => json<Dragodinde | { error: string }>(r)),
-  bulkMove: (ids: number[], enclosId: number | null) =>
-    fetch('/api/dragodinde/bulk-move', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids, enclosId })
-    }).then((r) => json<{ moved: number; movedIds: number[]; skipped: number }>(r)),
-  bulkPatch: (ids: number[], patch: { status?: ReproStatus; keeper?: boolean }) =>
-    fetch('/api/dragodinde/bulk-patch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids, patch })
-    }).then((r) => json<{ patched: number }>(r)),
-  bulkDelete: (ids: number[]) =>
-    fetch('/api/dragodinde/bulk-delete', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids })
-    }).then((r) => json<{ removed: number }>(r)),
-  breed: (input: CrossInput) =>
-    fetch('/api/breed', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input)
-    }).then((r) => json<Dragodinde | { error: string }>(r)),
-  importMounts: (mounts: ImportRow[], enclosId: number | null, species: Species) =>
-    fetch('/api/import', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mounts, enclosId, species })
-    }).then((r) =>
-      json<
-        | { created: number; skipped: number; toEnclos: number; mounts: Dragodinde[] }
-        | { error: string }
-      >(r)
-    ),
-  clone: (input: CloneInput) =>
-    fetch('/api/clone', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input)
-    }).then((r) => json<Dragodinde | { error: string }>(r)),
-  removeDragodinde: (id: number) =>
-    fetch(`/api/dragodinde/${id}`, { method: 'DELETE' }).then((r) =>
-      json<{ ok?: boolean; error?: string }>(r)
-    ),
-  patchDragodinde: (id: number, body: DragoPatch) =>
-    fetch(`/api/dragodinde/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) => json<Dragodinde | { error: string }>(r)),
-
-  recommend: (body: RecommendBody) =>
-    fetch('/api/recommend', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) => json<Recommendation>(r)),
-  /** Cross-species next-step: one ranked action list over the shared enclos slot pool. */
-  arbiter: (body: { freeSlots?: number } = {}) =>
-    fetch('/api/arbiter', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) => json<ArbiterResult>(r)),
-  assistantPlan: (body: {
-    species: Species
-    targetGen: number
-    level: number
-    optimakina: boolean
-  }) =>
-    fetch('/api/assistant/plan', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) => json<AssistantPlan>(r)),
-  /** Extract (sacrifice) surplus done mounts for the species' reward. Server revalidates surplus. */
-  extract: (body: {
-    species: Species
-    targetGen: number
-    level: number
-    optimakina: boolean
-    items: { color: string; count: number }[]
-  }) =>
-    fetch('/api/extract', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) =>
-      json<
-        | { deletedCount: number; deletedIds: number[]; reward: { item: string; total: number } }
-        | { error: string }
-      >(r)
-    ),
-
   setAchievements: (species: Species, colors: string[]) =>
-    fetch('/api/achievements', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ species, colors })
-    }).then((r) => json<{ achievements: string[] }>(r)),
-  setSpeciesConfig: (speciesConfig: SpeciesConfig) =>
-    fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ speciesConfig })
-    }).then((r) => json<SettingsResult>(r)),
+    post('/api/achievements', { species, colors }).then((r) => json<{ achievements: string[] }>(r)),
   setWebhook: (webhookUrl: string) =>
-    fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ webhookUrl })
-    }).then((r) => json<SettingsResult>(r)),
-  // BYOK: save ("" clears) the current user's OpenAI key. Never returns the key.
-  setAiKey: (aiKey: string) =>
-    fetch('/api/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aiKey })
-    }).then((r) => json<SettingsResult>(r)),
+    post('/api/settings', { webhookUrl }).then((r) => json<unknown>(r)),
   testNotify: () =>
-    fetch('/api/test-notify', { method: 'POST' }).then((r) =>
+    request('/api/test-notify', { method: 'POST' }).then((r) =>
       json<{ ok: boolean; reason?: string }>(r)
     ),
 
-  // ── live agent (read-only until the write path lands) ────────────────────
-  liveStatus: () => fetch('/api/live/status').then((r) => json<LiveStatus>(r)),
+  /** The autopilot. `release`: go on with the steps it was held before. */
+  cycle: (species: Species, action: 'start' | 'stop' | 'release') =>
+    post('/api/cycle', { species, action }).then((r) => json<{ cycle: LiveFeed['cycle'] }>(r)),
+  /**
+   * The live feed, pushed on every change. Connects again by itself; `onLost` on every failure.
+   * Returns how to stop.
+   */
+  liveStream: (
+    species: Species,
+    onFeed: (feed: LiveFeed) => void,
+    onLost: () => void
+  ): (() => void) => {
+    let stopped = false
+    let current: AbortController | undefined
+    const read = async () => {
+      const ctl = new AbortController()
+      current = ctl
+      // The engine sends at least every 15 s: longer silence is a dead connection.
+      let quiet = window.setTimeout(() => ctl.abort(), 40_000)
+      try {
+        const res = await request(`/api/live/stream?species=${encodeURIComponent(species)}`, {
+          signal: ctl.signal
+        })
+        if (!res.ok || !res.body) await json(res).then(() => Promise.reject(new Error('no stream')))
+        const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+        let buf = ''
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) throw new Error('closed')
+          clearTimeout(quiet)
+          quiet = window.setTimeout(() => ctl.abort(), 40_000)
+          buf += value
+          for (let end = buf.indexOf('\n\n'); end >= 0; end = buf.indexOf('\n\n')) {
+            const event = buf.slice(0, end)
+            buf = buf.slice(end + 2)
+            if (event.startsWith('data: ')) onFeed(JSON.parse(event.slice(6)) as LiveFeed)
+          }
+        }
+      } finally {
+        clearTimeout(quiet)
+        ctl.abort()
+      }
+    }
+    void (async () => {
+      while (!stopped) {
+        await read().catch(() => {
+          if (!stopped) onLost()
+        })
+        await new Promise((r) => setTimeout(r, 1500))
+      }
+    })()
+    return () => {
+      stopped = true
+      current?.abort()
+    }
+  },
+  liveDetail: (species: Species) =>
+    request(`/api/live/detail?species=${encodeURIComponent(species)}`).then((r) =>
+      json<LiveDetail>(r)
+    ),
   liveToken: () =>
-    fetch('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
+    request('/api/live/token', { method: 'POST' }).then((r) => json<{ token: string }>(r)),
   liveTokenRevoke: () =>
-    fetch('/api/live/token', { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r)),
-  liveLink: (mountId: number, uuid: string) =>
-    fetch('/api/live/link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mountId, uuid })
-    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
-  liveUnlink: (mountId: number) =>
-    fetch('/api/live/unlink', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mountId })
-    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
-  setEnclosGameId: (id: number, gameId: string | null) =>
-    fetch(`/api/live/enclos/${id}/game`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ gameId })
-    }).then((r) => json<{ ok?: boolean; error?: string }>(r)),
-  liveSync: (body: { species: Species; targetGen: number; level: number; optimakina: boolean }) =>
-    fetch('/api/live/commands/sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    }).then((r) => json<{ queued: number; unlinkable: number[]; summary: string }>(r)),
-  liveCommands: (state = 'pending') =>
-    fetch(`/api/live/commands?state=${state}`).then((r) => json<{ commands: LiveCommand[] }>(r))
+    request('/api/live/token', { method: 'DELETE' }).then((r) => json<{ ok: boolean }>(r))
 }

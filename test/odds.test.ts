@@ -17,9 +17,9 @@ describe('crossOdds', () => {
     expect(baseWeight('volkorne', 'Doré')).toBe(9) // Doré is a gen-7 pure for volkorne, not a rare base
   })
 
-  it('pTargetFor = 0.3 + 0.0015·ΣparentLevels + 0.1·optima, capped at 1', () => {
+  it('pTargetFor = 0.3 + 0.0015·ΣparentLevels + 0.2·optima (in-game tooltip), capped at 1', () => {
     expect(pTargetFor(120, false)).toBeCloseTo(0.48, 6)
-    expect(pTargetFor(120, true)).toBeCloseTo(0.58, 6)
+    expect(pTargetFor(120, true)).toBeCloseTo(0.68, 6)
     expect(pTargetFor(10000, true)).toBe(1)
   })
 

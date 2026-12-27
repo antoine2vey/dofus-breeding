@@ -249,6 +249,9 @@ export interface SpeciesSettings {
   readonly level: number
   readonly optimakina: boolean
   readonly priority: number // arbiter weight; default 1
+  /** Rename mounts in the game to the naming convention (a convenience for the player: the loop
+   *  identifies mounts by game uuid and reads colour/sex/parents from the game, never from names). */
+  readonly rename: boolean
 }
 export type SpeciesConfig = Record<Species, SpeciesSettings>
 
@@ -258,7 +261,8 @@ export function defaultSpeciesSettings(s: Species): SpeciesSettings {
     targetGen: maxGenOf(s),
     level: 100,
     optimakina: true,
-    priority: 1
+    priority: 1,
+    rename: true
   }
 }
 

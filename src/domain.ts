@@ -1,21 +1,29 @@
 // Pure domain logic for the mount simulation — no Effect, no IO, fully testable.
 
-import { type ReproStatus, SPECIES, type Species } from '@dd/core'
+import { BAR_MAX, bandRate, type ReproStatus, SPECIES, type Species } from '@dd/core'
 
 export type { ReproStatus, Species }
+export { bandRate }
+
+/** The parents' level the engine plans with: the herd breeds at about level 39 (the cross's
+ *  target-gen chance grows with the parents' levels), not the 60 it assumed before. */
+export const PARENT_LEVEL = 39
+
+/** The species run by core reserve.ts: the one it was simulated on. */
+export const usesReserve = (species: Species) => species === 'muldo'
 
 export const STAT_MAX = 20000 // endurance / maturite / amour cap
 export const SERENITY_MIN = -5000 // serenity scale / clamp range
 export const SERENITY_MAX = 5000
 export const SERENITY_GOAL = 200 // serenity "done" when within [-200, +200]
-export const FUEL_MAX = 100000
+export const FUEL_MAX = BAR_MAX
 export const MAX_ENCLOS = 6
 export const MAX_MOUNTS = 10 // hard cap of mounts placed in a single enclos
 export const MAX_DRAGODINDES = MAX_MOUNTS // back-compat alias
 export const MAX_STABLE = 250 // soft cap of the stable (the master collection)
 export const MAX_FOCUS = 2 // at most 2 focused stats per enclos (rolling)
 
-export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour'
+export type FuelKey = 'serenityMinus' | 'serenityPlus' | 'endurance' | 'maturite' | 'amour' | 'xp'
 export type StatKey = 'endurance' | 'maturite' | 'amour' | 'serenity'
 // Focus is now keyed by the bar (FuelKey): every bar — serenity included — is checkable.
 export type FocusKey = FuelKey
@@ -23,19 +31,23 @@ export type FocusKey = FuelKey
 export interface Bar {
   readonly key: FuelKey
   readonly label: string
-  readonly target: StatKey
+  /** Mount stat it feeds; null for the Feeder (XP), which levels mounts instead. */
+  readonly target: StatKey | null
   readonly sign: 1 | -1
   readonly color: string
 }
 
-// Shared fuel bars at the enclos level. Each holds fuel 0..100000 and drains
+// Shared fuel bars at the enclos level. Each holds fuel 0..FUEL_MAX and drains
 // every tick, pushing `sign * rate` into every dragodinde's `target` stat.
 export const BARS: ReadonlyArray<Bar> = [
   { key: 'serenityMinus', label: 'Serenity -', target: 'serenity', sign: -1, color: '#d36bd1' },
   { key: 'serenityPlus', label: 'Serenity +', target: 'serenity', sign: 1, color: '#d36bd1' },
   { key: 'endurance', label: 'Endurance', target: 'endurance', sign: 1, color: '#f5c518' },
   { key: 'maturite', label: 'Maturity', target: 'maturite', sign: 1, color: '#3aa5f0' },
-  { key: 'amour', label: 'Love', target: 'amour', sign: 1, color: '#e8607a' }
+  { key: 'amour', label: 'Love', target: 'amour', sign: 1, color: '#e8607a' },
+  // Feeder: XP for every mount in the paddock (+30 a tick at step 2, measured 2026-12-14). No stat
+  // goal, so a checked XP bar drains for as long as it is checked.
+  { key: 'xp', label: 'XP', target: null, sign: 1, color: '#7bd389' }
 ]
 
 export const FUEL_KEYS: ReadonlyArray<FuelKey> = BARS.map((b) => b.key)
@@ -68,6 +80,10 @@ export interface Mount {
   readonly enclosId: number | null // null = in the stable (étable); otherwise the enclos it's in
   /** Game UUID once the live agent has linked this row (identity anchor — never match on the name). */
   readonly gameUuid?: string | null
+  /** The live agent saw the whole herd several times without it: sold, released or certified. */
+  readonly gone?: boolean
+  /** Came from another player: its colour's succès still asks for a birth here. */
+  readonly received?: boolean
   readonly parentA: number | null // mount id of a parent (for genealogy / grandparents)
   readonly parentB: number | null
   // Grandparent colours (= this mount's parents' colours) stored denormalised, so they survive
@@ -89,15 +105,6 @@ export interface Enclos {
   readonly mounts: ReadonlyArray<Mount>
 }
 
-/** Fuel value -> units gained/lost this tick (and units the fuel bar drains). */
-export const bandRate = (fuel: number): number => {
-  if (fuel > 90000) return 40
-  if (fuel > 70000) return 30
-  if (fuel > 40000) return 20
-  if (fuel > 0) return 10
-  return 0
-}
-
 export const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n))
 
 export const emptyFuel = (): Record<FuelKey, number> => ({
@@ -105,7 +112,8 @@ export const emptyFuel = (): Record<FuelKey, number> => ({
   serenityPlus: 0,
   endurance: 0,
   maturite: 0,
-  amour: 0
+  amour: 0,
+  xp: 0
 })
 
 export const DEFAULT_FOCUS: ReadonlyArray<FocusKey> = ['endurance', 'amour']
@@ -132,6 +140,7 @@ export const makeDragodinde = (id: number, name?: string): Mount =>
 
 /** Has this bar driven its target to its goal? Serenity goal = inside the [-100,100] band. */
 export const barGoalReached = (bar: Bar, stats: Stats): boolean => {
+  if (bar.target === null) return false // XP: no goal, drains while checked
   if (bar.target === 'serenity') return Math.abs(stats.serenity) <= SERENITY_GOAL
   return stats[bar.target] >= STAT_MAX
 }
@@ -153,12 +162,26 @@ export const reproStatus = (status: ReproStatus, stats: Stats): ReproStatus =>
 export const barActive = (bar: Bar, focus: ReadonlyArray<FocusKey>): boolean =>
   (focus as ReadonlyArray<string>).includes(bar.key)
 
+/**
+ * The serenity window each stat grows in (the client's RideGaugesData): endurance −5000..−1,
+ * maturité inside −2000..+2000 (no gain was seen at exactly −2000), amour above 0. Outside it the
+ * bar still drains but the stat does not move, so the projection between two game reads must not
+ * move it either.
+ */
+export const growsAt = (stat: Exclude<StatKey, 'serenity'>, serenity: number): boolean =>
+  stat === 'endurance'
+    ? serenity >= -5000 && serenity <= -1
+    : stat === 'maturite'
+      ? serenity > -2000 && serenity < 2000
+      : serenity > 0
+
 const gainStats = (stats: Stats, rates: Record<FuelKey, number>): Stats => {
   const next: Record<StatKey, number> = { ...stats }
   for (const bar of BARS) {
     const r = rates[bar.key]
-    if (r <= 0) continue
+    if (r <= 0 || bar.target === null) continue
     const delta = r * bar.sign
+    if (bar.target !== 'serenity' && !growsAt(bar.target, stats.serenity)) continue
     if (bar.target === 'serenity') {
       next.serenity = clamp(next.serenity + delta, SERENITY_MIN, SERENITY_MAX)
     } else {
@@ -203,9 +226,10 @@ export const tickEnclos = (
     return next
   })
 
-  // Auto-uncheck any focused bar whose goal is now reached by EVERY mount.
+  // Auto-uncheck any focused bar whose goal is now reached by EVERY mount. Not in a bound enclos: the
+  // game leaves it checked, and the wave would ask for it again on every read.
   const focus =
-    mounts.length > 0
+    mounts.length > 0 && !(Number(e.gameId) > 0)
       ? e.focus.filter((k) => !mounts.every((d) => barGoalReached(BAR_BY_KEY[k], d.stats)))
       : e.focus
 

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::ptr;
 use std::time::{Duration, Instant};
 
+use dofus_inject::{find_dofus_pid, inject_dofus, random_dll_copy, scratch_dir, PORT};
 use serde_json::{json, Value};
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
@@ -23,8 +24,8 @@ use windows_sys::Win32::System::Diagnostics::Debug::{
     GetThreadContext, ReadProcessMemory, CONTEXT,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, Process32FirstW,
-    Process32NextW, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W,
+    TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
     TH32CS_SNAPTHREAD, Thread32First, Thread32Next, THREADENTRY32,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -39,7 +40,6 @@ use windows_sys::Win32::System::Threading::{
     THREAD_SUSPEND_RESUME,
 };
 
-const PORT: u16 = 47777;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -528,162 +528,6 @@ fn default_dll_path() -> PathBuf {
 }
 
 // ---- injection ---------------------------------------------------------------
-
-fn find_dofus_pid() -> Option<u32> {
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut pid = None;
-        if Process32FirstW(snap, &mut entry) != 0 {
-            loop {
-                let len = entry
-                    .szExeFile
-                    .iter()
-                    .position(|&c| c == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if name.eq_ignore_ascii_case("Dofus.exe") {
-                    pid = Some(entry.th32ProcessID);
-                    break;
-                }
-                if Process32NextW(snap, &mut entry) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snap);
-        pid
-    }
-}
-
-unsafe fn inject_into(pid: u32, dll_path: &str) -> Result<(), String> {
-    let proc = OpenProcess(
-        PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ | PROCESS_QUERY_INFORMATION,
-        0,
-        pid,
-    );
-    if proc.is_null() {
-        return Err(format!("OpenProcess({pid}) failed: {}", std::io::Error::last_os_error()));
-    }
-
-    let path_bytes = dll_path.as_bytes();
-    let remote = VirtualAllocEx(
-        proc,
-        ptr::null(),
-        path_bytes.len() + 1,
-        MEM_COMMIT | MEM_RESERVE,
-        PAGE_READWRITE,
-    );
-    if remote.is_null() {
-        CloseHandle(proc);
-        return Err("VirtualAllocEx failed".into());
-    }
-    let written = WriteProcessMemory(proc, remote, path_bytes.as_ptr().cast(), path_bytes.len(), ptr::null_mut());
-    if written == 0 {
-        CloseHandle(proc);
-        return Err("WriteProcessMemory failed".into());
-    }
-
-    let kernel32 = GetModuleHandleA(b"kernel32.dll\0".as_ptr());
-    let loadlib = GetProcAddress(kernel32, b"LoadLibraryA\0".as_ptr())
-        .ok_or("LoadLibraryA not found in kernel32")?;
-    let thread = CreateRemoteThread(
-        proc,
-        ptr::null(),
-        0,
-        Some(std::mem::transmute::<_, unsafe extern "system" fn(*mut c_void) -> u32>(loadlib)),
-        remote.cast(),
-        0,
-        ptr::null_mut(),
-    );
-    if thread.is_null() {
-        CloseHandle(proc);
-        return Err("CreateRemoteThread failed".into());
-    }
-    WaitForSingleObject(thread, 10_000);
-    // VERIFY the remote LoadLibrary actually loaded the module: the thread's
-    // exit code is the returned HMODULE (0 = failure) — a silent no-op inject
-    // wasted many sessions.
-    let mut exit_code: u32 = 0;
-    GetExitCodeThread(thread, &mut exit_code);
-    if exit_code == 0 {
-        VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
-        CloseHandle(thread);
-        CloseHandle(proc);
-        return Err(format!(
-            "remote LoadLibraryA failed (exit code 0) — last error: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
-    VirtualFreeEx(proc, remote, 0, MEM_RELEASE);
-    CloseHandle(thread);
-    CloseHandle(proc);
-    Ok(())
-}
-
-/// Scratch dir for randomized DLL copies (kept out of the repo).
-fn scratch_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("d3h");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
-/// Copy `src` to `dir` under a FULLY RANDOM name — muci's recipe: 6 random
-/// lowercase letters from a CSPRNG, no recognizable prefix, retry on collision.
-fn random_dll_copy(src: &PathBuf, dir: &PathBuf) -> Result<PathBuf, String> {
-    // BCryptGenRandom = CNG CSPRNG, no extra crate needed
-    use windows_sys::Win32::Security::Cryptography::{
-        BCryptCloseAlgorithmProvider, BCryptGenRandom, BCryptOpenAlgorithmProvider,
-    };
-    for _ in 0..16 {
-        let mut bytes = [0u8; 6];
-        let alg = unsafe {
-            let mut h: *mut c_void = std::ptr::null_mut();
-            let st = BCryptOpenAlgorithmProvider(
-                &mut h,
-                [82u16, 78u16, 71u16, 0u16].as_ptr(), // "RNG" wide
-                std::ptr::null(),
-                0,
-            );
-            if st != 0 {
-                return Err(format!("BCryptOpenAlgorithmProvider failed: ntstatus {st}"));
-            }
-            let st2 = BCryptGenRandom(h, bytes.as_mut_ptr(), bytes.len() as u32, 0);
-            BCryptCloseAlgorithmProvider(h, 0);
-            if st2 != 0 {
-                return Err(format!("BCryptGenRandom failed: ntstatus {st2}"));
-            }
-            h
-        };
-        let _ = alg;
-        let name: String = bytes
-            .iter()
-            .map(|b| char::from(b'a' + (b % 26)))
-            .collect();
-        let path = dir.join(format!("{name}.dll"));
-        if !path.exists() {
-            return std::fs::copy(src, &path)
-                .map(|_| path)
-                .map_err(|e| format!("copy: {e}"));
-        }
-    }
-    Err("could not find a free random name".into())
-}
-
-fn inject_dofus(dll: &PathBuf, pid_arg: Option<u32>) -> Result<(u32, String), String> {
-    let dll = dll.canonicalize().map_err(|e| format!("dll not found: {e}"))?;
-    let path = dll.to_str().ok_or("dll path not utf8")?.to_string();
-    let pid = match pid_arg {
-        Some(p) => p,
-        None => find_dofus_pid().ok_or("Dofus.exe not running")?,
-    };
-    unsafe { inject_into(pid, &path)? };
-    Ok((pid, path))
-}
 
 // ---- ejection (FreeLibrary — no game restart needed between plugin builds) ----
 

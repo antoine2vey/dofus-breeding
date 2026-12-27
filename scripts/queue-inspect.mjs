@@ -14,7 +14,9 @@ const rows = db
   .all()
 for (const r of rows) {
   const p = JSON.parse(r.payload)
-  console.log(`${r.kind} ${r.name ?? '?'} → enclos ${p.destination} (${String(p.uuid).slice(0, 8)})`)
+  console.log(
+    `${r.kind} ${r.name ?? '?'} → enclos ${p.destination} (${String(p.uuid).slice(0, 8)})`
+  )
 }
 const dests = db
   .prepare(

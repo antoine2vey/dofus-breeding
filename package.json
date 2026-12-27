@@ -1,7 +1,7 @@
 {
   "name": "dragodinde-notif",
   "version": "0.2.0",
-  "description": "Dragodinde breeding tracker (Effect + SQLite) with Discord notifications when watched stats hit 20k",
+  "description": "Raises, breeds and clones Dofus mounts by itself: engine (Effect + SQLite), companion, desktop app",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -22,27 +22,29 @@
     "web:build": "npm run protocol:build && npm -w dragodinde-web run build",
     "build": "npm run protocol:build && npm -w dragodinde-web run build",
     "build:server": "npm run protocol:build && tsc -p tsconfig.build.json",
-    "typecheck": "npm run protocol:build && tsc --noEmit",
+    "app:build": "npm -w @dd/desktop run build",
+    "typecheck": "npm run live:build && tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "format": "biome check --write .",
-    "format:check": "biome check ."
+    "format:check": "biome check --error-on-warnings .",
+    "effect:check": "effect-language-service diagnostics --project tsconfig.json --severity error,warning --strict",
+    "lint": "biome lint --error-on-warnings .",
+    "check": "npm run format:check && npm run typecheck && npm run effect:check"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^3.0.73",
     "@dd/core": "*",
     "@effect/platform": "0.96.1",
     "@effect/platform-node": "0.107.0",
     "@effect/sql": "0.51.1",
     "@effect/sql-sqlite-node": "0.52.0",
-    "ai": "^6.0.207",
     "better-auth": "^1.6.19",
     "better-sqlite3": "12.10.0",
     "dotenv": "^16.6.1",
-    "effect": "3.21.3",
-    "zod": "^4.4.3"
+    "effect": "3.21.3"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.0",
+    "@effect/language-service": "0.87.5",
     "@effect/vitest": "0.29.0",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "25.9.3",

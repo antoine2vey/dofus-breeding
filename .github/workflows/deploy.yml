@@ -34,8 +34,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Effect diagnostics
+        run: npm run effect:check
+
       - name: Test
         run: npm test
+
+      - name: Build the web page
+        run: npm run web:build
 
   # ---------------------------------------------------------------------------
   # Deploy runs on the self-hosted runner installed on this VPS.

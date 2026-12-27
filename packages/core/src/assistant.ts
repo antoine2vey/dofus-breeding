@@ -8,10 +8,10 @@
 //
 // Pure. The deterministic source of truth for the Assistant; the AI orchestrates on top of it.
 
-import { cheptelAccounting } from './cheptel.js'
-import type { Expectation } from './expectations.js'
+import { cheptelAccounting, stillGives } from './cheptel.js'
 import { type ExtractionCandidate, extractionCandidates } from './extraction.js'
-import { type BreedAction, type InvMount, type ReproStatus, recommend } from './recommend.js'
+import { type BreedAction, type InvMount, recommend } from './recommend.js'
+import { reservePlan } from './reserve.js'
 import { baseColorsOf, colorsOf, genOf, type Species } from './species.js'
 
 const ENCLOS_CAP = 10
@@ -37,9 +37,21 @@ export interface AssistantInput {
   readonly targetGen: number
   readonly level: number
   readonly optimakina: boolean
+  /** An Animakina is used on each cross: the planner picks each child's sex. */
+  readonly animakina?: boolean
+  /** See RecommendInput.optimakinaWhenSexFree. */
+  readonly optimakinaWhenSexFree?: boolean
   /** Colours whose achievement (succès) is already unlocked — satisfy the goal even if not owned,
    *  but never breeding supply (a done colour that's a parent of the target is still produced). */
   readonly achievements?: ReadonlyArray<string>
+  /** Raise, cross and clone by price, keeping some of every colour still needed (reserve.ts). */
+  readonly reserve?: ReserveChoice
+}
+/** `acrossColours`: also clone two stériles of a generation when their colours are odd ones out.
+ *  `aimed`: see ReserveInput. */
+export interface ReserveChoice {
+  readonly acrossColours: boolean
+  readonly aimed?: ReadonlyArray<string>
 }
 
 // ── Layer A: roadmap ──────────────────────────────────────────────────────
@@ -78,11 +90,15 @@ export interface CloneAction {
   readonly aId: number
   readonly bId: number
   readonly color: string
+  /** The second one's colour when it is another: the game keeps one of the two. */
+  readonly otherColor?: string
   readonly reason: string
 }
 export interface CaptureNeed {
   readonly color: string
   readonly count: number
+  /** The sex wanted for one of them (its stock is all of the other sex). */
+  readonly sex?: 'M' | 'F'
 }
 export interface NextStep {
   readonly raise: ReadonlyArray<RaiseAction>
@@ -104,10 +120,6 @@ export interface AssistantPlan {
   readonly nextStep: NextStep
   /** Done colours with surplus copies you can extract (sacrifice) for a reward. */
   readonly extraction: ReadonlyArray<ExtractionCandidate>
-  /** Live expectations for the next step (set by the /api/assistant/plan route, not by the planner). */
-  readonly expectations?: ReadonlyArray<Expectation>
-  /** Mounts whose step cannot be sent because they have no game UUID yet. */
-  readonly unlinkable?: ReadonlyArray<number>
 }
 
 // NOTE: single-species. `mounts` must already be filtered to `species`; the enclos `count` is the
@@ -162,11 +174,14 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // ── Layer B: next step. Breed / clone / capture come straight from `recommend` (same
   //    deterministic source — an AssistMount IS an InvMount); `raise` is the live-state piece. ──
   const rec = recommend(species, {
-    mounts,
+    // Reserve pairs the féconde mounts itself: only the captures are taken from here.
+    mounts: input.reserve ? mounts.filter((m) => m.status !== 'feconde') : mounts,
     targetGen,
     freeSlots: 999, // we want every productive féconde pair, not a per-round cap
     level,
     optimakina,
+    ...(input.animakina ? { animakina: true } : {}),
+    ...(input.optimakinaWhenSexFree ? { optimakinaWhenSexFree: true } : {}),
     achievements: input.achievements,
     accounting: acc // reuse the accounting already built — don't derive the plan a second time
   })
@@ -179,18 +194,51 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
 
   // "Ripening / on hand" = féconde anywhere + fertile ALREADY in an enclos (usable parent soon).
   const ripening: Record<string, { M: number; F: number }> = {}
-  const bumpRipe = (c: string, s: 'M' | 'F') => (ripening[c] ??= { M: 0, F: 0 })[s]++
+  const ripeOf = (c: string) => {
+    ripening[c] ??= { M: 0, F: 0 }
+    return ripening[c]
+  }
   for (const d of mounts)
     if (d.color && (d.status === 'feconde' || (d.status === 'fertile' && d.enclosId !== null)))
-      bumpRipe(d.color, d.sex)
+      ripeOf(d.color)[d.sex]++
 
   // Raise candidates: STABLE, fertile, non-keeper, of a colour the plan still consumes as a parent.
   // Grouped by colour so we can fill capacity round-robin (a spread of colours), bottom-up.
   const byColor = new Map<string, AssistMount[]>()
+  // A colour held back for its sex (cheptel `sexNeed`: its recipe partner is all of the same sex)
+  // is raised for that sex even when the colour count says enough are ripening.
+  const sexNeed = acc.sexNeed
   for (const m of mounts)
-    if (m.enclosId === null && m.status === 'fertile' && !m.keeper && m.color && want(m.color) > 0)
+    if (
+      m.enclosId === null &&
+      m.status === 'fertile' &&
+      !m.keeper &&
+      m.color &&
+      (want(m.color) > 0 || sexNeed[m.color])
+    )
       (byColor.get(m.color) ?? byColor.set(m.color, []).get(m.color)!).push(m)
   const colorsByGen = [...byColor.keys()].sort((a, b) => gen(a) - gen(b))
+
+  // The sex a colour's ripening partner lacks: for each recipe the plan still has to cross with
+  // this colour as a parent, if the other parent's ripening mounts are all ♂ (or all ♀), only a ♀
+  // (or a ♂) of this colour can be crossed with them. A féconde Prune ♂ does not cover a cross
+  // with the two féconde Emeraude ♂: the Prune ♀ in the étable has to be raised.
+  const partnerOf = new Map<string, string[]>()
+  for (const c of colorsOf(species))
+    if (c.parents && (plan.demand[c.name] ?? 0) > 0 && !plan.reborn.has(c.name)) {
+      const [x, y] = c.parents
+      ;(partnerOf.get(x) ?? partnerOf.set(x, []).get(x)!).push(y)
+      ;(partnerOf.get(y) ?? partnerOf.set(y, []).get(y)!).push(x)
+    }
+  const partnerLacks = (color: string): 'M' | 'F' | undefined => {
+    for (const p of partnerOf.get(color) ?? []) {
+      const pr = ripening[p]
+      if (!pr) continue
+      if (pr.M > 0 && pr.F === 0) return 'F'
+      if (pr.F > 0 && pr.M === 0) return 'M'
+    }
+    return undefined
+  }
 
   const freeByEnclos = enclos
     .map((e) => ({
@@ -208,15 +256,36 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
   // candidates run out. Pass 1 reproduces the old "a pair of each colour" coverage; later passes
   // deepen the bottleneck colours to put spare slots to work instead of leaving them idle.
   const picks: AssistMount[] = []
-  for (let progress = true; progress && totalFree > 0; ) {
+  const reserve = input.reserve
+    ? reservePlan(species, {
+        mounts,
+        obtained,
+        targetGen,
+        level,
+        room: totalFree,
+        ...input.reserve
+      })
+    : undefined
+  if (reserve) {
+    const byId = new Map(mounts.map((m) => [m.id, m]))
+    for (const id of reserve.raise) picks.push(byId.get(id)!)
+    totalFree -= picks.length
+  }
+  for (let progress = !reserve; progress && totalFree > 0; ) {
     progress = false
     for (const color of colorsByGen) {
       if (totalFree <= 0) break
       const list = byColor.get(color)!
       if (!list.length) continue
-      const r = (ripening[color] ??= { M: 0, F: 0 })
-      if (r.M + r.F >= want(color)) continue // enough of this colour already ripening/on hand
-      let idx = list.findIndex((mt) => (r.M <= r.F ? mt.sex === 'M' : mt.sex === 'F'))
+      const r = ripeOf(color)
+      const need = sexNeed[color] ?? partnerLacks(color)
+      const sexShort = !!need && r[need] === 0 && list.some((mt) => mt.sex === need)
+      // Enough of this colour already ripening/on hand, unless none of them is of the sex needed
+      // (by the stock, or by the partner colour's ripening mounts).
+      if (r.M + r.F >= want(color) && !sexShort) continue
+      let idx = sexShort
+        ? list.findIndex((mt) => mt.sex === need)
+        : list.findIndex((mt) => (r.M <= r.F ? mt.sex === 'M' : mt.sex === 'F'))
       if (idx < 0) idx = 0 // only one sex left — take it
       const cand = list.splice(idx, 1)[0]
       r[cand.sex]++
@@ -224,6 +293,36 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       totalFree--
       progress = true
     }
+  }
+
+  // Places still free take received mounts the plan has no use for as parents, for the lower
+  // generations their crosses give: colours not obtained first, the scarcer sex of these picks each
+  // time so that they pair up.
+  const picked = new Set(picks.map((m) => m.id))
+  const spare = mounts
+    .filter(
+      (m) =>
+        m.enclosId === null &&
+        m.status === 'fertile' &&
+        !m.keeper &&
+        !!m.color &&
+        !picked.has(m.id) &&
+        stillGives(acc, m)
+    )
+    .sort((a, b) => Number(obtained.has(a.color)) - Number(obtained.has(b.color)))
+  const spareSex = { M: 0, F: 0 }
+  while (!reserve && totalFree > 0 && spare.length) {
+    const sex = spareSex.M <= spareSex.F ? 'M' : 'F'
+    const [m] = spare.splice(
+      Math.max(
+        0,
+        spare.findIndex((x) => x.sex === sex)
+      ),
+      1
+    )
+    spareSex[m!.sex]++
+    picks.push(m!)
+    totalFree--
   }
 
   // Place the picks into free enclos slots in order (fill enclos 1, then 2, …).
@@ -280,12 +379,36 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
     for (const c of bases) if ((take[c] ?? 0) > 0) fillCaptures.push({ color: c, count: take[c] })
   }
 
-  const clone: CloneAction[] = rec.recycle
-    .filter((r) => r.kind === 'clone' && r.ids.length >= 2)
-    .map((r) => ({ aId: r.ids[0], bId: r.ids[1], color: r.color, reason: r.reason }))
+  const clone: ReadonlyArray<CloneAction> =
+    reserve?.clone ??
+    rec.recycle
+      .filter((r) => r.kind === 'clone' && r.ids.length >= 2)
+      .map((r) => ({ aId: r.ids[0], bId: r.ids[1], color: r.color, reason: r.reason }))
+
+  // Stalled herd: no cross passes the "aimed colour on top" test (a lineage-polluted pair gives
+  // "Ivoire 29% · Ivoire et Turquoise 21%" forever). Fall back to the best crosses without that test
+  // nor the target-generation one: still a step up, just not the most probable outcome. Clones,
+  // raises and captures do not wait for this: they only fill the NEXT wave, while the féconde mounts
+  // left uncrossed stay féconde, hold their enclos slots and block that wave (sim: 59/60 runs froze
+  // before gen 10 with ~35 idle féconde mounts and one clone always pending).
+  let breedList = reserve?.breed ?? rec.breed
+  if (!reserve && !reached && !breedList.length) {
+    breedList = recommend(species, {
+      mounts,
+      targetGen,
+      freeSlots: 999,
+      level,
+      optimakina,
+      ...(input.animakina ? { animakina: true } : {}),
+      ...(input.optimakinaWhenSexFree ? { optimakinaWhenSexFree: true } : {}),
+      achievements: input.achievements,
+      accounting: acc,
+      relaxTop: true
+    }).breed.map((b) => ({ ...b, rationale: `${b.rationale} (repli : troupeau bloqué)` }))
+  }
 
   const summaryParts: string[] = []
-  if (rec.breed.length) summaryParts.push(`${rec.breed.length} croisement(s)`)
+  if (breedList.length) summaryParts.push(`${breedList.length} croisement(s)`)
   if (raise.length)
     summaryParts.push(`${raise.reduce((n, r) => n + r.mountIds.length, 0)} à élever`)
   if (clone.length) summaryParts.push(`${clone.length} clonage(s)`)
@@ -308,7 +431,7 @@ export function assistantPlan(species: Species, input: AssistantInput): Assistan
       }
     : {
         raise,
-        breed: rec.breed,
+        breed: breedList,
         clone,
         capture: rec.capture,
         fillCaptures,

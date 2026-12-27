@@ -23,3 +23,4 @@ windows-sys = { version = "0.61", features = [
 # dependency-only: guarantees cargo builds the plugin cdylib BEFORE the host,
 # so the include_bytes! of the built DLL always sees a fresh artifact
 dofus-plugin = { path = "../plugin" }
+dofus-inject = { path = "../inject" }
