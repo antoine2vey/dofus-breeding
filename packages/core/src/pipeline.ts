@@ -474,6 +474,13 @@ export const cycleShares = (steps: FuelSteps): Readonly<Record<FuelKey, number>>
   }
 }
 
+const usualMs = (phase: WavePhase, drainPerTick: number): number =>
+  (PHASE_MS_AT_STEP_3[phase] * STEP_3_DRAIN) / drainPerTick
+
+/** How long an enclos usually takes from new mounts to féconde ones. */
+export const usualRoundMs = (drainPerTick: number = STEP_3_DRAIN): number =>
+  WAVE_PHASES.reduce((ms, phase) => ms + usualMs(phase, drainPerTick), 0)
+
 /** How far a group is from the end of its phase, in stat points. */
 export const groupLeft = (group: WaveGroup, mounts: ReadonlyArray<WaveMount>): number => {
   const ids = new Set(group.mountIds)
@@ -494,15 +501,14 @@ export function waveEta(
   now: number,
   drainPerTick: number = STEP_3_DRAIN
 ): { readonly phaseMs: number; readonly waveMs: number; readonly measured: boolean } {
-  const usualOf = (p: WavePhase) => (PHASE_MS_AT_STEP_3[p] * STEP_3_DRAIN) / drainPerTick
-  const usual = Math.max(0, usualOf(phase) - (now - phaseAt))
+  const usual = Math.max(0, usualMs(phase, drainPerTick) - (now - phaseAt))
   const first = samples[0]
   const last = samples[samples.length - 1]
   const gained = first && last ? first.left - last.left : 0
   const took = first && last ? last.at - first.at : 0
   const measured = took >= 5 * 60_000 && gained > 0
   const phaseMs = measured ? Math.max(0, (last!.left * took) / gained - (now - last!.at)) : usual
-  const later = WAVE_PHASES.slice(rank(phase) + 1).reduce((n, p) => n + usualOf(p), 0)
+  const later = WAVE_PHASES.slice(rank(phase) + 1).reduce((n, p) => n + usualMs(p, drainPerTick), 0)
   return { phaseMs, waveMs: phaseMs + later, measured }
 }
 

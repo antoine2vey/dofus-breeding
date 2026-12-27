@@ -45,13 +45,13 @@ export const makeOutbox = (sql: SqlClient.SqlClient) => {
   const colorsAnnounced = (from: number, to: number) =>
     Effect.gen(function* () {
       const uid = yield* requireUserId
-      const rows = yield* sql<{ key: string }>`
-        SELECT key FROM discord_outbox
+      const rows = yield* sql<{ key: string; created_at: number }>`
+        SELECT key, created_at FROM discord_outbox
         WHERE user_id = ${uid} AND key LIKE 'color:%' AND created_at >= ${from} AND created_at < ${to}
         ORDER BY created_at, rowid`
       return rows.map((r) => {
         const [, species, color] = r.key.split(':')
-        return { species: species as Species, color: color! }
+        return { species: species as Species, color: color!, at: r.created_at }
       })
     })
 

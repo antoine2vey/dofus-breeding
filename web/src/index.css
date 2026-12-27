@@ -185,6 +185,184 @@ summary {
 .go .ic {
   vertical-align: -2px;
 }
+/* Home when all is well, and what comes next */
+.calm {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 34px 10px;
+}
+.calm > * {
+  flex: none;
+}
+.calm h1 {
+  text-align: center;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 6px;
+  text-align: center;
+}
+/* Nothing timed: in the middle, with only the way to the rest. */
+.calm:not(:has(.step)) .hero {
+  margin-top: auto;
+}
+.calm:not(:has(.step)) > :last-child {
+  margin-bottom: auto;
+}
+.hero b {
+  margin-top: 2px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.glow {
+  display: grid;
+  place-items: center;
+  width: 230px;
+  height: 122px;
+  background: radial-gradient(
+    circle closest-side,
+    color-mix(in srgb, var(--tint) 40%, transparent),
+    transparent
+  );
+}
+.glow img,
+.tile img {
+  object-fit: contain;
+}
+.pairing {
+  display: flex;
+  align-items: center;
+}
+.pairing .mount:last-child {
+  transform: scaleX(-1);
+}
+.pairing .beat {
+  z-index: 1;
+  margin: -38px -14px 0;
+}
+.steps {
+  padding-top: 18px;
+}
+.step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 42px;
+  margin-top: 14px;
+  line-height: 1.25;
+}
+.step.first {
+  margin-top: 0;
+}
+.step > .grow {
+  min-width: 0;
+}
+.step small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+}
+.tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tint) 28%, var(--bg));
+}
+/* The thread: dotted across a wait, solid to what follows at once. */
+.step:not(.first)::before {
+  content: "";
+  position: absolute;
+  left: 19px;
+  top: -12px;
+  height: 10px;
+  border-left: 3px dotted var(--under);
+}
+.step.at-once:not(.first) {
+  margin-top: 6px;
+}
+.step.at-once:not(.first)::before {
+  top: -6px;
+  height: 6px;
+  border-left-style: solid;
+}
+.more {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 34px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.more:hover .u {
+  border-color: var(--text);
+  color: var(--text);
+}
+.more:only-child {
+  justify-content: center;
+}
+.more:only-child .dots {
+  display: none;
+}
+.dots {
+  width: 42px;
+  height: 24px;
+  background:
+    radial-gradient(circle, var(--under) 1.5px, transparent 2px) 16.5px 0 / 8px 8px repeat-y;
+}
+.small .step {
+  min-height: 32px;
+  margin-top: 7px;
+}
+.small .step.first {
+  margin-top: 0;
+}
+.small .tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.small .step:not(.first)::before {
+  left: 15px;
+  top: -7px;
+  height: 7px;
+}
+.page h2.when {
+  margin: 12px 0 6px;
+  font-size: 12px;
+  color: var(--dim);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .float {
+    animation: float 3.2s ease-in-out infinite;
+  }
+  .beat {
+    animation: beat 1.1s ease-in-out infinite;
+  }
+}
+@keyframes float {
+  50% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes beat {
+  50% {
+    transform: scale(1.18);
+  }
+}
 footer {
   min-height: 40px;
   padding: 0 24px 24px;
@@ -192,6 +370,9 @@ footer {
   text-wrap: balance;
   color: var(--dim);
   font-size: 13px;
+}
+footer.under {
+  padding-top: 10px;
 }
 footer .ic {
   margin-right: 7px;

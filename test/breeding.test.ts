@@ -1,4 +1,11 @@
-import { type BreedAction, type BreedMount, breedPairKey, pickBreed, wrongSex } from '@dd/core'
+import {
+  type BreedAction,
+  type BreedMount,
+  breedPairKey,
+  countBreeds,
+  pickBreed,
+  wrongSex
+} from '@dd/core'
 import { describe, expect, it } from 'vitest'
 
 const now = 1_000_000
@@ -32,6 +39,21 @@ describe('wrongSex', () => {
       wrongSex({ asked: 'F', makina: { makina: 'none in the inventory' }, sexes: ['M'] })
     ).toBeUndefined()
   })
+})
+
+it('countBreeds: those the game could make, each mount once, one still in an enclos included', () => {
+  const mounts = [
+    mount(1),
+    mount(2),
+    mount(3),
+    mount(4, { enclosId: 9 }),
+    mount(5),
+    mount(6, { status: 'sterile' })
+  ]
+  expect(countBreeds([br(1, 2), br(2, 3), br(3, 4), br(5, 6)], mounts, { now })).toBe(2)
+  expect(
+    countBreeds([br(1, 2), br(3, 4)], mounts, { now, skip: new Set([breedPairKey(1, 2)]) })
+  ).toBe(1)
 })
 
 describe('pickBreed', () => {

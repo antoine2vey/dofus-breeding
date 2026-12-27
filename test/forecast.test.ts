@@ -165,6 +165,7 @@ describe('summariseForecast', () => {
       { color: CROSSES[1], ms: 3 * DAY },
       { color: CROSSES[0], ms: 1 * DAY }
     ])
+    expect(f.first).toEqual([...f.last].reverse())
     expect(f.captures).toEqual([])
   })
 
@@ -214,6 +215,8 @@ describe('summariseForecast', () => {
       { color: 'Dorée', count: 1 }
     ])
     expect(f.last).toEqual([])
+    // Only what most of the games get.
+    expect(f.first).toEqual([{ color: CROSSES[0], ms: DAY }])
   })
 
   it('counts the games still going at the horizon', () => {

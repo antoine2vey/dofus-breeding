@@ -1,4 +1,3 @@
-import type { Forecast } from '@dd/core'
 import { describe, expect, it } from 'vitest'
 import type { DesktopStatus, GameRestart, LiveFeed } from '../web/src/types.js'
 import {
@@ -10,43 +9,8 @@ import {
   verdictOf,
   type World
 } from '../web/src/verdict.js'
+import { feed, forecast, MIN, NOW } from './feed.js'
 
-const MIN = 60_000
-const NOW = new Date(2026, 11, 27, 11, 48).getTime()
-
-const forecast: Forecast = {
-  at: NOW,
-  games: 8,
-  horizonMs: 60 * 24 * 60 * MIN,
-  total: 120,
-  missing: 84,
-  all: 8,
-  unfinished: 0,
-  endMs: { low: 9 * 24 * 60 * MIN, mid: 17 * 24 * 60 * MIN, high: 60 * 24 * 60 * MIN },
-  gained: { low: 84, mid: 84, high: 84 },
-  captures: [],
-  last: []
-}
-const group = (enclosId: number, minutes: number | null, measured = true) => ({
-  enclosId,
-  phase: 'love',
-  eta: minutes === null ? null : { phaseMs: 0, waveMs: minutes * MIN, measured }
-})
-const feed = (patch: Partial<LiveFeed> = {}): LiveFeed => ({
-  now: NOW,
-  species: 'muldo',
-  pausedUntil: null,
-  problems: [],
-  spentYesterday: null,
-  cycle: { on: true, message: 'vague en cours : amour' },
-  forecast,
-  wave: { enclos: [group(1, 90), group(2, 30)] },
-  breeding: null,
-  cloning: null,
-  enclos: [1, 2].map((id) => ({ id, gameId: String(id), focus: [], mountIds: [] })),
-  mounts: [],
-  ...patch
-})
 const desktop = (
   options: Partial<DesktopStatus['options']> = {},
   game: Partial<DesktopStatus['game']> = {}
@@ -106,10 +70,7 @@ const HALTED = { on: false, halted: true, message: 'arrêté : le petit n’est 
 
 describe('verdictOf, one state at a time', () => {
   it('is calm when nothing is wrong', () => {
-    expect(say()).toEqual({
-      state: { kind: 'calm', enclos: { at: NOW + 30 * MIN, measured: true }, doing: null },
-      next: null
-    })
+    expect(say()).toEqual({ state: { kind: 'calm' }, next: null })
   })
 
   it('says the engine is lost, whatever was last received', () => {
@@ -282,33 +243,6 @@ describe('verdictOf, several at once', () => {
       state: { kind: 'stopped' },
       next: null
     })
-  })
-})
-
-describe('the calm line', () => {
-  it('waits for the last enclos when a held step keeps them from taking new mounts', () => {
-    const cycle = { on: true, holdSteps: ['breed'], message: 'vague en cours : amour' }
-    expect(say({ feed: feed({ cycle }) }).state).toMatchObject({
-      enclos: { at: NOW + 90 * MIN }
-    })
-  })
-  it('counts from when the engine worked it out, and keeps a guess a guess', () => {
-    const wave = { enclos: [group(1, 30, false), { ...group(2, 5), phase: 'done' }] }
-    expect(say({ now: NOW + 10 * MIN, feed: feed({ wave }) }).state).toMatchObject({
-      enclos: { at: NOW + 30 * MIN, measured: false }
-    })
-  })
-  it('says what goes on when no enclos has a time', () => {
-    const none = { wave: { enclos: [group(1, null)] } }
-    const doing = (patch: Partial<LiveFeed>) => {
-      const { state } = say({ feed: feed({ ...none, ...patch }) })
-      return state.kind === 'calm' && state.enclos === null ? state.doing : 'not calm'
-    }
-    expect(doing({})).toBeNull()
-    expect(doing({ breeding: { on: true } })).toBe('breeding')
-    expect(doing({ cloning: { on: true } })).toBe('cloning')
-    expect(doing({ pausedUntil: NOW + 1 })).toEqual({ pausedUntil: NOW + 1 })
-    expect(doing({ problems: [{ key: 'supply-trip', level: 'info', text: '' }] })).toBe('trip')
   })
 })
 

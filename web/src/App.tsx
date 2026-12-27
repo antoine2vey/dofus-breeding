@@ -9,7 +9,9 @@ import { Enclos } from './pages/Enclos'
 import { Home, type Pressed } from './pages/Home'
 import { Journal } from './pages/Journal'
 import { FuelSteps, Settings } from './pages/Settings'
+import { Suite } from './pages/Suite'
 import { type Shell, ShellContext } from './pages/shared'
+import { timelineOf } from './timeline'
 import type { AppState, DesktopOptions, DesktopStatus, LiveFeed, Me } from './types'
 import { verdictOf } from './verdict'
 
@@ -181,6 +183,11 @@ export default function App() {
       setError(`Ça n’a pas marché : ${e instanceof Error ? e.message : String(e)}`)
     }
   }, [])
+  // A colour just born: the list of those obtained is one short.
+  const born = feed?.born?.at
+  useEffect(() => {
+    if (born) void reload()
+  }, [born, reload])
   const setCycle = (cycle: LiveFeed['cycle']) => setFeed((f) => f && { ...f, cycle })
   const setOwned = async (color: string, has: boolean) => {
     if (!species) return
@@ -216,11 +223,15 @@ export default function App() {
 
   const total = colorsOf(species).length
   const verdict = verdictOf({ feed, status, lost, companionDown, owned: owned.size, total, now })
+  const recap = !!state?.settings.webhookUrl
+  const timeline =
+    feed && verdict.state.kind === 'calm' ? timelineOf(feed, { now, owned, total, recap }) : null
   const shell: Shell = { species, setSpecies, verdict, run, error, saveOptions }
   const home = (
     <Home
       species={species}
       feed={feed}
+      timeline={timeline}
       status={status}
       owned={owned.size}
       total={total}
@@ -238,6 +249,20 @@ export default function App() {
         {feed && state && (
           <>
             <Route path="/enclos" element={<Enclos feed={feed} now={now} />} />
+            {timeline && (
+              <Route
+                path="/suite"
+                element={
+                  <Suite
+                    timeline={timeline}
+                    feed={feed}
+                    owned={owned.size}
+                    total={total}
+                    now={now}
+                  />
+                }
+              />
+            )}
             <Route path="/couleurs" element={<Colours feed={feed} owned={owned} now={now} />} />
             <Route
               path="/couleurs/:id"

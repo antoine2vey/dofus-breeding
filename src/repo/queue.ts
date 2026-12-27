@@ -167,6 +167,7 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
       const uid = yield* requireUserId
       return yield* sql<{
         id: number
+        species: string
         kind: string
         payload: string
         state: string
@@ -177,7 +178,7 @@ export const makeQueue = (sql: SqlClient.SqlClient) => {
         acked_at: number | null
         result: string | null
       }>`
-        SELECT id, kind, payload, state, attempts, last_error, created_at, leased_at, acked_at, result
+        SELECT id, species, kind, payload, state, attempts, last_error, created_at, leased_at, acked_at, result
         FROM live_command WHERE user_id = ${uid} ORDER BY id DESC LIMIT ${limit}
       `
     })

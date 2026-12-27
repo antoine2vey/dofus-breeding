@@ -50,12 +50,8 @@ export type State =
       readonly why: Exclude<GameRestart['kind'], Failed>
       readonly since: number
     }
-  | {
-      readonly kind: 'calm'
-      readonly enclos: { readonly at: number; readonly measured: boolean } | null
-      /** What goes on when no enclos has a time. */
-      readonly doing: 'trip' | 'breeding' | 'cloning' | { readonly pausedUntil: number } | null
-    }
+  /** What goes on and what comes next: timeline.ts. */
+  | { readonly kind: 'calm' }
 
 export interface Verdict {
   readonly state: State
@@ -211,33 +207,12 @@ const problemsOf = (feed: LiveFeed, w: World): Problem[] => {
   return out
 }
 
-/** The next enclos to finish. When a step is held an enclos takes no new mounts: the wave ends with
- *  its last one. */
-const nextEnclos = (feed: LiveFeed): { at: number; measured: boolean } | null => {
-  const etas = feed.wave.enclos.flatMap((e) => (e.phase !== 'done' && e.eta ? [e.eta] : []))
-  etas.sort((a, b) => a.waveMs - b.waveMs)
-  const eta = held(feed) ? etas.at(-1) : etas[0]
-  return eta ? { at: feed.now + eta.waveMs, measured: eta.measured } : null
-}
-
-const quietState = (feed: LiveFeed, { status, now }: World): State => {
+const quietState = (feed: LiveFeed, { status }: World): State => {
   if (feed.cycle?.dry) return { kind: 'complete' }
   const restart = status?.game.restart
   if (restart && !hasFailed(restart.kind))
     return { kind: 'restarting', why: restart.kind, since: restart.since }
-  return {
-    kind: 'calm',
-    enclos: nextEnclos(feed),
-    doing: feed.problems.some((p) => p.key === 'supply-trip')
-      ? 'trip'
-      : feed.pausedUntil !== null && now < feed.pausedUntil
-        ? { pausedUntil: feed.pausedUntil }
-        : feed.breeding?.on
-          ? 'breeding'
-          : feed.cloning?.on
-            ? 'cloning'
-            : null
-  }
+  return { kind: 'calm' }
 }
 
 export const verdictOf = (w: World): Verdict => {
@@ -251,13 +226,18 @@ const BUDGET_STEP = 200_000
 export const raisedBudget = (budget: number, short: number): number =>
   budget + Math.max(1, Math.ceil(short / BUDGET_STEP)) * BUDGET_STEP
 
+export interface Outlook {
+  readonly result: string
+  readonly luck: string | null
+}
+
 /** What the herd as it stands will give, from the games the engine plays; null when nothing says so
  *  or the breeding does not go on. */
 export const outlookOf = (
   state: State,
   f: Forecast | null | undefined,
   now: number
-): { readonly result: string; readonly luck: string | null } | null => {
+): Outlook | null => {
   if (!f || !(goesOn(state) || state.kind === 'restarting')) return null
   const end = f.at + f.endMs.mid
   if (!f.gained.mid || end < now) return null

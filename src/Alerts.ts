@@ -48,6 +48,9 @@ const TRIP_MAX_MS = 45 * 60_000
 export const readsPaused = (trip: { readonly at: number } | undefined, now: number): boolean =>
   trip !== undefined && now - trip.at < TRIP_MAX_MS
 
+/** Several times an hour, and only for the page: Discord is not told. */
+const REFUEL = 'refuel'
+
 /** `text` null: over. An 'info' is queued for Discord here: by the next pass it may be gone. */
 export const setNotice = (
   key: string,
@@ -60,7 +63,7 @@ export const setNotice = (
     const mine = notices.get(uid) ?? new Map<string, Notice>()
     notices.set(uid, mine)
     const was = mine.get(key)
-    if (text && level === 'info' && was?.text !== text)
+    if (text && level === 'info' && key !== REFUEL && was?.text !== text)
       yield* (yield* Repo).queueMessage(`notice:${key}:${randomUUID()}`, `${ICON.info} ${text}`)
     if (text) mine.set(key, { text, level, at: Date.now(), ...(about ? { about } : {}) })
     else mine.delete(key)

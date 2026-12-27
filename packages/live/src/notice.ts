@@ -10,6 +10,9 @@ export type Notices = (
   about?: NoticeAbout
 ) => Promise<void>
 
+/** An enclos is being filled. The backend knows this key: it is only for the page. */
+export const REFUEL_NOTICE = 'refuel'
+
 /** By bridge bar kind. */
 export const BAR_NAMES = ['Sérénité −', 'Sérénité +', 'Endurance', 'Maturité', 'Amour', 'XP']
 

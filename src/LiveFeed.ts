@@ -18,6 +18,7 @@ import { listBackups } from './Backup.js'
 import { breedingStatus } from './Breeding.js'
 import { cloningStatus } from './Cloning.js'
 import { cycleStatus } from './Cycle.js'
+import { doingNow } from './Doing.js'
 import { forecastStatus } from './Forecast.js'
 import { spentYesterday } from './News.js'
 import { pausedUntil } from './Pause.js'
@@ -76,6 +77,8 @@ const parse = <T>(s: string | null): T | null => {
 }
 
 const COMMANDS = 40
+/** The page shows a birth for less than this. */
+const BORN_MS = 10 * 60_000
 
 export const liveFeed = (species: Species) =>
   Effect.gen(function* () {
@@ -106,6 +109,7 @@ export const liveFeed = (species: Species) =>
 
     const commands = (yield* repo.recentCommands(COMMANDS)).map((c) => ({
       id: c.id,
+      species: c.species,
       kind: c.kind,
       state: c.state,
       attempts: c.attempts,
@@ -118,6 +122,14 @@ export const liveFeed = (species: Species) =>
     }))
     const bridge = lastBridge.get(`${uid}:${species}`)
     const now = Date.now()
+    const breeding = yield* breedingStatus(species)
+    const cloning = yield* cloningStatus(species)
+    const wave = yield* waveStatus(species)
+    const gameIds = new Map(enclos.map((e) => [e.id, Number(e.gameId)]))
+    const colors = new Map(mounts.map((m) => [m.id, m.color]))
+    const born = (yield* repo.colorsAnnounced(now - BORN_MS, now + 1))
+      .filter((c) => c.species === species)
+      .at(-1)
     const backups = process.env.BACKUP_DIR ? listBackups(process.env.BACKUP_DIR) : null
 
     return {
@@ -146,9 +158,20 @@ export const liveFeed = (species: Species) =>
         rename: (yield* repo.getSpeciesConfig)[species].rename,
         letters: lettersOf(species)
       },
-      wave: yield* waveStatus(species),
-      breeding: yield* breedingStatus(species),
-      cloning: yield* cloningStatus(species),
+      wave,
+      breeding,
+      cloning,
+      doing: doingNow({
+        species,
+        now,
+        breeding,
+        cloning,
+        commands,
+        rounds: wave.enclos.map((e) => ({ ...e, enclos: gameIds.get(e.enclosId) ?? 0 })),
+        colorOf: (id) => colors.get(id)
+      }),
+      // The last colour born for the first time, for a few minutes.
+      born: born ? { color: born.color, at: born.at } : null,
       commands,
       enclos: enclos.map((e) => ({
         id: e.id,

@@ -40,7 +40,7 @@ const SLICE_MS = 8
 const REST_MS = 24
 
 /** What is stored; `v` changes with the shape of `forecast` or with what the games play. */
-const VERSION = 2
+const VERSION = 3
 interface Stored {
   readonly v: number
   readonly forecast: Forecast

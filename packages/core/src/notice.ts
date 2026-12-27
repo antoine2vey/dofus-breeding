@@ -17,21 +17,38 @@ export type NoticeAbout =
       /** `bar` by bridge bar kind, `paddock` by game index. */
       readonly lacking: ReadonlyArray<{ readonly bar: number; readonly paddock: number }>
     }
+  /** Away for extracts. `craft`: only to buy what they are made of. */
+  | { readonly kind: 'trip'; readonly craft: boolean; readonly bars: ReadonlyArray<number> }
+  /** The bars of this enclos are being filled. */
+  | { readonly kind: 'refuel'; readonly paddock: number }
 
 const isCount = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0
+const isBar = (x: unknown): x is number => (x === 0 || isCount(x)) && x < DEFAULT_FUEL_STEPS.length
 
 /** As sent by the companion; undefined when it is not one of these. */
 export const parseNoticeAbout = (raw: unknown): NoticeAbout | undefined => {
   if (typeof raw !== 'object' || raw === null) return undefined
-  const { kind, short, retryAt, lacking } = raw as Record<string, unknown>
+  const {
+    kind,
+    short,
+    retryAt,
+    lacking,
+    craft,
+    bars: tripBars,
+    paddock: filled
+  } = raw as Record<string, unknown>
   if (kind === 'budget')
     return isCount(short) && isCount(retryAt) ? { kind, short, retryAt } : undefined
+  if (kind === 'trip')
+    return typeof craft === 'boolean' && Array.isArray(tripBars) && tripBars.every(isBar)
+      ? { kind, craft, bars: tripBars }
+      : undefined
+  if (kind === 'refuel') return isCount(filled) ? { kind, paddock: filled } : undefined
   if (kind !== 'extracts' || !Array.isArray(lacking) || !lacking.length) return undefined
   const bars: Array<{ bar: number; paddock: number }> = []
   for (const x of lacking) {
     const { bar, paddock } = (x ?? {}) as Record<string, unknown>
-    if (!(bar === 0 || isCount(bar)) || bar >= DEFAULT_FUEL_STEPS.length || !isCount(paddock))
-      return undefined
+    if (!isBar(bar) || !isCount(paddock)) return undefined
     bars.push({ bar, paddock })
   }
   return { kind, lacking: bars }

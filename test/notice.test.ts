@@ -9,6 +9,10 @@ describe('parseNoticeAbout', () => {
     const extracts = { kind: 'extracts', lacking: [{ bar: 0, paddock: 3 }] }
     expect(parseNoticeAbout({ ...budget(9), more: 1 })).toEqual(budget(9))
     expect(parseNoticeAbout({ ...extracts, short: 4 })).toEqual(extracts)
+    const trip = { kind: 'trip', craft: false, bars: [0, 3] }
+    expect(parseNoticeAbout({ ...trip, lacking: [] })).toEqual(trip)
+    const refuel = { kind: 'refuel', paddock: 3 }
+    expect(parseNoticeAbout({ ...refuel, bars: [1] })).toEqual(refuel)
   })
 
   it('refuses anything else', () => {
@@ -21,6 +25,9 @@ describe('parseNoticeAbout', () => {
       { kind: 'budget', short: 0, retryAt: 9 },
       { kind: 'budget', short: 1.5, retryAt: 9 },
       { kind: 'budget', short: 500 },
+      { kind: 'trip', bars: [3] },
+      { kind: 'trip', craft: true, bars: [6] },
+      { kind: 'refuel', paddock: 0 },
       { kind: 'extracts' },
       { kind: 'extracts', lacking: [] },
       { kind: 'extracts', lacking: [null] },

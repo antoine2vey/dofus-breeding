@@ -149,8 +149,8 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
     if (text) deps.log(`supply: ${text}`)
   }
   /** The last trip's result is over too: the same one again is news. */
-  const underWay = async (text: string) => {
-    await notice(TRIP_NOTICE, text, 'info')
+  const underWay = async (text: string, about?: NoticeAbout) => {
+    await notice(TRIP_NOTICE, text, 'info', about)
     await notice('supply-done', null)
   }
   const run = async (what: () => Promise<SupplyOutcome>): Promise<SupplyOutcome> => {
@@ -235,7 +235,8 @@ export const createRestock = ({ deps, steps, craft, notice }: RestockOptions) =>
     trip: async (): Promise<SupplyOutcome> => {
       const order = orderNow()
       // Said on the way out, not when asked: a trip that cannot leave is tried again every few min.
-      const leaving = () => underWay('Ravitaillement en carburant en cours')
+      const leaving: SupplyDeps['leaving'] = (trip) =>
+        underWay('Ravitaillement en carburant en cours', { kind: 'trip', ...trip })
       const out = await run(() => supply({ ...deps, leaving }, order))
       wanted = out.cut !== null || out.missing.length > 0
       if (asked && out.kind === 'stayed' && supplyText(out) === null)

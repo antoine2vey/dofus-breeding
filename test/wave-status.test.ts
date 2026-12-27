@@ -1,3 +1,4 @@
+import { PHASE_MS_AT_STEP_3, usualRoundMs } from '@dd/core'
 import { SqliteClient } from '@effect/sql-sqlite-node'
 import { expect, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
@@ -42,3 +43,8 @@ it.effect('a low bar no phase waits for does not count: the XP one, or an unchec
     )
   })
 )
+
+it('a whole round takes longer at a slower step', () => {
+  expect(usualRoundMs(20) / 60_000).toBeCloseTo((2 * usualRoundMs(40)) / 60_000, 3)
+  expect(usualRoundMs()).toBe(Object.values(PHASE_MS_AT_STEP_3).reduce((sum, ms) => sum + ms, 0))
+})

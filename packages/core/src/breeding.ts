@@ -99,6 +99,22 @@ export function pickBreed(
   return { passed }
 }
 
+/** How many of these crosses the game could make as things stand, no mount in two of them. */
+export const countBreeds = (
+  breeds: ReadonlyArray<BreedAction>,
+  mounts: ReadonlyArray<BreedMount>,
+  opts: Parameters<typeof pickBreed>[2]
+): number => {
+  const used = new Set<number>()
+  return breeds.filter((br) => {
+    if (used.has(br.aId) || used.has(br.bId)) return false
+    const { pick, withdraw } = pickBreed([br], mounts, opts)
+    if (!pick && !withdraw) return false
+    used.add(br.aId).add(br.bId)
+    return true
+  }).length
+}
+
 /**
  * Did an Animakina cross give another sex than the one asked (what the companion reports of it)?
  * Then the sex switch is read the wrong way round and every later child would come out wrong.
