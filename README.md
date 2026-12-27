@@ -22,11 +22,18 @@ start it. Then start Dofus and open the breeding window. The app:
 
 Quit it from the tray before installing a new version.
 
-*Accueil* shows the current phase, the time left, what comes next and any problem, and under
-*Prévision* what the herd as it stands will give: how many colours by which date, and what has to
-be captured or bought after that. *Diagnostic* has
-the logs, the commands sent to the game and the last read. What the automation may do (act in the
-game, refuel, use Optimakinas) is under *Réglages › Automate*.
+The first screen says one thing: the worst problem there is, with the button that answers it, or that
+all is well and when the next enclos is ready. *Reprendre* starts the breeding, and the first time
+lets the app act in the game and refill the enclos.
+
+From there:
+
+- the line at the bottom gives the colours obtained and when the herd as it stands should have them
+  all. It opens *Couleurs*, with what is missing, the parents of each colour, and a way to mark a
+  colour already obtained in the game;
+- the next enclos opens *Enclos*: the phase of each one and when it is ready;
+- the wheel opens *Réglages*: the species, the kamas fuel may cost a day (0: nothing is bought), the
+  kamas always kept, the fuel steps, the Discord alerts, the log, and *Arrêter l’élevage*.
 
 ### Where the data is
 
@@ -69,10 +76,11 @@ raise a wave (calm → endurance + maturité → sérénité + → amour)
   then follow one another.
 - Every decision is made on what the last read showed. A move or a bar change is confirmed in the
   game before the next one, and one that keeps failing is set aside for 15 min.
+- With nothing left to cross, clone or raise it waits, and goes on by itself after a capture.
 - Problems (game lost, autopilot stopped, actions that keep failing, extracts missing) show on the
-  first screen, and go to Discord if a webhook is set. So do a colour born for the first time, the
-  end of a round of births, and a recap of the last 24 h at 9:00. Each message is sent once, app
-  restarts included (`discord_outbox`).
+  first screen, the worst one first, and go to Discord if a webhook is set. So do a colour born for
+  the first time, the end of a round of births, and a recap of the last 24 h at 9:00. Each message is
+  sent once, app restarts included (`discord_outbox`).
 - Every 6 h the engine plays the herd's coming weeks eight times over, with the same planner and
   the real cross odds, a few milliseconds at a time. Nothing comes into the herd in those games, so
   they end with every colour owned or, more often, with nothing left to cross.
@@ -102,7 +110,7 @@ Without `--execute` it only reads. The options are listed at the top of `package
 | `DATABASE_FILE` | `data.db` | SQLite file |
 | `BACKUP_DIR` | — | copies of the database go there; none when unset |
 | `DISCORD_WEBHOOK_URL` | — | default webhook, the one set in the app wins |
-| `DD_LIVE_LOG_DIR` | — | log folder shown under *Diagnostic* |
+| `DD_LIVE_LOG_DIR` | — | log folder shown under *Réglages › Journal* |
 
 ## Development
 
@@ -131,4 +139,7 @@ packages/live/       the companion: reads the game and carries out the queue
 packages/bridge/     Rust: the DLL inside the game, its injector, a command-line host
 packages/desktop/    Rust + Tauri: window, tray, supervision, injection
 web/                 the page (React), shared by both versions
+  src/verdict.ts     what the first screen says, and what is worse than what
+  src/pages/         one file per page
+  src/icons/, public/mounts/  the game's pictures, made by scripts/game-pictures.py
 ```
